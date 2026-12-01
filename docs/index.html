@@ -2490,6 +2490,9 @@ body.particle-active .sidebar { display: none !important; }
 .pt-stage { cursor: grab; touch-action: none; }
 .pt-stage.panning { cursor: grabbing; }
 .pt-stage.over-handle { cursor: move; }
+/* 旋转手柄（2026-12-01）：光标用 alias —— 它和「位置」手柄一样是抓取类的操作，
+   但 drag 的是角度不是位移，用 move 那个四向箭头会误导成「能挪位置」。 */
+.pt-stage.over-rot { cursor: alias; }
 .pt-stage.zoomed #pt-canvas { image-rendering: auto; }
 .pt-hud {
   position: absolute; top: 8px; left: 9px;
@@ -2670,7 +2673,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.8</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.9</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2798,7 +2801,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.8</span>
+          <span class="version">v1.9</span>
         </div>
       </div>
     </aside>
@@ -12688,6 +12691,11 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 系统原点手柄：画在系统 X/Y 的位置上，拖它 = 直接改这两个数字。
      hover 只影响图标配色，drag 期间禁用画布的平移。 */
   var posHandle = { hover: false, drag: null };
+  /* 旋转手柄（2026-12-01 按用户要求新增）：同一个原点上再套一个圆环，
+     拖环 = 直接改「对象属性 → 旋转」那一行的度数。
+     不和位置手柄共用一个中心命中区：四向箭头从原点往外占 16 个设备像素，
+     圆环半径放到 30、只认环带本身，两者永远不会抢同一下点击。 */
+  var rotHandle = { hover: false, drag: null };
 
   /* 背景图层：整个场景一张，不属于任何粒子系统。
      只在画布上打底（永远在粒子下面），不进模型、不进导出，
@@ -13878,6 +13886,65 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.restore();
   }
 
+  /* 旋转手柄（2026-12-01 按用户要求新增）：跟着「位置」手柄圆心走的一圈虚线 +
+     一颗跟着当前角度跑的把手，按住把手绕圆心拖就能直接改系统旋转。
+     位置手柄的箭头只到 13.6 个设备像素，这里环半径取 26（环带宽 ±7），
+     两者中间留了一整圈空白，命中判定不会互相抢。
+     角度按「数学正方向」存：模型里 rotation 是逆时针为正，画布 Y 轴朝下，
+     所以画的时候一律用 -a 抵消；拖的时候反过来 atan2(-dy, dx) 还原，
+     保证「往上拖 = 逆时针 = 数值变大」，和右栏输入框的直觉一致。 */
+  var ROT_HANDLE_R = 26;
+  function drawRotHandle(ctx, s, cx, cy, zoom) {
+    var dpr = canvasMetrics().dpr;
+    var wx = Number(s.position.x) || 0;
+    var wy = Number(s.position.y) || 0;
+    var sx = cx + wx * zoom;
+    var sy = cy - wy * zoom;
+    var a = rad(systemRotation(s));
+    var r = ROT_HANDLE_R * dpr;
+    rotHandle.sx = sx;
+    rotHandle.sy = sy;
+    rotHandle.r = r;
+    /* 环带命中：离圆心 r 上下 7 个设备像素，且必须在环外侧一点点 —— 箭头那圈
+       只到 16，26-7=19 已经在外头，判定天然不重叠。 */
+    rotHandle.band = 7 * dpr;
+    var on = rotHandle.hover || rotHandle.drag;
+
+    /* 圆环本身：不管角度是多少都画成整圈虚线，这是「这里能拖」的唯一提示；
+       常亮但很淡，悬停 / 拖动时才亮起来，免得盖住粒子。 */
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TAU);
+    ctx.setLineDash([3 * dpr, 4 * dpr]);
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.strokeStyle = on ? 'rgba(191, 219, 254, .95)' : 'rgba(125, 165, 235, .42)';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    /* 把手：一颗小圆 + 一根指向圆心的短线，角度就是这个系统的 rotation。
+       画的时候转 -a（画布 Y 朝下），把手落在正上方时 a = 90°。 */
+    ctx.rotate(-a);
+    /* 把手外那圈深色描边照位置手柄的做法：粒子默认是白方块，
+       亮蓝直接压在白粒子/白底图上会看不见。 */
+    function knob(col, k, lw) {
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = col;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(0, -r + 5 * dpr);
+      ctx.lineTo(0, -r - 5 * dpr);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, -r, 5 * dpr * k, 0, TAU);
+      ctx.fill();
+    }
+    var ac = on ? 'rgba(191, 219, 254, 1)' : 'rgba(125, 165, 235, .95)';
+    knob('rgba(8, 10, 14, .82)', 1.28, 4.4 * dpr);
+    knob(ac, 1, 2 * dpr);
+    ctx.restore();
+  }
+
   function drawGrid(ctx, W, H, cx, cy, zoom) {
     var step = 32 * zoom;
     if (step < 8) step = 32 * zoom * Math.ceil(8 / step);
@@ -14117,6 +14184,9 @@ window.addEventListener('unhandledrejection', function (event) {
     if (opts.overlays === false) return;
     if (s.visible) drawEmitterGizmo(ctx, s, cx, cy, zoom);
     drawPosHandle(ctx, s, cx, cy, zoom);
+    /* 旋转环画在位置箭头之后：两者圆心相同但半径错开（箭头到 13.6，
+       环在 26），图形上不重叠，顺序只影响万一的高亮叠色。 */
+    drawRotHandle(ctx, s, cx, cy, zoom);
   }
 
   /* 画布上所有可见系统的粒子总数（HUD 和 API 用） */
@@ -14528,9 +14598,14 @@ window.addEventListener('unhandledrejection', function (event) {
        opts.ariaName 传全名时挂到 input 上，不传就不加 aria-label，
        和以前完全一样。 */
     if (opts.ariaName) attrs += ' aria-label="' + opts.ariaName + '"';
+    /* opts.extra：行尾那颗 18px 小按钮（2026-12-01 第三十六轮为「旋转」加复位
+       按钮时引入）。.pt-val-field 的列宽算式里本来就留了最后那 18px（夹在两段
+       6px 的 gap 中间，正好是右栏那条 24px 的按钮留白），以前那里是空的，
+       现在把按钮塞进去就自动落在和「位置」复位同一列上。 */
     return '<div class="pt-field pt-val-field' + (opts.half ? ' pt-half-field' : '') + '"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
       '<span class="pt-inline"><input class="pt-num" type="number"' + attrs + '></span>' +
+      (opts.extra || '') +
       '</div>';
   }
 
@@ -15967,15 +16042,18 @@ window.addEventListener('unhandledrejection', function (event) {
        列表双击这一条路，模型里的 s.name 不动（列表、导出骨骼名、getState 都还在用）。
        这里也顺手把「启用」开关的去向说明补上：它是「显示 / 隐藏」的第二个入口，
        已经删掉，列表行右边那颗胶囊开关才是这个开关的家。 */
-    /* 「系统 X / 系统 Y」并成一行「XY」：它就是同一个点的两个坐标，分行摆既占
+    /* 「系统 X / 系统 Y」并成一行：它就是同一个点的两个坐标，分行摆既占
        地方，又容易让人以为是两个各管一半的功能。两个框横着并排，右边那个
        和别的数值行一样停在 1843 那条线上。
        2026-11-03 第三十轮：「位置复位」按用户要求搬回这一行的右端（图1 红框），
        并且去掉文字只留 ↺ —— 它改的就是这一行的 X / Y，挨在一起才好找；
-       标题栏那一排因此只剩背景图层那两颗按钮。 */
+       标题栏那一排因此只剩背景图层那两颗按钮。
+       2026-12-01 第三十六轮：用户要求「对象属性的 XY 改为 位置」—— 标签从
+       「XY」改成「位置」。这一行管的就是特效摆在画布哪儿，叫「位置」比叫
+       坐标轴名字更直白（而且下面那行已经叫「旋转」了，两个都是摆放参数）。 */
     dom.props.innerHTML =
       '<div class="pt-field pt-xy-field">' +
-      '<span class="pt-label">XY</span>' +
+      '<span class="pt-label">位置</span>' +
       '<span class="pt-inline">' +
       '<input class="pt-num" type="number" step="1" title="系统 X" aria-label="系统 X"' +
       ' data-path="position.x" data-kind="num">' +
@@ -15990,9 +16068,18 @@ window.addEventListener('unhandledrejection', function (event) {
       ' title="位置复位：把系统 X / Y 归零，回到画布原点" aria-label="位置复位">' +
       '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>' +
-      /* 系统旋转（2026-12-01 按用户要求新增）：和 XY 分两行放，因为它是角度、
-         不是位置；「位置复位」那颗 ↺ 只管 X / Y，不会碰它。 */
-      fNum('旋转', 'rotation', { step: 1, ariaName: '系统旋转（度）' }) +
+      /* 系统旋转（2026-12-01 按用户要求新增）：和位置分两行放，因为它是角度、
+         不是位置；「位置复位」那颗 ↺ 只管 X / Y，不会碰它。
+         2026-12-01 第三十六轮：用户要求「对象属性旋转的后面也加上跟 xy 的
+         重置按钮」—— 于是这一行末尾也挂一颗同样的 ↺，只把 rotation 归零，
+         走 fNum 的 opts.extra 塞进那颗本来就留着的 18px 列里。 */
+      fNum('旋转', 'rotation', {
+        step: 1,
+        ariaName: '系统旋转（度）',
+        extra: '<button class="pt-pos-reset" id="pt-rot-reset" type="button" data-rot-reset' +
+          ' title="旋转复位：把系统旋转归零，回到 0 度" aria-label="旋转复位">' +
+          '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>'
+      }) +
       '';
     /* 「位置复位」2026-11-03 第二十五轮按用户要求搬到标题栏、放在「载入背景」
        左边；第三十轮又按用户要求搬回这里（图1 红框），文字删掉只留 ↺。
@@ -16370,6 +16457,10 @@ window.addEventListener('unhandledrejection', function (event) {
      出生时烘焙进粒子、或者逐帧积分进位置的，必须重推演才看得见。 */
   function pathNeedsResim(path) {
     if (/^(position|appearance)\./.test(path)) return false;
+    /* 系统旋转和位置同类：它是画的时候才套上去的外层变换（见 worldFromLocal /
+       drawSystemParticles），粒子的局部轨迹一个数都没变，重推演纯属白算 ——
+       而且「在画面上直接拖旋转手柄」是每帧一次 pointermove，重推演会把拖动拖卡。 */
+    if (path === 'rotation') return false;
     if (path === 'name' || path === 'visible') return false;
     return true;
   }
@@ -16628,6 +16719,25 @@ window.addEventListener('unhandledrejection', function (event) {
     pathSet(s, 'position.x', 0);
     pathSet(s, 'position.y', 0);
     enforceEmissionRules('position.x');
+    if (time > duration()) {
+      time = duration();
+      stepTo(time);
+    }
+    syncControls();
+    refreshTransport();
+    draw();
+  }
+
+  /* 「旋转复位」（2026-12-01 第三十六轮）：把「对象属性 → 旋转」归零。
+     和位置复位分开两颗按钮，是因为这两行管的是两件事 —— 用户摆好位置之后
+     想单独把角度转回正的，不该被顺手挪回画布原点。
+     只改 rotation，不碰位置、不碰视图。刷新流程照 onPosReset 走，
+     唯一区别是它不需要 enforceEmissionRules（系统旋转不参与任何发射规则），
+     也不会改时间轴长度 —— 但保留那两句无副作用的兜底，将来规则变化时不会漏。 */
+  function onRotReset() {
+    var s = sys();
+    if (!s) return;
+    pathSet(s, 'rotation', 0);
     if (time > duration()) {
       time = duration();
       stepTo(time);
@@ -19410,18 +19520,32 @@ window.addEventListener('unhandledrejection', function (event) {
 
     var drag = null;
     /* 指针在坐标图标上 → 拖它改「系统 X / Y」，不是平移视角。
-       命中判定按设备像素算，和画的时候用同一套坐标（画布的，不是外框的）。 */
-    function overHandle(event) {
-      if (!dom.canvas || !dom.canvas.width || posHandle.sx == null) return false;
+       命中判定按设备像素算，和画的时候用同一套坐标（画布的，不是外框的）。
+       返回值是手柄名（'pos' / 'rot'）或空串，两个手柄的命中区互不相交：
+       位置用半径 16 的圆（四向箭头最长 13.6，圆能全盖住），
+       旋转用半径 26±7 的环带，环带内边 19 > 16，中间永远空一圈。 */
+    function handleAt(event) {
+      if (!dom.canvas || !dom.canvas.width || posHandle.sx == null) return '';
       var m = canvasMetrics();
       var px = (event.clientX - m.rect.left) * m.dpr;
       var py = (event.clientY - m.rect.top) * m.dpr;
-      return Math.abs(px - posHandle.sx) <= posHandle.r && Math.abs(py - posHandle.sy) <= posHandle.r;
+      var dx = px - posHandle.sx;
+      var dy = py - posHandle.sy;
+      var dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist <= posHandle.r) return 'pos';
+      if (rotHandle.r && Math.abs(dist - rotHandle.r) <= rotHandle.band) return 'rot';
+      return '';
+    }
+    function setHover(which) {
+      posHandle.hover = which === 'pos';
+      rotHandle.hover = which === 'rot';
+      stage.classList.toggle('over-handle', posHandle.hover);
+      stage.classList.toggle('over-rot', rotHandle.hover);
     }
     stage.addEventListener('pointerdown', function (event) {
       if (!active) return;
       if (event.button !== 0 && event.button !== 1) return;
-      if (event.button === 0 && overHandle(event)) {
+      if (event.button === 0 && handleAt(event) === 'pos') {
         posHandle.drag = {
           pointerId: event.pointerId,
           x: event.clientX,
@@ -19431,14 +19555,36 @@ window.addEventListener('unhandledrejection', function (event) {
         };
         stage.setPointerCapture(event.pointerId);
         stage.classList.remove('panning');
-        stage.classList.add('over-handle');
+        /* 走 setHover 而不是 add：两个手柄的 class 必须互斥，否则上一次悬停
+           留在 stage 上的 over-rot 会盖住这次 over-handle 的 move 光标。 */
+        setHover('pos');
+        draw();
+        return;
+      }
+      if (event.button === 0 && handleAt(event) === 'rot') {
+        /* 旋转拖动的起点记「圆心在设备像素里的位置」和「按下去那点的角度」，
+           之后每次 move 只累加相邻两次的角度差 —— 这样绕好几圈也不会在
+           ±180° 处跳回去（一次性算总角度差就会跳）。 */
+        var m = canvasMetrics();
+        var px = (event.clientX - m.rect.left) * m.dpr;
+        var py = (event.clientY - m.rect.top) * m.dpr;
+        rotHandle.drag = {
+          pointerId: event.pointerId,
+          cx: rotHandle.sx,
+          cy: rotHandle.sy,
+          last: deg(Math.atan2(-(py - rotHandle.sy), px - rotHandle.sx))
+        };
+        /* 圆心跟着系统位置走，拖动期间位置不变，但缩放 / 平移会让圆心动 ——
+           每次 move 都按最新圆心重算角度，所以只需记下按下去那一刻的指针角。 */
+        stage.setPointerCapture(event.pointerId);
+        stage.classList.remove('panning');
+        setHover('rot');
         draw();
         return;
       }
       drag = { x: event.clientX, y: event.clientY, panX: view.panX, panY: view.panY, moved: false };
       /* 平移开始前先摘掉图标的高亮，否则「over-handle」的 move 光标会盖住 grabbing */
-      posHandle.hover = false;
-      stage.classList.remove('over-handle');
+      setHover('');
       stage.setPointerCapture(event.pointerId);
       stage.classList.add('panning');
     });
@@ -19459,12 +19605,30 @@ window.addEventListener('unhandledrejection', function (event) {
         draw();
         return;
       }
+      if (rotHandle.drag && rotHandle.drag.pointerId === event.pointerId) {
+        var rd = rotHandle.drag;
+        var rpx = (event.clientX - m.rect.left) * m.dpr;
+        var rpy = (event.clientY - m.rect.top) * m.dpr;
+        /* 画布 Y 朝下，模型里的正角是逆时针 ⇒ 取反的 atan2 才是模型角度。
+           按下去那点就在环上，指针一旦离开圆心就一定有角度，不用护着 0。 */
+        var ang = deg(Math.atan2(-(rpy - rd.cy), rpx - rd.cx));
+        var step = ang - rd.last;
+        /* 相邻两次采样差超过半圈一定是跨了 ±180°，折算回最短路径 */
+        while (step > 180) step -= 360;
+        while (step < -180) step += 360;
+        rd.last = ang;
+        var nr = (Number(sys().rotation) || 0) + step;
+        /* 和位置一样取一位小数：界面上不会出现 43.2134876 这种数 */
+        sys().rotation = Math.round(nr * 10) / 10;
+        syncPath('rotation');
+        draw();
+        return;
+      }
       if (!drag) {
         /* 悬停在图标上时换成「可拖动」的手势提示 */
-        var was = posHandle.hover;
-        posHandle.hover = overHandle(event);
-        stage.classList.toggle('over-handle', posHandle.hover);
-        if (was !== posHandle.hover) draw();
+        var was = posHandle.hover || rotHandle.hover;
+        setHover(handleAt(event));
+        if (was !== (posHandle.hover || rotHandle.hover)) draw();
         return;
       }
       var dx = (event.clientX - drag.x) * m.dpr;
@@ -19478,8 +19642,14 @@ window.addEventListener('unhandledrejection', function (event) {
       if (posHandle.drag && posHandle.drag.pointerId === event.pointerId) {
         if (stage.hasPointerCapture && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
         posHandle.drag = null;
-        posHandle.hover = overHandle(event);
-        stage.classList.toggle('over-handle', posHandle.hover);
+        setHover(handleAt(event));
+        draw();
+        return;
+      }
+      if (rotHandle.drag && rotHandle.drag.pointerId === event.pointerId) {
+        if (stage.hasPointerCapture && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+        rotHandle.drag = null;
+        setHover(handleAt(event));
         draw();
         return;
       }
@@ -19650,6 +19820,12 @@ window.addEventListener('unhandledrejection', function (event) {
       var pres = event.target.closest('[data-pos-reset]');
       if (pres) {
         onPosReset();
+        return;
+      }
+      /* 「旋转复位」（2026-12-01 第三十六轮）：和上面那颗同款，只把 rotation 归零 */
+      var rres = event.target.closest('[data-rot-reset]');
+      if (rres) {
+        onRotReset();
         return;
       }
       var ltgl = event.target.closest('[data-label-toggle]');
@@ -20171,7 +20347,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.8',
+    version: '1.9',
     enter: enter,
     leave: leave,
     getState: function () {
