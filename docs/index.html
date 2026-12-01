@@ -2673,7 +2673,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.10</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.11</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2801,7 +2801,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.10</span>
+          <span class="version">v1.11</span>
         </div>
       </div>
     </aside>
@@ -14189,35 +14189,122 @@ window.addEventListener('unhandledrejection', function (event) {
     drawRotHandle(ctx, s, cx, cy, zoom);
   }
 
-  /* 画布上所有可见系统此刻一共有多少根粒子骨骼（2026-12-01 用户：
-     「把图中这个去掉，改为现在有多少根骨骼（不包含总骨骼）」）。
+  /* 导出一遍会得到多少根粒子骨骼（2026-12-01 用户：
+     「骨骼的数量不用根据画面实时变换，固定显示我导出会有多少骨骼就行」）。
+
+     和上一版的分界线：上一版数的是「此刻画面上活着的粒子」，播放 / 拖时间轴
+     时数字会跟着跳；而导出（bakeParticles）是把**整个周期重放一遍**，凡是这段
+     时间里发过发射序号的粒子都会占一根骨骼 —— 早死掉的、还没出生的都算。
+     所以这里照导出的口径推演：数「周期内一共发出多少个发射序号」。
+
      不含总骨骼：Spine 的 root 和每个系统顶上的 <系统名>_GEN 都不在
-     sim.particles 里，所以只要数粒子就天然把它们排除了。
-     按 gid 去重而不是直接数粒子个数 —— 导出时「一个发射序号一根骨骼」，
-     首尾循环时上一周期的粒子会和新周期撞同一个 gid、共用同一根骨骼，
-     当两颗数就会把数字报大。 */
-  function boneCount() {
-    var n = 0;
-    for (var i = 0; i < systems.length; i++) {
-      if (!systems[i].visible) continue;
-      var st = sims[i];
-      if (!st) continue;
-      var seen = new Set();
-      for (var j = 0; j < st.particles.length; j++) {
-        var p = st.particles[j];
-        if (p.gid != null) seen.add(p.gid);
+     sim.particles 里，是 buildOneSystem 单独补上去的，所以只要数发射序号，
+     天然就是「不含总骨骼」的那个数，不用按名字去减。
+
+     推演只算发射序号、不算粒子物理：骨骼本来就是「一个发射序号一根」，
+     粒子飞到哪里都不影响编号，只要能复刻出和导出**一模一样**的步长序列就够了
+     —— 步长序列差一个浮点尾数，「发射窗口最后一颗发没发出去」就会翻，
+     而这个差一位正是 19 和 20 的区别。所以这里不是自己写一个 while，
+     而是照着 bakeParticles 的调用节奏走：先 stepSim(0)，再按导出采样帧
+     f / SPINE_FPS 一帧一帧 advanceTo()，中间每步都是 advanceTo 里那套
+     stepGrid + 1/120 的循环。 */
+  function emitSeqCount(s, total, contiguous) {
+    var em = s.emission || {};
+    var burst = em.mode === 'burst';
+    var bt = Number(em.time) || 0;
+    var st = Number(em.streamStart) || 0;
+    var dur = Math.max(0, Number(em.duration) || 0);
+    var rate = Math.max(0, Number(em.rate) || 0);
+    /* spawnBurst() 里的夹取照抄一遍，两边的发射个数才是同一个数 */
+    var burstN = Math.max(0, Math.min(MAX_PARTICLES, Math.round(Number(em.count) || 0)));
+    var t = 0, carry = 0, done = false, seq = 0;
+    /* 只保留 stepSim 里跟发射序号有关的那几行，粒子物理一概不算 */
+    function stepLocal(dt) {
+      t += dt;
+      if (burst) {
+        if (!done && t >= bt) { seq += burstN; done = true; }
+        return;
       }
-      /* 导出时每个系统超过 SPINE_MAX_BONES 的发射序号直接丢掉，
-         这里跟着夹一下，HUD 才不会报出一个导不出来的数字。 */
-      n += Math.min(seen.size, SPINE_MAX_BONES);
+      /* 和 stepSim() 的持续发射分支逐字对应：只有在发射窗口内才累积，
+         累积满一颗发一颗，余数留到下一步 */
+      if (t >= st && t <= st + dur) {
+        carry += rate * dt;
+        var guard = 0;
+        while (carry >= 1 && guard++ < 200) { seq++; carry -= 1; }
+      }
     }
+    /* advanceTo 的完整复制：目标先吸到 1/120 网格，再按整步走 */
+    function advanceLocal(target) {
+      target = stepGrid(target);
+      if (target <= 0) { stepLocal(0); return; }
+      var guard2 = 0;
+      while (t < target - 1e-9 && guard2++ < 400000) {
+        var d = target - t;
+        stepLocal(d > STEP ? STEP : d);
+      }
+    }
+    advanceLocal(0);
+    if (contiguous) {
+      /* 预热：resetSim 里就是一句 advanceTo(period) 走到底，中间没有帧边界 */
+      advanceLocal(total);
+      return seq;
+    }
+    /* 采样节奏和 bakeParticles 对齐：帧数、降采样步长、末帧兜底三处都要一致，
+       否则「这一帧到底有没有发出最后一颗」会算反。 */
+    var frameCount = Math.max(1, Math.round(total * SPINE_FPS));
+    var stride = Math.max(1, Math.ceil(frameCount / 600));
+    for (var f = stride; f <= frameCount; f += stride) advanceLocal(f / SPINE_FPS);
+    if (frameCount % stride !== 0) advanceLocal(frameCount / SPINE_FPS);
+    return seq;
+  }
+
+  /* 「导出会有多少骨骼」的缓存。播放时 refreshTransport 每帧都调 updateHud，
+     而推演本身要按 1/120 秒走满整段（长动画几万步），不缓存会明显掉帧。
+     签名只覆盖真正影响发射序号的字段，改了别的参数不会让它失效。 */
+  var boneCountMemo = { sig: null, value: 0 };
+
+  /* 一个系统的骨骼数。首尾循环要多算一个窗口：导出会先预热一个周期，
+     预热留下的粒子带着 0…N-1 的发射序号，本周期又从 0 重新发号 ——
+     两边撞号共用骨骼，所以并集是「两个窗口里发得多的那一个」。
+     两个窗口的推演路径还不一样（预热是一次 advanceTo 走到底，主体是按帧走的），
+     浮点累积差一步，最后一颗算不算得出来会翻，所以两边都老老实实算一遍。 */
+  function oneSystemBones(sy) {
+    var seamless = sy.emission.mode === 'stream' && !!sy.emission.seamless;
+    if (!seamless) return Math.min(emitSeqCount(sy, naturalDuration(sy), false), SPINE_MAX_BONES);
+    var period = loopPeriod(sy);
+    var pre = Math.min(emitSeqCount(sy, period, true), SPINE_MAX_BONES);
+    var main = Math.min(emitSeqCount(sy, period, false), SPINE_MAX_BONES);
+    return Math.max(pre, main);
+  }
+
+  function exportBoneCount() {
+    var parts = [];
+    for (var i = 0; i < systems.length; i++) {
+      var s = systems[i], e = s.emission || {}, b = s.base || {};
+      parts.push([s.visible !== false ? 1 : 0, e.mode, e.time, e.count, e.rate,
+        e.duration, e.streamStart, e.seamless ? 1 : 0,
+        b.lifeMode, b.lifeMin, b.lifeMax].join(','));
+    }
+    var sig = parts.join('|');
+    if (boneCountMemo.sig === sig) return boneCountMemo.value;
+
+    /* 导出的系统池：可见的那些；全关着眼睛时导出器退回「全部导出」
+       （否则点了导出只报错），这里跟着退，两边才不会一个说有 0 根、
+       一个导出一整排骨骼。 */
+    var pool = [];
+    for (var pi = 0; pi < systems.length; pi++) if (systems[pi].visible !== false) pool.push(pi);
+    if (!pool.length) for (var pj = 0; pj < systems.length; pj++) pool.push(pj);
+
+    var n = 0;
+    for (var k = 0; k < pool.length; k++) n += oneSystemBones(systems[pool[k]]);
+    boneCountMemo = { sig: sig, value: n };
     return n;
   }
 
   function updateHud() {
     if (!dom.hud) return;
     var zoomTxt = Math.abs(view.zoom - 1) > 0.001 ? ' · ' + view.zoom.toFixed(2) + '×' : '';
-    dom.hud.textContent = boneCount() + ' 骨骼' + zoomTxt;
+    dom.hud.textContent = exportBoneCount() + ' 骨骼' + zoomTxt;
   }
 
   function applyView() {
@@ -16463,9 +16550,8 @@ window.addEventListener('unhandledrejection', function (event) {
        （死亡段顺带会把「实际死光时刻」重新量一遍，时间条长度跟着更新）。 */
     simOf(current).dirty = true;
     stepOne(current, stepGrid(time));
-    /* HUD 现在报的是骨骼数，它只在重算之后才是新值：改「粒子数量」时
-       onFieldInput 先调的 refreshTransport 读到的还是旧 sim，得在这里补一次，
-       否则数字要等下一次 seek / 播放才跟上。（2026-12-01） */
+    /* 数字是从参数推出来的（不再读 sim），所以这里其实不必补；
+       留着是因为 updateHud 顺带会把缩放后缀刷对，成本可以忽略。（2026-12-01） */
     updateHud();
     draw();
   }
@@ -20365,7 +20451,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.10',
+    version: '1.11',
     enter: enter,
     leave: leave,
     getState: function () {
