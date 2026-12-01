@@ -2499,9 +2499,19 @@ body.particle-active .sidebar { display: none !important; }
   padding: 3px 7px; border-radius: 5px;
   font: 10px/1.5 var(--mono); color:color-mix(in srgb, #9aa0ae calc(var(--ui-accent-inv) * 100%), #000);
   background: rgba(8, 10, 14, .62);
-  pointer-events: none; white-space: nowrap;
+  white-space: nowrap;
+  /* 这颗徽标要能出悬停提示（title），所以不能 pointer-events:none。
+     代价是它会挡住画布左上角那一小块，所以脚本里把它的 pointerdown / wheel
+     都吞掉 —— 既不误触发画布平移缩放，也不会漏到别处。 */
+  pointer-events: auto; cursor: help;
 }
-.pt-hud.right { left: auto; right: 9px; }
+/* 超过 Spine 单骨架 240 根上限：导出的多余发射序号会被丢掉，这里标成橙色提醒 */
+.pt-hud.is-over {
+  color:color-mix(in srgb, #ffb454 calc(var(--ui-accent-inv) * 100%), #000);
+  background: rgba(52, 34, 8, .82);
+  border: 1px solid rgba(255, 168, 70, .45);
+}
+.pt-hud.right { left: auto; right: 9px; pointer-events: none; cursor: default; }
 .pt-hud.right.is-error {
   white-space: normal; max-width: min(420px, calc(100% - 18px));
   color:color-mix(in srgb, #ffb4a8 calc(var(--ui-accent-inv) * 100%), #000); background: rgba(60, 12, 8, .82);
@@ -2673,7 +2683,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.11</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.12</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2801,7 +2811,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.11</span>
+          <span class="version">v1.12</span>
         </div>
       </div>
     </aside>
@@ -12913,6 +12923,21 @@ window.addEventListener('unhandledrejection', function (event) {
     return Math.ceil(t / STEP - 1e-6) * STEP;
   }
 
+  /* 把时间从 t 按 1/120 的整步推到 target，每一步回调 step(dt) 并返回新的 t。
+     advanceTo（真正的模拟）和「导出会有多少骨骼」的推演（emitSeqCount）都走这一个
+     循环 —— 两边的步长序列必须严格一致，差一个浮点尾数，「发射窗口最后一颗发没发
+     出去」就会翻，而这个差一位正是 19 和 20 的区别。（2026-12-01） */
+  function walkSteps(t, target, step) {
+    target = stepGrid(target);
+    if (target <= 0) return step(0);
+    var guard = 0;
+    while (t < target - 1e-9 && guard++ < 400000) {
+      var d = target - t;
+      t = step(d > STEP ? STEP : d);
+    }
+    return t;
+  }
+
   /* 把模拟推进到 target 秒。步长固定 1/120，且目标先吸到网格上
      —— 预热、播放、拖动时间轴、导出这四条路必须用完全相同的步长序列。不这样的话，
      步长会跟着屏幕刷新率乱跳，同一条轨迹算出来的落点和预热算出来的接缝状态对不上，
@@ -12929,11 +12954,10 @@ window.addEventListener('unhandledrejection', function (event) {
       return;
     }
     sim.started = true;
-    var guard = 0;
-    while (sim.t < target - 1e-9 && guard++ < 400000) {
-      var d = target - sim.t;
-      stepSim(d > STEP ? STEP : d);
-    }
+    sim.t = walkSteps(sim.t, target, function (dt) {
+      stepSim(dt);
+      return sim.t;
+    });
   }
 
   function resetSim(noPreRoll) {
@@ -14223,70 +14247,83 @@ window.addEventListener('unhandledrejection', function (event) {
       t += dt;
       if (burst) {
         if (!done && t >= bt) { seq += burstN; done = true; }
-        return;
-      }
-      /* 和 stepSim() 的持续发射分支逐字对应：只有在发射窗口内才累积，
-         累积满一颗发一颗，余数留到下一步 */
-      if (t >= st && t <= st + dur) {
+      } else if (t >= st && t <= st + dur) {
+        /* 和 stepSim() 的持续发射分支逐字对应：只有在发射窗口内才累积，
+           累积满一颗发一颗，余数留到下一步 */
         carry += rate * dt;
         var guard = 0;
         while (carry >= 1 && guard++ < 200) { seq++; carry -= 1; }
       }
+      return t;
     }
-    /* advanceTo 的完整复制：目标先吸到 1/120 网格，再按整步走 */
-    function advanceLocal(target) {
-      target = stepGrid(target);
-      if (target <= 0) { stepLocal(0); return; }
-      var guard2 = 0;
-      while (t < target - 1e-9 && guard2++ < 400000) {
-        var d = target - t;
-        stepLocal(d > STEP ? STEP : d);
-      }
-    }
-    advanceLocal(0);
+    /* 步进用 walkSteps，和 advanceTo 是同一个循环（见那儿的说明） */
+    t = walkSteps(t, 0, stepLocal);
     if (contiguous) {
       /* 预热：resetSim 里就是一句 advanceTo(period) 走到底，中间没有帧边界 */
-      advanceLocal(total);
+      walkSteps(t, total, stepLocal);
       return seq;
     }
     /* 采样节奏和 bakeParticles 对齐：帧数、降采样步长、末帧兜底三处都要一致，
        否则「这一帧到底有没有发出最后一颗」会算反。 */
     var frameCount = Math.max(1, Math.round(total * SPINE_FPS));
     var stride = Math.max(1, Math.ceil(frameCount / 600));
-    for (var f = stride; f <= frameCount; f += stride) advanceLocal(f / SPINE_FPS);
-    if (frameCount % stride !== 0) advanceLocal(frameCount / SPINE_FPS);
+    for (var f = stride; f <= frameCount; f += stride) t = walkSteps(t, f / SPINE_FPS, stepLocal);
+    if (frameCount % stride !== 0) walkSteps(t, frameCount / SPINE_FPS, stepLocal);
     return seq;
   }
 
   /* 「导出会有多少骨骼」的缓存。播放时 refreshTransport 每帧都调 updateHud，
      而推演本身要按 1/120 秒走满整段（长动画几万步），不缓存会明显掉帧。
      签名只覆盖真正影响发射序号的字段，改了别的参数不会让它失效。 */
-  var boneCountMemo = { sig: null, value: 0 };
+  var boneCountMemo = { sig: null, value: null };
 
-  /* 一个系统的骨骼数。首尾循环要多算一个窗口：导出会先预热一个周期，
-     预热留下的粒子带着 0…N-1 的发射序号，本周期又从 0 重新发号 ——
-     两边撞号共用骨骼，所以并集是「两个窗口里发得多的那一个」。
-     两个窗口的推演路径还不一样（预热是一次 advanceTo 走到底，主体是按帧走的），
-     浮点累积差一步，最后一颗算不算得出来会翻，所以两边都老老实实算一遍。 */
+  /* 一个系统的骨骼数 + 被丢弃的个数。
+     首尾循环要多算一个窗口：导出会先预热一个周期，预热留下的粒子带着 0…N-1 的
+     发射序号，本周期又从 0 重新发号 —— 两边撞号共用骨骼，所以并集是「两个窗口里
+     发得多的那一个」。两个窗口的推演路径还不一样（预热是一次 advanceTo 走到底，
+     主体是按帧走的），浮点累积差一步，最后一颗算不算得出来会翻，所以各算一遍取 max。
+     返回值里 dropped 是「有发射序号但超出 SPINE_MAX_BONES、导出时被丢掉」的个数
+     —— 导出器自己也数了同一个数（bundle.dropped），HUD 拿它提醒用户别踩线。 */
   function oneSystemBones(sy) {
     var seamless = sy.emission.mode === 'stream' && !!sy.emission.seamless;
-    if (!seamless) return Math.min(emitSeqCount(sy, naturalDuration(sy), false), SPINE_MAX_BONES);
-    var period = loopPeriod(sy);
-    var pre = Math.min(emitSeqCount(sy, period, true), SPINE_MAX_BONES);
-    var main = Math.min(emitSeqCount(sy, period, false), SPINE_MAX_BONES);
-    return Math.max(pre, main);
+    var raw;
+    if (!seamless) {
+      raw = emitSeqCount(sy, naturalDuration(sy), false);
+    } else {
+      var period = loopPeriod(sy);
+      raw = Math.max(emitSeqCount(sy, period, true), emitSeqCount(sy, period, false));
+    }
+    return { bones: Math.min(raw, SPINE_MAX_BONES), dropped: Math.max(0, raw - SPINE_MAX_BONES) };
   }
 
-  function exportBoneCount() {
+  /* 影响骨骼数的全部参数拼成一个签名。用 String() 逐个归一化：
+     以前直接 join，某个字段是 undefined 时会拼成 "undefined" 字面量，
+     恰好和真的字符串 "undefined" 撞签名；归一化之后不会再有这种歧义。 */
+  function boneSig() {
     var parts = [];
     for (var i = 0; i < systems.length; i++) {
       var s = systems[i], e = s.emission || {}, b = s.base || {};
-      parts.push([s.visible !== false ? 1 : 0, e.mode, e.time, e.count, e.rate,
-        e.duration, e.streamStart, e.seamless ? 1 : 0,
-        b.lifeMode, b.lifeMin, b.lifeMax].join(','));
+      parts.push([
+        s.visible !== false ? 1 : 0,
+        String(e.mode == null ? '' : e.mode),
+        String(Number(e.time) || 0),
+        String(Number(e.count) || 0),
+        String(Number(e.rate) || 0),
+        String(Number(e.duration) || 0),
+        String(Number(e.streamStart) || 0),
+        e.seamless ? 1 : 0,
+        String(b.lifeMode == null ? '' : b.lifeMode),
+        String(Number(b.lifeMin) || 0),
+        String(Number(b.lifeMax) || 0)
+      ].join(','));
     }
-    var sig = parts.join('|');
-    if (boneCountMemo.sig === sig) return boneCountMemo.value;
+    return parts.join('|');
+  }
+
+  /* 返回 { bones: 导出会有多少根粒子骨骼, dropped: 其中有多少颗被上限丢掉 } */
+  function exportBoneCount() {
+    var sig = boneSig();
+    if (boneCountMemo.sig === sig && boneCountMemo.value) return boneCountMemo.value;
 
     /* 导出的系统池：可见的那些；全关着眼睛时导出器退回「全部导出」
        （否则点了导出只报错），这里跟着退，两边才不会一个说有 0 根、
@@ -14295,16 +14332,33 @@ window.addEventListener('unhandledrejection', function (event) {
     for (var pi = 0; pi < systems.length; pi++) if (systems[pi].visible !== false) pool.push(pi);
     if (!pool.length) for (var pj = 0; pj < systems.length; pj++) pool.push(pj);
 
-    var n = 0;
-    for (var k = 0; k < pool.length; k++) n += oneSystemBones(systems[pool[k]]);
-    boneCountMemo = { sig: sig, value: n };
-    return n;
+    var n = 0, dropped = 0;
+    for (var k = 0; k < pool.length; k++) {
+      var one = oneSystemBones(systems[pool[k]]);
+      n += one.bones;
+      dropped += one.dropped;
+    }
+    boneCountMemo = { sig: sig, value: { bones: n, dropped: dropped } };
+    return boneCountMemo.value;
   }
 
   function updateHud() {
     if (!dom.hud) return;
+    var info = exportBoneCount();
     var zoomTxt = Math.abs(view.zoom - 1) > 0.001 ? ' · ' + view.zoom.toFixed(2) + '×' : '';
-    dom.hud.textContent = exportBoneCount() + ' 骨骼' + zoomTxt;
+    /* 超上限时不静默：导出器会把多出来的发射序号直接丢掉（bundle.dropped），
+       只在角上写个「240 骨骼」的话，用户根本不知道还有 60 颗没导出来。
+       有丢弃就改成橙色并补一句，鼠标悬停还能看到完整解释。 */
+    var over = info.dropped > 0;
+    dom.hud.textContent = info.bones + ' 骨骼' +
+      (over ? ' · 丢 ' + info.dropped : '') + zoomTxt;
+    dom.hud.classList.toggle('is-over', over);
+    dom.hud.title = over
+      ? '当前参数会发出 ' + (info.bones + info.dropped) + ' 个发射序号，' +
+        '但 Spine 单骨架最多 240 根，超出的 ' + info.dropped + ' 颗会被丢弃。' +
+        '调小「粒子数量」或「发射速率 × 持续时间」可以全部导出。'
+      : '这次导出会生成 ' + info.bones + ' 根粒子骨骼（不含 root 与各系统的 _GEN 总骨骼）。' +
+        '数字由发射参数推算，不随播放变化。';
   }
 
   function applyView() {
@@ -19532,6 +19586,16 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function exportSpine() {
     if (spineBusy) return;
+    /* 导出前先按和 HUD 同一套推演量一遍（2026-12-01）：
+       以前 rate 1 / 持续时间 1 这种参数，画面上看着有粒子在闪，导出却只报
+       「时间轴里没有粒子」，用户完全不知道是哪儿的问题。推演已经写好了，
+       这里提前拦一道，直接说清楚整个周期只发出 0 颗、该调哪个参数。 */
+    var pre = exportBoneCount();
+    if (pre.bones <= 0) {
+      status('按当前参数，整个周期一颗粒子都发不出来，导不出任何骨骼：' +
+        '爆发模式请把「粒子数量」调大，持续模式请把「发射速率」或「持续时间」调大。', 9000, true);
+      return;
+    }
     spineBusy = true;
     var wasPlaying = playing;
     /* 上一次拖动可能还压着一次没落的 seek：先落定再记时间，恢复时才回到用户看到的帧 */
@@ -19612,6 +19676,9 @@ window.addEventListener('unhandledrejection', function (event) {
 
     stage.addEventListener('wheel', function (event) {
       if (!active) return;
+      /* 左上角那颗骨骼数徽标现在能吃鼠标（为了出 title 提示），
+         滚轮停在它上面时别顺手把画布缩放了 —— 用户是想看说明，不是想缩放。 */
+      if (dom.hud && event.target === dom.hud) return;
       event.preventDefault();
       if (event.ctrlKey || event.metaKey || !event.shiftKey) {
         zoomCentered(event.deltaY < 0 ? 1.12 : 1 / 1.12);
@@ -19648,6 +19715,8 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     stage.addEventListener('pointerdown', function (event) {
       if (!active) return;
+      /* 骨骼数徽标盖在画布左上角，按下去不该开始平移视角（它上面的点击只是看提示） */
+      if (dom.hud && event.target === dom.hud) return;
       if (event.button !== 0 && event.button !== 1) return;
       if (event.button === 0 && handleAt(event) === 'pos') {
         posHandle.drag = {
@@ -20451,7 +20520,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.11',
+    version: '1.12',
     enter: enter,
     leave: leave,
     getState: function () {
