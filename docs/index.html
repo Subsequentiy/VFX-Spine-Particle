@@ -2670,7 +2670,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.6</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.7</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2798,7 +2798,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.6</span>
+          <span class="version">v1.7</span>
         </div>
       </div>
     </aside>
@@ -18532,7 +18532,12 @@ window.addEventListener('unhandledrejection', function (event) {
         }
         var u = clamp(p.age / p.life, 0, 1);
         var sf = lifeScale(life.scale, u);
-        var wp = worldFromLocal(s, p.x, p.y);
+        /* 导出用**局部**坐标（不叠系统 X/Y）：系统位移由父骨骼 _GEN 承担，
+           这样在 Spine 里拖 _GEN 就是整体移动，而不是被烘焙进每根粒子骨骼的
+           位移关键帧里（2026-12-01 用户：「改变对象属性 XY 时不要改变每个骨骼
+           的位置，而是改变总骨骼的位置」）。画布那边仍然走 worldFromLocal。 */
+        var lx = spineR4(Number(p.x) || 0);
+        var ly = spineR4(Number(p.y) || 0);
         /* 大小分离 XY（2026-11-03 第二十四轮）：sc 是 X、sc2 是 Y。
            Y 缺省（没分离）时直接拷 X 那一份 —— 和以前单值的时候逐字节相同；
            分离之后 Y 吃自己的倍率和缩放曲线的 Y 分量（和画布同一套算法）。 */
@@ -18540,8 +18545,8 @@ window.addEventListener('unhandledrejection', function (event) {
         var scy = p.sy == null ? scx : spineR4(Math.max(0, (Number(p.sy) || 1) * sf[1]));
         rec.keys.push({
           t: spineTime(tn),
-          x: spineR4(wp[0]),
-          y: spineR4(wp[1]),
+          x: lx,
+          y: ly,
           rot: spineR4(Number(p.rot) || 0),
           sc: scx,
           sc2: scy,
@@ -18594,11 +18599,13 @@ window.addEventListener('unhandledrejection', function (event) {
              以前这里拷的是上一帧（lastK）的值，位移和旋转末尾就多出一格原地不动的
              重复帧，拟合器（spineFit 末尾的同值去重）顺手把它删掉，位移轨道于是
              总是差死亡帧一格 —— 参考动画的四条轨道是齐的，咱们的只有缩放和附件齐。 */
-          var wpEnd = worldFromLocal(s, p.x, p.y);
+          /* 局部坐标，和逐帧采样保持一致（系统位移归 _GEN 骨骼） */
+          var lxEnd = spineR4(Number(p.x) || 0);
+          var lyEnd = spineR4(Number(p.y) || 0);
           rec.keys.push({
             t: rec.end,
-            x: spineR4(wpEnd[0]),
-            y: spineR4(wpEnd[1]),
+            x: lxEnd,
+            y: lyEnd,
             rot: spineR4(Number(p.rot) || 0),
             sc: scxEnd,
             sc2: scyEnd,
@@ -18838,7 +18845,16 @@ window.addEventListener('unhandledrejection', function (event) {
       var blend = s.appearance.blend === 'normal' ? 'normal' : 'additive';
       var sysName = plan.tree;
       var genName = plan.gen;
-      var bones = [{ name: genName, parent: 'root' }];
+      /* 系统 X/Y 写在 _GEN 这根父骨骼的静止姿态上，粒子骨骼只带局部坐标
+         （见 bakeParticles 里的说明）。这样整条特效在 Spine 里是「拖 _GEN
+         整体移动」，粒子骨骼的位移关键帧只描述粒子自己怎么飞，不含系统偏移。
+         位置是 0 时不写这两个字段，保持 json 干净。 */
+      var genX = Number(s.position && s.position.x) || 0;
+      var genY = Number(s.position && s.position.y) || 0;
+      var genBone = { name: genName, parent: 'root' };
+      if (Math.abs(genX) > 1e-6) genBone.x = spineR4(genX);
+      if (Math.abs(genY) > 1e-6) genBone.y = spineR4(genY);
+      var bones = [genBone];
       var slots = [];
       var skinAtt = {};
       var keyCount = { frames: 0, tracks: 0, curves: 0 };
@@ -20120,7 +20136,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.6',
+    version: '1.7',
     enter: enter,
     leave: leave,
     getState: function () {
