@@ -1958,6 +1958,11 @@ body.particle-active .sidebar { display: none !important; }
 .pt-res-inline { display: flex; align-items: center; gap: 6px; }
 .pt-res-inline .pt-num { width: 100%; min-width: 0; }
 .pt-res-x { color: var(--dim); font: 11px var(--mono); flex: 0 0 auto; }
+/* 循环次数下拉（第七十八轮）：和上面两行的输入框同宽同高 */
+#pt-record-group .pt-select { width: 100%; }
+/* 预览「出生 / 死亡」时循环次数没有意义（那两段是过渡动画），置灰但仍然
+   保留在界面上 —— 直接隐藏会让整组高度跳一下，用户以为功能消失了。 */
+#pt-rec-loops:disabled { opacity: .45; cursor: not-allowed; }
 #pt-record-mp4 { width: 100%; height: 27px; }
 /* 录制按钮禁用态（录制中）：不要只靠颜色变淡，光标也换掉 */
 #pt-record-mp4:disabled { opacity: 0.5; cursor: progress; }
@@ -2683,7 +2688,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.12</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.13</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2811,7 +2816,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.12</span>
+          <span class="version">v1.13</span>
         </div>
       </div>
     </aside>
@@ -3154,6 +3159,22 @@ body.particle-active .sidebar { display: none !important; }
                 <span class="pt-res-x">×</span>
                 <input class="pt-num" type="number" id="pt-rec-h" min="2" max="4096" step="2"
                   value="512" aria-label="录制高度" title="视频高度（像素）。导入背景图时自动填背景图高度，可手动改；H.264 只接受偶数，奇数会向上取偶">
+              </span>
+            </div>
+            <!-- 循环次数（2026-12-01 第七十八轮）：用户要求「录制视频时支持选择循环次数」。
+                 只对「循环」(idle) 生效 —— 出生 / 死亡是过渡动画，重复播没有意义，
+                 选到那两段时这一行自动置灰（见 syncRecLoopEnabled）。 -->
+            <div class="pt-field pt-export-row">
+              <span class="pt-label">循环次数</span>
+              <span class="pt-inline">
+                <select class="pt-select" id="pt-rec-loops" aria-label="录制循环次数"
+                  title="整条时间轴录几遍。时间轴 90 帧、选 3 次，录出来就是 270 帧（30fps 共 9 秒）。只对「循环」动画有效">
+                  <option value="1" selected>1 次</option>
+                  <option value="2">2 次</option>
+                  <option value="3">3 次</option>
+                  <option value="4">4 次</option>
+                  <option value="5">5 次</option>
+                </select>
               </span>
             </div>
             <div class="pt-field full">
@@ -18211,6 +18232,8 @@ window.addEventListener('unhandledrejection', function (event) {
     seek(0);
     animPreviewSig = null;
     refreshAnimPreview();
+    /* 循环次数只对「循环」有效：切到出生 / 死亡就把下拉置灰（第七十八轮） */
+    syncRecLoopEnabled();
   }
 
   /* 精简容差：位移用世界单位，旋转用角度，缩放用倍率，颜色用 0-255 分量 */
@@ -19870,7 +19893,17 @@ window.addEventListener('unhandledrejection', function (event) {
        syncRecControls 只在「用户没表达过意见」时才用背景图尺寸覆盖它。 */
     if (dom.recW) dom.recW.addEventListener('input', function () { dom.recW.dataset.touched = '1'; });
     if (dom.recH) dom.recH.addEventListener('input', function () { dom.recH.dataset.touched = '1'; });
+    /* 换循环次数不用重算任何东西，只是改变下一次录制走几遍；
+       但要刷新一次提示里的帧数（「45 帧 × 3 次 → 录 135 帧」）。
+       时间轴长度会随发射参数变，所以悬停时再刷一遍 —— 比在 refreshTransport
+       里每帧算一次便宜，用户看到的又永远是当下的真实帧数。 */
+    if (dom.recLoops) {
+      dom.recLoops.addEventListener('change', syncRecLoopEnabled);
+      dom.recLoops.addEventListener('pointerenter', syncRecLoopEnabled);
+      dom.recLoops.addEventListener('focus', syncRecLoopEnabled);
+    }
     syncRecControls();
+    syncRecLoopEnabled();
     var recCancelBtn = document.getElementById('pt-rec-cancel');
     if (recCancelBtn) recCancelBtn.addEventListener('click', function () {
       window.__ptRecCancel = true;
@@ -20116,6 +20149,7 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.projectInput = $('pt-project-input');
     dom.recW = $('pt-rec-w');
     dom.recH = $('pt-rec-h');
+    dom.recLoops = $('pt-rec-loops');
     dom.recordMp4 = $('pt-record-mp4');
     dom.animList = $('pt-anim-list');
     dom.animHint = $('pt-anim-hint');
@@ -20270,6 +20304,11 @@ window.addEventListener('unhandledrejection', function (event) {
      第五十一轮起尺寸由「分辨率」那两个数字框给（见 recTargetSize），
      导入背景时自动填背景尺寸，也可以手动改。 */
   var REC_FPS = 30;               /* 和 SPINE_FPS 一致，录出来能直接和导出动画对帧 */
+  var REC_LOOP_MAX = 5;           /* 录制循环次数上限（第七十八轮，界面只给 1…5） */
+  /* 循环录制时把第一遍的每一帧存成 ImageBitmap 供后面几遍重放。存不存得起按
+     字节数算：一帧 W×H×4。上限 256 MB —— 512×512 能存 256 帧（约 8.5 秒），
+     1080p 只能存 32 帧。超了就退回「每遍重新 seek」，不做这件事。 */
+  var REC_LOOP_REPLAY_MAX = 268435456;
   var recBusy = false;
 
   function recSupported() {
@@ -20293,6 +20332,39 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!(w > 0)) w = 512;
     if (!(h > 0)) h = 512;
     return { w: recEven(w), h: recEven(h) };
+  }
+
+  /* 录制循环几遍（第七十八轮）。只对「循环」(idle) 生效 —— 出生 / 死亡是
+     过渡动画，重复播没有意义，选到那两段时界面置灰、这里也直接返回 1。
+     范围夹在 1…REC_LOOP_MAX，界面上只给 1…5 五个选项，非法值一律当 1。 */
+  function recLoopCount() {
+    /* 出生 / 死亡：不管下拉停在几，都只录一遍 */
+    if (previewAnim) return 1;
+    var v = dom.recLoops ? Number(dom.recLoops.value) : 1;
+    if (!(v >= 1)) v = 1;
+    v = Math.round(v);
+    if (v > REC_LOOP_MAX) v = REC_LOOP_MAX;
+    return v;
+  }
+
+  /* 循环次数下拉的可用态：只有「循环」那一段能调。
+     置灰而不是隐藏 —— 隐藏会让这一组的高度跳一下，用户以为功能没了。
+     提示里写的是**当前工程真实的帧数**（按时间轴长度算），不是写死的 90 帧：
+     用户改了发射参数、时间轴变成 45 帧，这里也要跟着说 45。 */
+  function syncRecLoopEnabled() {
+    if (!dom.recLoops) return;
+    var on = !previewAnim;
+    dom.recLoops.disabled = !on;
+    if (!on) {
+      /* 下拉里可能还停着 3，但出生 / 死亡只录一遍 —— 说清楚，别让人以为会录 3 遍 */
+      dom.recLoops.title = '只在「循环」动画下有效：出生 / 死亡是过渡动画，重复播没有意义' +
+        '（现在选中的是「' + (previewAnim === 'born' ? '出生' : '死亡') + '」，只录 1 遍）';
+      return;
+    }
+    var cyc = Math.max(1, Math.round(duration() * REC_FPS));
+    var n = recLoopCount();
+    dom.recLoops.title = '整条时间轴录几遍。当前时间轴 ' + cyc + ' 帧，选 ' + n + ' 次 → 录 ' +
+      (cyc * n) + ' 帧（' + REC_FPS + 'fps 共 ' + (cyc * n / REC_FPS).toFixed(2) + ' 秒）';
   }
 
   /* 背景图在录制里怎么放。
@@ -20395,6 +20467,14 @@ window.addEventListener('unhandledrejection', function (event) {
     setPlaying(false);
     recOverlay(true, '正在准备录制…', 0, 1);
     if (dom.recordMp4) dom.recordMp4.disabled = true;
+    /* 循环次数在开录那一刻就钉住（第七十八轮）：下面 recPickConfig 是个 await，
+       这期间用户还能动下拉；钉住之后录出来的帧数就是开始那一刻显示的那个数，
+       不会「录到一半改成 5 次」。界面也一起置灰，别让人以为还能改。 */
+    var loops = recLoopCount();
+    if (dom.recLoops) dom.recLoops.disabled = true;
+    /* 循环录制重放用的帧快照。声明在 try 外面，finally 里统一关闭 ——
+       中途抛错（取消 / 编码器报错）时也不会留一堆 ImageBitmap 占内存。 */
+    var frames = [];
     /* 录制期间和烘焙一样：不让 scheduleResim / tick 来踩正在读的 sim */
     baking = true;
 
@@ -20406,7 +20486,11 @@ window.addEventListener('unhandledrejection', function (event) {
          因为多系统时时间轴取的是最长的那个，和眼睛看到的预览长度一致；
          born / die 用它们各自那一段的长度。 */
       var total = previewAnim ? previewDuration(previewAnim) : duration();
-      var frameCount = Math.max(1, Math.round(total * REC_FPS));
+      /* 一遍（一个周期）有多少帧 */
+      var cycleFrames = Math.max(1, Math.round(total * REC_FPS));
+      /* 循环次数已经在开录时钉在 loops 里（见上面），这里只算总帧数：
+         选 3 次、周期 90 帧 → 录 270 帧。 */
+      var frameCount = cycleFrames * loops;
 
       /* 离屏画布：不动用户正在看的那个 canvas，录完也不用还原它的尺寸 */
       var cv = document.createElement('canvas');
@@ -20439,29 +20523,64 @@ window.addEventListener('unhandledrejection', function (event) {
          循环从稳态、死亡从停掉发射往下走），见 stepOne。 */
       for (var si = 0; si < sims.length; si++) { sims[si].dirty = true; sims[si].dieMode = false; }
 
+      /* 循环录制：第一遍真跑一遍并逐帧存图，后面几遍直接重放这些图（第七十八轮）。
+         为什么不能「每遍都重新 seek 一遍」：seek 回 0 会触发 resetSim，而 resetSim
+         里有一条 loopCache 预热缓存 —— 有缓存时把上一周期的粒子克隆回来，没缓存时
+         才真跑一整段，两条路出来的粒子状态并不逐位相同。结果就是录 3 遍时第 1 遍
+         会和后面几遍差一颗粒子，循环点上看得出跳一下，而这正是循环录制最不该有的。
+         只把缓存清掉也不够稳（实测仍会偶发差一帧）。
+         所以这里改成「第一遍渲染出来的就是标准答案」：后面几遍不再碰模拟，直接把
+         第一遍的图重放一遍。这样多遍之间逐像素相同是由构造保证的，和模拟、缓存、
+         浮点累积都无关，接缝处一定不会跳。
+         内存：一帧 W×H×4 字节，周期帧数 × 这点。超过 REC_LOOP_REPLAY_MAX 就退回
+         「每遍重新 seek」—— 那种情况周期太长、本来也很难当循环素材用。 */
+      var replay = !!(loops > 1 && !previewAnim &&
+        cycleFrames * size.w * size.h * 4 <= REC_LOOP_REPLAY_MAX);
+
       /* 取景缩放：录背景时按「画面宽 / 图宽」算，让底图正好铺满整帧；
          不录背景时用世界尺寸那套（0.9 留边）—— 两种都和用户的缩放无关。 */
       var recZoom = withBg ? recFraming(size.w, size.h) : null;
 
       /* 逐帧：t = f / REC_FPS，先 seek 到位再渲染。
-         seek 会走 stepTo → advanceTo，和播放 / 导出同一条路。 */
+         seek 会走 stepTo → advanceTo，和播放 / 导出同一条路。
+         开了循环次数（loops > 1）时只真算第一遍：第一遍每帧渲染完顺手存一张
+         ImageBitmap，后面几遍直接把这张图喂给编码器（见上面 replay 的说明）。
+         没开循环次数、或者帧太大存不下时，就退回原来的做法：时间在周期内回绕
+         f % cycleFrames，每遍重新 seek 一遍。
+         时间戳始终用连续的 f（间隔恒为 1/30 秒），视频是一条连续的流。 */
       for (var f = 0; f < frameCount; f++) {
         if (encErr) throw encErr;
         if (recCancelRequested()) throw new Error('__cancelled__');
-        seek(f / REC_FPS);
-        renderScene(rctx, size.w, size.h, {
-          grid: false,
-          background: withBg,          /* 第五十轮：默认把导入的背景录进去 */
-          overlays: false,
-          ignoreView: true,
-          zoom: recZoom
-        });
-        var vf = new VideoFrame(cv, {
-          timestamp: Math.round(f * 1e6 / REC_FPS),
-          duration: Math.round(1e6 / REC_FPS)
-        });
-        /* 每 1 秒一个关键帧：拖进度条能定位，也不至于让文件变大太多 */
-        encoder.encode(vf, { keyFrame: f % REC_FPS === 0 });
+        var ft = f % cycleFrames;
+        var vf;
+        if (replay && f >= cycleFrames) {
+          /* 第 2 遍起：直接复用第一遍第 ft 帧的那张图，模拟一点都不碰 */
+          vf = new VideoFrame(frames[ft], {
+            timestamp: Math.round(f * 1e6 / REC_FPS),
+            duration: Math.round(1e6 / REC_FPS)
+          });
+        } else {
+          seek(ft / REC_FPS);
+          renderScene(rctx, size.w, size.h, {
+            grid: false,
+            background: withBg,          /* 第五十轮：默认把导入的背景录进去 */
+            overlays: false,
+            ignoreView: true,
+            zoom: recZoom
+          });
+          /* 第一遍顺手存图，供后面几遍重放 */
+          if (replay && f < cycleFrames) {
+            frames[f] = await createImageBitmap(cv);
+          }
+          vf = new VideoFrame(cv, {
+            timestamp: Math.round(f * 1e6 / REC_FPS),
+            duration: Math.round(1e6 / REC_FPS)
+          });
+        }
+        /* 每 1 秒一个关键帧：拖进度条能定位，也不至于让文件变大太多。
+           每遍循环的第一帧也钉成关键帧 —— 有些播放器跳到循环点时会先找
+           关键帧，不钉的话循环头会有一瞬间的糊。 */
+        encoder.encode(vf, { keyFrame: f % REC_FPS === 0 || ft === 0 });
         vf.close();
         if (f % 4 === 0) {
           recOverlay(true, '正在录制 ' + segName + '…', f + 1, frameCount);
@@ -20472,6 +20591,7 @@ window.addEventListener('unhandledrejection', function (event) {
           while (encoder.encodeQueueSize > 6) await ptYield();
         }
       }
+      /* 快照的关闭放在 finally 里统一做（见下），这里不再单独关一次 */
 
       recOverlay(true, '正在封装 MP4…', frameCount, frameCount);
       await encoder.flush();
@@ -20481,8 +20601,10 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!seen) throw new Error('没有编出任何帧');
 
       var bytes = muxer.build();
+      /* 文件名带上循环次数（第七十八轮）：录 3 遍就叫 …_x3.mp4，一遍时不加后缀，
+         和以前的文件名完全一致（不给已经用惯的人添麻烦）。 */
       var fname = safeFileName(sys().name, 'particle') + '_' + segName + '_' +
-        size.w + 'x' + size.h + '.mp4';
+        size.w + 'x' + size.h + (loops > 1 ? '_x' + loops : '') + '.mp4';
       var blob = new Blob([bytes], { type: 'video/mp4' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -20493,7 +20615,12 @@ window.addEventListener('unhandledrejection', function (event) {
       document.body.removeChild(a);
       setTimeout(function () { URL.revokeObjectURL(url); }, 6000);
 
-      status('已录制 ' + fname + ' · ' + frameCount + ' 帧 / ' + REC_FPS + 'fps · ' +
+      /* 循环多次时把「270 帧（90 帧 × 3 次）」写清楚，用户一眼能对上预期 */
+      status('已录制 ' + fname + ' · ' +
+        (loops > 1
+          ? frameCount + ' 帧（' + cycleFrames + ' 帧 × ' + loops + ' 次）'
+          : frameCount + ' 帧') +
+        ' / ' + REC_FPS + 'fps · ' +
         size.w + '×' + size.h + (withBg ? ' · 含背景' : '') + ' · ' +
         (bytes.length / 1048576).toFixed(2) + ' MB', 9000);
     } catch (err) {
@@ -20506,7 +20633,17 @@ window.addEventListener('unhandledrejection', function (event) {
     } finally {
       baking = false;
       recBusy = false;
+      /* 循环录制的帧快照在这里统一释放：正常结束、取消、编码器报错都会走到
+         这里，不会留下几十张 ImageBitmap 占内存/显存。 */
+      for (var fi = 0; fi < frames.length; fi++) {
+        if (frames[fi] && frames[fi].close) frames[fi].close();
+      }
+      frames.length = 0;
       if (dom.recordMp4) dom.recordMp4.disabled = false;
+      /* 循环次数下拉恢复：syncRecLoopEnabled 会按「现在是哪一段动画」重新决定
+         能不能调，不要在这里硬写 disabled=false —— 预览停在出生 / 死亡时
+         仍然该是灰的。 */
+      syncRecLoopEnabled();
       recOverlay(false);
       /* 还原到录制前的时间和播放状态。用整块重算而不是直接赋值：
          录制的逐帧 seek 把 sim 推到了别的位置，直接改 time 会让画面和
@@ -20520,7 +20657,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.12',
+    version: '1.13',
     enter: enter,
     leave: leave,
     getState: function () {
