@@ -2673,7 +2673,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.9</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.10</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2801,7 +2801,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.9</span>
+          <span class="version">v1.10</span>
         </div>
       </div>
     </aside>
@@ -3050,7 +3050,7 @@ body.particle-active .sidebar { display: none !important; }
     <div class="pt-center">
       <div class="pt-stage" id="pt-stage">
         <canvas id="pt-canvas" aria-label="粒子预览"></canvas>
-        <span class="pt-hud" id="pt-hud">0 粒子</span>
+        <span class="pt-hud" id="pt-hud">0 骨骼</span>
         <span class="pt-hud right" id="pt-hud-right"></span>
       </div>
       <!-- 时间轴（2026-11-03 第二十七轮，参考用户给的图 7）：左边系统列表，
@@ -14189,13 +14189,27 @@ window.addEventListener('unhandledrejection', function (event) {
     drawRotHandle(ctx, s, cx, cy, zoom);
   }
 
-  /* 画布上所有可见系统的粒子总数（HUD 和 API 用） */
-  function aliveCount() {
+  /* 画布上所有可见系统此刻一共有多少根粒子骨骼（2026-12-01 用户：
+     「把图中这个去掉，改为现在有多少根骨骼（不包含总骨骼）」）。
+     不含总骨骼：Spine 的 root 和每个系统顶上的 <系统名>_GEN 都不在
+     sim.particles 里，所以只要数粒子就天然把它们排除了。
+     按 gid 去重而不是直接数粒子个数 —— 导出时「一个发射序号一根骨骼」，
+     首尾循环时上一周期的粒子会和新周期撞同一个 gid、共用同一根骨骼，
+     当两颗数就会把数字报大。 */
+  function boneCount() {
     var n = 0;
     for (var i = 0; i < systems.length; i++) {
       if (!systems[i].visible) continue;
       var st = sims[i];
-      if (st) n += st.particles.length;
+      if (!st) continue;
+      var seen = new Set();
+      for (var j = 0; j < st.particles.length; j++) {
+        var p = st.particles[j];
+        if (p.gid != null) seen.add(p.gid);
+      }
+      /* 导出时每个系统超过 SPINE_MAX_BONES 的发射序号直接丢掉，
+         这里跟着夹一下，HUD 才不会报出一个导不出来的数字。 */
+      n += Math.min(seen.size, SPINE_MAX_BONES);
     }
     return n;
   }
@@ -14203,7 +14217,7 @@ window.addEventListener('unhandledrejection', function (event) {
   function updateHud() {
     if (!dom.hud) return;
     var zoomTxt = Math.abs(view.zoom - 1) > 0.001 ? ' · ' + view.zoom.toFixed(2) + '×' : '';
-    dom.hud.textContent = aliveCount() + ' 粒子' + zoomTxt;
+    dom.hud.textContent = boneCount() + ' 骨骼' + zoomTxt;
   }
 
   function applyView() {
@@ -16449,6 +16463,10 @@ window.addEventListener('unhandledrejection', function (event) {
        （死亡段顺带会把「实际死光时刻」重新量一遍，时间条长度跟着更新）。 */
     simOf(current).dirty = true;
     stepOne(current, stepGrid(time));
+    /* HUD 现在报的是骨骼数，它只在重算之后才是新值：改「粒子数量」时
+       onFieldInput 先调的 refreshTransport 读到的还是旧 sim，得在这里补一次，
+       否则数字要等下一次 seek / 播放才跟上。（2026-12-01） */
+    updateHud();
     draw();
   }
   /* 哪些路径改了要重推演？位置和外观是画的时候才读的（worldFromLocal /
@@ -20347,7 +20365,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.9',
+    version: '1.10',
     enter: enter,
     leave: leave,
     getState: function () {
