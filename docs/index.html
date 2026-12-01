@@ -2670,7 +2670,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.7</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.8</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2798,7 +2798,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.7</span>
+          <span class="version">v1.8</span>
         </div>
       </div>
     </aside>
@@ -12359,6 +12359,11 @@ window.addEventListener('unhandledrejection', function (event) {
       name: 'Particle System ' + (index + 1),
       visible: true,
       position: { x: 0, y: 0 },
+      /* 系统级旋转（2026-12-01 按用户要求加回来）：
+         绕系统原点整体旋转，不参与模拟 —— 和 position 一样是「摆放」参数。
+         画布上粒子的世界坐标、贴图朝向、发射器图标都跟着转；
+         导出时写到父骨骼 _GEN 的 rotation 上，粒子骨骼仍只带局部数据。 */
+      rotation: 0,
       emission: {
         mode: 'burst',
         time: 0,
@@ -12503,9 +12508,12 @@ window.addEventListener('unhandledrejection', function (event) {
         noise: {
           enabled: false,
           strengthMode: 'fixed',
-          strength: 30,
+          /* 2026-12-01 按用户要求调默认：固定 20，随机 20~40。
+             以前是固定 30 / 随机 20~80，随机范围拉开太猛，
+             一开就容易把粒子吹散。 */
+          strength: 20,
           strengthMin: 20,
-          strengthMax: 80,
+          strengthMax: 40,
           scale: 100,
           speed: 1
         }
@@ -13378,12 +13386,26 @@ window.addEventListener('unhandledrejection', function (event) {
   /* Rendering                                                          */
   /* ------------------------------------------------------------------ */
 
-  /* 局部 → 世界：只有位移，没有旋转 / 缩放。
-     系统级旋转和缩放原来在这里参与坐标变换，2026-10-30 按需求删掉了：
-     摆放整条效果用「系统 X / Y」，要改大小就改发射器尺寸和粒子大小本身，
-     免得同一件事有两个入口。 */
+  /* 局部 → 世界：旋转 + 位移，没有缩放。
+     系统级缩放原来在这里参与坐标变换，2026-10-30 按需求删掉了：
+     要改大小就改发射器尺寸和粒子大小本身，免得同一件事有两个入口。
+     系统级旋转 2026-12-01 按用户要求加回来（「对象属性中增加粒子系统旋转」）：
+     先绕原点转 s.rotation 度，再平移 s.position —— 和 Spine 里父骨骼的
+     translate + rotation 是同一个顺序，导出后两边对得上。 */
   function worldFromLocal(s, x, y) {
-    return [x + (Number(s.position.x) || 0), y + (Number(s.position.y) || 0)];
+    var px = Number(s.position && s.position.x) || 0;
+    var py = Number(s.position && s.position.y) || 0;
+    var a = rad(Number(s.rotation) || 0);
+    if (!a) return [x + px, y + py];
+    var c = Math.cos(a);
+    var sn = Math.sin(a);
+    return [x * c - y * sn + px, x * sn + y * c + py];
+  }
+
+  /* 系统旋转的度数（画布渲染要用它把粒子朝向和发射器图标一起转）。
+     系统对象可能来自老工程文件、没有这个字段，统一在这里兜成 0。 */
+  function systemRotation(s) {
+    return Number(s && s.rotation) || 0;
   }
 
   /* 没有贴图时的默认粒子：纯白正方形，不是软光斑。
@@ -13898,6 +13920,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var k = zoom;
     ctx.save();
     ctx.translate(sx, sy);
+    /* 系统旋转：整个图标（圆环 / 矩形框 / 锥形）跟着转，和粒子实际位置一致。
+       锥形自己的「锥形旋转」在下面那一支里再转一次，两者会叠加 ——
+       这正是期望语义：系统旋转是外层容器，锥形旋转是发射器自身的朝向。 */
+    var gizmoRot = systemRotation(s);
+    if (gizmoRot) ctx.rotate(-rad(gizmoRot));
     /* 「锥形旋转」2026-11-03 第二十一轮挪进下面锥形那一支：以前这一句对四种
        类型都生效，于是「锥形旋转」不为 0 时矩形的虚线外框（以及点的十字、
        圆的环）会跟着一起转 —— 用户报的「锥形的锥形旋转会对矩形造成影响」
@@ -13998,6 +14025,9 @@ window.addEventListener('unhandledrejection', function (event) {
        正常时间轴下 previewRamp 恒为 1，画出来和以前一模一样。 */
     var ramp = previewRamp(idx, time);
     if (ramp <= 0.001) { unfocusSim(); return; }
+    /* 系统旋转要在粒子朝向里一起转：Spine 里 _GEN 的 rotation 会自动带动
+       子骨骼，画布上没有骨骼树，这一下得自己叠上去，否则贴图朝向和导出对不上。 */
+    var sysRot = systemRotation(s);
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
       var u = clamp(p.age / p.life, 0, 1);
@@ -14026,7 +14056,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if (dw < 0.3 && dh < 0.3) continue;
       ctx.save();
       ctx.translate(sx, sy);
-      ctx.rotate(-rad(Number(p.rot) || 0));
+      ctx.rotate(-rad((Number(p.rot) || 0) + sysRot));
       ctx.globalAlpha = alpha;
       ctx.drawImage(spr, -dw / 2, -dh / 2, dw, dh);
       ctx.restore();
@@ -15960,6 +15990,9 @@ window.addEventListener('unhandledrejection', function (event) {
       ' title="位置复位：把系统 X / Y 归零，回到画布原点" aria-label="位置复位">' +
       '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>' +
+      /* 系统旋转（2026-12-01 按用户要求新增）：和 XY 分两行放，因为它是角度、
+         不是位置；「位置复位」那颗 ↺ 只管 X / Y，不会碰它。 */
+      fNum('旋转', 'rotation', { step: 1, ariaName: '系统旋转（度）' }) +
       '';
     /* 「位置复位」2026-11-03 第二十五轮按用户要求搬到标题栏、放在「载入背景」
        左边；第三十轮又按用户要求搬回这里（图1 红框），文字删掉只留 ↺。
@@ -18845,15 +18878,17 @@ window.addEventListener('unhandledrejection', function (event) {
       var blend = s.appearance.blend === 'normal' ? 'normal' : 'additive';
       var sysName = plan.tree;
       var genName = plan.gen;
-      /* 系统 X/Y 写在 _GEN 这根父骨骼的静止姿态上，粒子骨骼只带局部坐标
-         （见 bakeParticles 里的说明）。这样整条特效在 Spine 里是「拖 _GEN
-         整体移动」，粒子骨骼的位移关键帧只描述粒子自己怎么飞，不含系统偏移。
-         位置是 0 时不写这两个字段，保持 json 干净。 */
+      /* 系统 X/Y 和系统旋转都写在 _GEN 这根父骨骼的静止姿态上，粒子骨骼只带
+         局部坐标（见 bakeParticles 里的说明）。这样整条特效在 Spine 里是
+         「拖 / 转 _GEN 整体动」，粒子骨骼的位移和旋转关键帧只描述粒子自己
+         怎么飞，不含系统偏移与朝向。值为 0 / 1 时不写字段，保持 json 干净。 */
       var genX = Number(s.position && s.position.x) || 0;
       var genY = Number(s.position && s.position.y) || 0;
+      var genRot = Number(s.rotation) || 0;
       var genBone = { name: genName, parent: 'root' };
       if (Math.abs(genX) > 1e-6) genBone.x = spineR4(genX);
       if (Math.abs(genY) > 1e-6) genBone.y = spineR4(genY);
+      if (Math.abs(genRot) > 1e-6) genBone.rotation = spineR4(genRot);
       var bones = [genBone];
       var slots = [];
       var skinAtt = {};
@@ -20136,7 +20171,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.7',
+    version: '1.8',
     enter: enter,
     leave: leave,
     getState: function () {
