@@ -2688,7 +2688,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.13</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.14</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2816,7 +2816,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.13</span>
+          <span class="version">v1.14</span>
         </div>
       </div>
     </aside>
@@ -20601,10 +20601,11 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!seen) throw new Error('没有编出任何帧');
 
       var bytes = muxer.build();
-      /* 文件名带上循环次数（第七十八轮）：录 3 遍就叫 …_x3.mp4，一遍时不加后缀，
-         和以前的文件名完全一致（不给已经用惯的人添麻烦）。 */
-      var fname = safeFileName(sys().name, 'particle') + '_' + segName + '_' +
-        size.w + 'x' + size.h + (loops > 1 ? '_x' + loops : '') + '.mp4';
+      /* 文件名只留「系统名_动画名」（2026-12-02）：用户要求把后面的
+         `_512x512_x3`（分辨率 + 循环次数）去掉 —— 那两样是这次录制的参数，
+         不是文件该有的名字，想要的信息看状态栏那一行就够了。
+         所以现在不管是哪个分辨率、录几遍，都叫 `Particle System 1_idle.mp4`。 */
+      var fname = safeFileName(sys().name, 'particle') + '_' + segName + '.mp4';
       var blob = new Blob([bytes], { type: 'video/mp4' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -20657,7 +20658,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.13',
+    version: '1.14',
     enter: enter,
     leave: leave,
     getState: function () {
