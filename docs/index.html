@@ -2688,7 +2688,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.14</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.15</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2816,7 +2816,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.14</span>
+          <span class="version">v1.15</span>
         </div>
       </div>
     </aside>
@@ -4134,11 +4134,23 @@ window.addEventListener('unhandledrejection', function (event) {
     if (count > Math.min(MAX_DETECT_CELLS, Math.floor(length / 8))) {
       return { count: 0, confidence: 0, detected: false, boundaries: [] };
     }
-    /* 每两段空白之间（含首尾）都要真的有内容，否则那是「一大片空白被切开」 */
-    var edges = [0].concat(interior.map(function (run) { return run.start; })).concat([length]);
-    for (var s = 0; s + 1 < edges.length; s++) {
-      var from = edges[s];
-      var to = edges[s + 1];
+    /* 每两段空白之间（含首尾）都要真的有内容，否则那是「一大片空白被切开」。
+       注意：段区间必须是**格子段**本身 —— 从前一段空白的末尾+1 到这一段空白的起点。
+       以前这里写的是 edges = [0, run.start, …, length]，把每段空白也算进了它后面
+       那个格子里，于是格子段的平均覆盖率被空白拉低：10px 格子配 30px 间隔时
+       平均只有 10/40 = 0.25 < MIN_CONTENT(0.5)，一个完全规整的网格直接被判成
+       「不是格子」；间隔接近格子宽度时又刚好卡在 0.5 附近，时对时错。
+       （2026-12-04 修复） */
+    var segments = [];
+    var prevEnd = -1;
+    for (var seg = 0; seg < interior.length; seg++) {
+      segments.push({ from: prevEnd + 1, to: interior[seg].start });
+      prevEnd = interior[seg].end;
+    }
+    segments.push({ from: prevEnd + 1, to: length });
+    for (var s = 0; s < segments.length; s++) {
+      var from = segments[s].from;
+      var to = segments[s].to;
       var sum = 0;
       for (var k = from; k < to; k++) sum += coverage[k];
       if (to - from < 2 || sum / (to - from) < MIN_CONTENT) {
@@ -5156,13 +5168,13 @@ window.addEventListener('unhandledrejection', function (event) {
         regions: [{ name: frame.name, width: frame.width, height: frame.height, x: 0, y: 0 }]
       };
     });
-    var files = [
-      { name: baseName + '.json', data: skeleton },
-      { name: baseName + '.atlas', data: buildAtlas(pages) }
-    ];
+    /* 贴图先写、json/atlas 最后（理由见 buildFramesPackage 里的说明） */
+    var files = [];
     frames.forEach(function (frame) {
       files.push({ name: frame.name + '.png', data: frame.png });
     });
+    files.push({ name: baseName + '.json', data: skeleton });
+    files.push({ name: baseName + '.atlas', data: buildAtlas(pages) });
     return files;
   }
 
@@ -5270,10 +5282,11 @@ window.addEventListener('unhandledrejection', function (event) {
       height: h,
       regions: [{ name: opts.regionName || opts.baseName || 'tx', width: w, height: h, x: 0, y: 0 }]
     }]);
+    /* 贴图先写、json/atlas 最后（理由见 buildFramesPackage 里的说明） */
     return [
+      { name: textureName, data: opts.png },
       { name: baseName + '.json', data: skeleton },
-      { name: baseName + '.atlas', data: atlas },
-      { name: textureName, data: opts.png }
+      { name: baseName + '.atlas', data: atlas }
     ];
   }
 
@@ -5346,13 +5359,19 @@ window.addEventListener('unhandledrejection', function (event) {
         regions: [{ name: frame.name, width: frame.width, height: frame.height, x: 0, y: 0 }]
       };
     }));
-    var files = [
-      { name: baseName + '.json', data: skeleton },
-      { name: baseName + '.atlas', data: atlas }
-    ];
+    /* 写盘顺序：贴图在前，json/atlas 最后（2026-12-04）。
+       导入方是拿 json 找 atlas、再按 atlas 里的名字找贴图；所以反过来写的话，
+       一旦写到一半失败/取消（磁盘满、权限失效、桥接返回错），目标文件夹里会留下
+       「新的 json + atlas + 只写了一部分的贴图」，覆盖掉上一次导出好的整包 ——
+       这份产物**看起来是完整的**，导进 Spine 才发现缺附件或尺寸不对。
+       json/atlas 放最后，中断时最多留下一堆没被引用的贴图，不会误导。
+       （buildScrollPackage / buildPackage 也按同一顺序） */
+    var files = [];
     frames.forEach(function (frame) {
       files.push({ name: frame.name + '.png', data: frame.png });
     });
+    files.push({ name: baseName + '.json', data: skeleton });
+    files.push({ name: baseName + '.atlas', data: atlas });
     return files;
   }
 
@@ -6769,7 +6788,6 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function addFrameFiles(fileList) {
-    var token = ++frames.loadToken;
     var files = Array.prototype.filter.call(fileList || [], isFrameFile);
     if (!files.length) {
       showToast('请选择图片文件（PNG / JPG / WebP / GIF / AVIF）', 'error');
@@ -6780,6 +6798,11 @@ window.addEventListener('unhandledrejection', function (event) {
       showToast('最多 ' + MAX_FRAMES + ' 帧，请先移除一些帧', 'error');
       return;
     }
+    /* token 放在两道校验**之后**（2026-12-04 修复）：它是个「批次号」，
+       自增就意味着作废上一批还在解码的帧。以前上面两句 return 之前就自增了，
+       于是拖进一个非图片文件（或者已经满了）、只弹个提示，却把上一批
+       已经解码好、URL 也建好的帧整批丢掉 —— 用户看到的是「刚拖进来的图凭空消失」。 */
+    var token = ++frames.loadToken;
     var skipped = 0;
     if (files.length > room) {
       skipped = files.length - room;
@@ -7060,6 +7083,12 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function framesTick(now) {
     if (!frames.playing) return;
+    /* 列表空了就停下（2026-12-04）：撤销掉「添加帧」之后 frames.list 会是空的，
+       而恢复历史不会停止播放（快照里没有 playing）。此时下面那句
+       `next %= frames.list.length` 就是 `next %= 0` → NaN，
+       之后 frames.index 变 NaN，取帧拿到 undefined、HUD 显示 "NaN / n"，
+       只有点进度条或再添加一批帧才恢复。 */
+    if (!frames.list.length) { setFramesPlaying(false); return; }
     var interval = 1000 / frames.fps;
     if (!frames.lastTime) frames.lastTime = now;
     var elapsed = now - frames.lastTime;
@@ -7667,6 +7696,14 @@ window.addEventListener('unhandledrejection', function (event) {
     frames.color = f.color;
     frames.alpha = f.alpha;
     frames.loop = f.loop;
+    /* 帧列表换了，派生状态必须跟着重算（2026-12-04 修复）。
+     快照里只存 list，不存 width/height/fullWidth/sequence 这些算出来的东西。
+     以前恢复完直接 updateFramesUI()，于是撤销「添加帧」之后 list 空了，
+     width/height 还留着上一次的值、sequence 还报 detected ——
+     getFramesState() 会给出「count 0 但序列已识别」这种自相矛盾的结果，
+     getPreviewFrame 也会因为 processKey 没清而命中旧列表渲染出来的缓存帧。 */
+    resizeFramesCanvas();
+    analyzeFrameSequence();
 
     var u = snap.uv || {};
     uv.record = u.record;
@@ -9829,18 +9866,32 @@ window.addEventListener('unhandledrejection', function (event) {
     return a || 1;
   }
 
+  /* UV 动画一个循环要采多少帧。上限 600 是防止极端速度参数（滑块最小 0.01）
+     算出几万帧、把导出拖死；但截断会让「帧数 / duration」小于界面上标的 fps，
+     用户按界面标称的 30 FPS 组帧就会比预览快好几倍。所以这里把截断信息一并带出去，
+     让 HUD 能如实说明「已降采样」而不是默默改数。 */
+  var MAX_UV_FRAMES = 600;
+
   function uvLoopInfo() {
     var su = Math.abs(uv.speedU * uv.multiplier);
     var sv = Math.abs(uv.speedV * uv.multiplier);
     if (su < 0.000001 && sv < 0.000001) {
-      return { duration: 0, frames: 1 };
+      return { duration: 0, frames: 1, rawFrames: 1, capped: false, effectiveFps: uv.fps };
     }
     var au = Math.round(su * 100);
     var av = Math.round(sv * 100);
     var g = uvGcd(au, av);
     var duration = 100 / g;
-    var frames = Math.max(1, Math.min(600, Math.round(duration * uv.fps)));
-    return { duration: duration, frames: frames };
+    var rawFrames = Math.max(1, Math.round(duration * uv.fps));
+    var frames = Math.min(MAX_UV_FRAMES, rawFrames);
+    return {
+      duration: duration,
+      frames: frames,
+      rawFrames: rawFrames,
+      capped: frames < rawFrames,
+      /* 采样是按 duration/frames 等间隔取的，所以实际每帧对应多久就是这个值 */
+      effectiveFps: duration > 0 ? frames / duration : uv.fps
+    };
   }
 
   function updateUvLoopFrames() {
@@ -9869,9 +9920,15 @@ window.addEventListener('unhandledrejection', function (event) {
       el.uvHud.textContent = '';
       return;
     }
+    var loop = uvLoopInfo();
     el.uvHud.textContent = uv.record.width + '×' + uv.record.height +
       ' · ' + Math.round(uv.displayScale * 100) + '% · U ' + Number(uv.speedU).toFixed(2) +
-      ' / V ' + Number(uv.speedV).toFixed(2) + ' · ' + uv.fps + ' FPS' +
+      ' / V ' + Number(uv.speedV).toFixed(2) + ' · ' +
+      /* 帧数被上限截断时，界面标的 fps 与实际采样帧率不一致 ——
+         与其默默改数，不如说清楚实际是多少 */
+      (loop.capped
+        ? loop.frames + ' 帧（等效 ' + loop.effectiveFps.toFixed(2) + ' FPS，已降采样）'
+        : uv.fps + ' FPS') +
       (uv.playing ? '' : ' · 已暂停') + (uv.maskAlpha ? ' · Mask' : '');
   }
 
@@ -11904,14 +11961,21 @@ window.addEventListener('unhandledrejection', function (event) {
     return fullBox('mvhd', 0, 0, w.toU8());
   }
 
-  /** tkhd v0，flags = 7（enabled | in_movie | in_preview） */
+  /**
+   * tkhd v0，flags = 7（enabled | in_movie | in_preview）
+   * duration 必须用 **mvhd 的时间基**（本题固定 1000，即毫秒），不是 mdhd 的
+   * 媒体时间基（ISO/IEC 14496-12 §8.3.2.3）。以前这里传的是 trackDuration
+   * （= 帧数 × 1000，媒体基），于是 3 秒的片子 tkhd 写成 90 秒（放大 REC_FPS 倍）。
+   * 走 mdhd/stts 解码的播放器看不出问题，但信任 tkhd 的消费方
+   * （QuickTime / AVFoundation 系、部分 NLE 和读元数据的工具）会显示错误的时长。
+   */
   function makeTkhd(width, height, duration) {
     var w = new Writer();
     w.u32(0);                   // creation_time
     w.u32(0);                   // modification_time
     w.u32(1);                   // track_ID
     w.u32(0);                   // reserved
-    w.u32(duration >>> 0);      // duration（与 mdhd 同一时间基 = 帧数 * 1000）
+    w.u32(duration >>> 0);      // duration（mvhd 时间基 = 毫秒，见函数头说明）
     w.u32(0);                   // reserved
     w.u32(0);                   // reserved
     w.u16(0);                   // layer
@@ -12087,7 +12151,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var count = self.sampleSizes.length;
 
     var mvhd = makeMvhd(self.movieDuration);
-    var tkhd = makeTkhd(self.width, self.height, self.trackDuration);
+    /* tkhd 用 movieDuration（毫秒 / mvhd 时间基），mdhd 用 trackDuration（媒体基） */
+    var tkhd = makeTkhd(self.width, self.height, self.movieDuration);
     var mdhd = makeMdhd(self.timescale, self.trackDuration);
     var hdlr = makeHdlr();
     var vmhd = makeVmhd();
@@ -12589,18 +12654,30 @@ window.addEventListener('unhandledrejection', function (event) {
   var PREVIEW_ANIMS = ['born', 'idle', 'die'];
   /* 每个系统「死亡」预览段的实际长度（秒）。primeDieSim 预热完顺手记下来，
      previewDuration 读它 —— 这样时间条的长度和导出的结束衔接动画一致，
-     而不是按最长生命估一个偏长的值。 */
-  var dieLeft = [];
+     而不是按最长生命估一个偏长的值。
+      按**系统 id** 存而不是数组下标（2026-12-04）：sims 会跟着系统一起 splice
+     （列表换序 / 删除系统），按下标存的话换序后会读到别的系统量出来的死亡长度。 */
+  var dieLeftBySys = Object.create(null);
+
+  function dieLeftOf(s) {
+    var id = s && s.id;
+    return id ? dieLeftBySys[id] : undefined;
+  }
+
+  function setDieLeft(s, value) {
+    var id = s && s.id;
+    if (id) dieLeftBySys[id] = value;
+  }
 
   /* 某个预览模式的时长：出生和循环都是循环周期，死亡是「最年轻那颗还有多久」。
      死亡的精确长度是预热到稳态那一刻、现存粒子里最年轻的那颗的剩余寿命，
-     预热完就能直接读出来（见 primeDieSim 里的 dieLeft），不用另外烘焙。
+     预热完就能直接读出来（见 primeDieSim 里的 setDieLeft），不用另外烘焙。
      没预热过时退回最长生命当上界。 */
   function previewDuration(name) {
     var s = sys();
     if (!name || name === 'idle') return naturalDuration(s);
     if (name === 'born') return loopPeriod(s);
-    var left = dieLeft[current];
+    var left = dieLeftOf(s);
     if (left > 1e-4) return Math.max(TIMELINE_MIN, Math.min(timelineCap(), left));
     return Math.max(TIMELINE_MIN, Math.min(timelineCap(), maxLife(s)));
   }
@@ -12653,7 +12730,7 @@ window.addEventListener('unhandledrejection', function (event) {
        已经死了」的那帧，所以导出的长度也是整帧；不对齐的话画布会比导出
        短零点几帧，播放头停在最后一帧时还看得见一颗半透明的粒子。 */
     if (left > 0) left = Math.ceil(left * SPINE_FPS - 1e-9) / SPINE_FPS;
-    dieLeft[simIndex >= 0 ? simIndex : current] = left;
+    setDieLeft(sys(), left);
   }
 
   /* 出生 / 死亡衔接动画的全局透明度斜坡：和导出的 ramp 完全一致。
@@ -12924,7 +13001,20 @@ window.addEventListener('unhandledrejection', function (event) {
       s.emission.mode, s.emission.streamStart, s.emission.duration,
       s.emission.rate, s.emission.seamless,
       s.base, s.modifiers, s.emitter, s.position, s.life,
-      s.appearance.images.map(function (im) { return [im.id, im.weight, im.scale]; })
+      /* 签名必须带上贴图的像素尺寸（2026-12-04 修复）。
+         粒子的出生尺寸（baseSize / aw / ah）是按贴图**实际宽高**算出来存进粒子的
+         （见 spawnOne），画布直接读它。而「导入工程 → 把同名贴图拖回来」这条
+         被明确设计的路径里，贴图槽是同一个对象、id / weight / scale 一个都没变，
+         只有 im.img 从 null 变成了真图。以前签名不含尺寸，于是：
+         导入后首次 seek(0) 就用默认 36px 建好缓存并写进 loopCache；拖回贴图后
+         签名依旧相同 → 缓存命中 → 循环开头那批「上一周期活下来」的粒子
+         永远是 36px 方块，和贴图真实尺寸/比例对不上。 */
+      s.appearance.images.map(function (im) {
+        var el = im && im.img;
+        return [im.id, im.weight, im.scale,
+          el ? (el.naturalWidth || el.width || 0) : 0,
+          el ? (el.naturalHeight || el.height || 0) : 0];
+      })
     ]);
   }
 
@@ -14136,7 +14226,14 @@ window.addEventListener('unhandledrejection', function (event) {
        （从无到有 / 从有到无），和导出写进颜色轨的那条完全一致。
        正常时间轴下 previewRamp 恒为 1，画出来和以前一模一样。 */
     var ramp = previewRamp(idx, time);
-    if (ramp <= 0.001) { unfocusSim(); return; }
+    if (ramp <= 0.001) {
+      /* 早退也要把合成模式还原（2026-12-04）：上面刚设成 lighter（加色混合的系统），
+         不复位的话，接下来画的发射器图标 / 位置手柄 / 旋转环都会在 lighter 下叠加提亮。
+         出生预览第 0 帧、死亡预览末帧正好会走到这里。 */
+      ctx.globalCompositeOperation = 'source-over';
+      unfocusSim();
+      return;
+    }
     /* 系统旋转要在粒子朝向里一起转：Spine 里 _GEN 的 rotation 会自动带动
        子骨骼，画布上没有骨骼树，这一下得自己叠上去，否则贴图朝向和导出对不上。 */
     var sysRot = systemRotation(s);
@@ -14400,11 +14497,16 @@ window.addEventListener('unhandledrejection', function (event) {
     var sy = py * dpr;
     var next = clamp(view.zoom * factor, ZOOM_MIN, ZOOM_MAX);
     if (next === view.zoom) return;
-    var cx = dom.canvas.width / 2 + view.panX;
-    var cy = dom.canvas.height / 2 + view.panY;
     var k = next / view.zoom;
-    view.panX = sx - cx - (sx - cx) * k;
-    view.panY = sy - cy - (sy - cy) * k;
+    /* 让光标下的世界点保持不动：新平移量 = (光标 - 画布中心) - (光标 - 中心 - 旧平移) * k。
+       以前写成 `sx - cx - (sx - cx) * k`（cx 里已经含 panX），等于把平移项抵消掉了 ——
+       panX 为 0 时看不出，一旦平移过再缩放，光标下的点就会跳一格平移。
+       实测同一锚点连按两次缩放，光标下的世界点漂了 194px。（2026-12-04 修复）
+       zoomCentered 那条（panX *= k）本来就是对的，两条路现在一致。 */
+    var halfW = dom.canvas.width / 2;
+    var halfH = dom.canvas.height / 2;
+    view.panX = (sx - halfW) - (sx - halfW - view.panX) * k;
+    view.panY = (sy - halfH) - (sy - halfH - view.panY) * k;
     view.zoom = next;
     applyView();
   }
@@ -17115,6 +17217,9 @@ window.addEventListener('unhandledrejection', function (event) {
     syncSims();
     renderList();
     refreshTransport();
+    /* 换序把 sims 一起 splice 了，但每份 sim 自己推演到哪儿没变，所以这里
+       不需要重算；只要确认当前指向的那份还是同一个系统（current 已按上面的
+       规则跟着调过）。画布重画一次即可。 */
     draw();
     status('层级 ' + (to + 1) + ' / ' + systems.length + ' · ' + moved.name);
   }
@@ -17259,6 +17364,14 @@ window.addEventListener('unhandledrejection', function (event) {
     renderList();
     syncControls();
     refreshTransport();
+    /* 预览出生 / 死亡衔接动画时，换系统要让每一份 sim 重新按「自己那一段的起点」
+       推一遍（出生从空场、死亡从稳态停掉发射）。stepOne 靠 dirty / sim.t 判断
+       要不要重算，而新选中的系统往往正好停在 t=0 且不脏 —— 不标脏的话它就直接
+       沿用别的系统留下的稳态粒子，出生预览变成「一上来就满场」，和导出对不上。
+       （2026-12-04 修复；idle 时不需要，seek(0) 本来就会正常重算） */
+    if (previewAnim) {
+      for (var pi = 0; pi < sims.length; pi++) sims[pi].dirty = true;
+    }
     time = 0;
     seek(0);
     status(sys().name);
@@ -17300,14 +17413,21 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     /* 循环预热缓存按系统 id 存，删系统时一并清掉，不然这些粒子数组会一直留着 */
     var goneId = systems[current] && systems[current].id;
-    if (goneId) delete loopCache[goneId];
+    if (goneId) {
+      delete loopCache[goneId];
+      delete dieLeftBySys[goneId];    /* 死亡段长度也按 id 存，删系统时一并清掉 */
+    }
     /* 这个系统的贴图也要按引用计数回收。删单张贴图那条路（onImagesClick）
        早就会算了，删整个系统以前一个都不管，img 和 blob 一直留到页面关闭。
-       （2026-11-05 修复） */
-    var goneImages = (systems[current] && systems[current].appearance && systems[current].appearance.images) || [];
-    goneImages.forEach(function (im) {
+       （2026-11-05 修复）
+       计数必须把「正要删掉的这个系统」排除在外（2026-12-04 修复）：
+       imageUrlRefCount 是扫全部 systems 的，而回收发生在 splice 之前 ——
+       被删系统自己至少还计 1 次，于是 `=== 0` 永远不成立，一次都不会 revoke。 */
+    var goneSystem = systems[current];
+    var goneImages = (goneSystem && goneSystem.appearance && goneSystem.appearance.images) || [];
+    goneImages.forEach(function (im, gi) {
       if (!im || !im.url) return;
-      if (imageUrlRefCount(im.url, null, -1) === 0) {
+      if (imageUrlRefCount(im.url, goneSystem, gi) === 0) {
         try { URL.revokeObjectURL(im.url); } catch (e) { /* ignore */ }
       }
     });
@@ -17319,6 +17439,11 @@ window.addEventListener('unhandledrejection', function (event) {
     renderList();
     syncControls();
     refreshTransport();
+    /* 删掉当前系统后 current 会落到另一个系统上，和 setSystem 一样：
+       出生 / 死亡预览下要让它按自己的起点重算，别沿用被删系统留下的状态。 */
+    if (previewAnim) {
+      for (var pi2 = 0; pi2 < sims.length; pi2++) sims[pi2].dirty = true;
+    }
     seek(0);
     status('已删除');
   }
@@ -19310,7 +19435,12 @@ window.addEventListener('unhandledrejection', function (event) {
         if (Math.abs(p.x) > 1e-6) boneDef.x = spineR4(p.x);
         if (Math.abs(p.y) > 1e-6) boneDef.y = spineR4(p.y);
         if (Math.abs(p.rot) > 1e-6) boneDef.rotation = spineR4(p.rot);
-        if (Math.abs(p.sx - 1) > 1e-6) {
+        /* 两个轴都要判（2026-12-04 修复）：只在 sx != 1 时才写 scaleY，
+           会让「分离 XY 且 X=1、Y=2」这种配置的 Y 缩放整份丢失 ——
+           动画侧因为轨道只有一个关键帧、且值正好等于静止姿态而跳过缩放轨道，
+           静止姿态又没写 scaleY，Spine 里就回落到默认 1，粒子从竖长变回正方，
+           全程没有任何提示。 */
+        if (Math.abs(p.sx - 1) > 1e-6 || Math.abs(p.sy - 1) > 1e-6) {
           boneDef.scaleX = spineR4(p.sx);
           boneDef.scaleY = spineR4(p.sy);
         }
@@ -19448,15 +19578,27 @@ window.addEventListener('unhandledrejection', function (event) {
 
   /* 对外入口：负责置 / 清 baking 标记。
      baking 期间 scheduleResim 和 tick 都会跳过，避免让出主线程的那几拍里
-     有人把正在被采样的 sim 重算掉。finally 保证异常时也会清干净。 */
+     有人把正在被采样的 sim 重算掉。finally 保证异常时也会清干净。
+
+     baking 和 spineBusy 都按「保存进入前的值 → 退出时恢复」来写（2026-12-04）：
+     以前是无条件置 true / 置 false，而录制的 recordMp4 用同一个 baking 标记，
+     两边一起跑时后结束的那个会把对方还在用的标记清掉，保护就提前失效了。
+     恢复成原值之后，嵌套调用（exportSpine 里再调 buildSpineBundle）也不会互相踩。
+     顺带在这里占上 spineBusy：公开接口 buildSpineBundle 不走 exportSpine，
+     不占标志的话录制那边拦不住它。 */
   async function buildSpineBundle() {
+    if (recBusy) throw new Error('正在录制视频，暂时不能导出 Spine');
+    var prevSpine = spineBusy;
+    var prevBaking = baking;
+    spineBusy = true;
     baking = true;
     try {
       /* 压着的 seek 先落定，免得烘焙用的是旧时间 */
       flushSeek();
       return await buildSpineBundleInner();
     } finally {
-      baking = false;
+      baking = prevBaking;
+      spineBusy = prevSpine;
     }
   }
 
@@ -19531,7 +19673,6 @@ window.addEventListener('unhandledrejection', function (event) {
     var duration = 0;
     parts.forEach(function (one2) {
       for (var b = 0; b < one2.bones.length; b++) bones.push(one2.bones[b]);
-      for (var sl = 0; sl < one2.slots.length; sl++) slots.push(one2.slots[sl]);
       Object.keys(one2.skinAtt).forEach(function (sn) { skinAtt[sn] = one2.skinAtt[sn]; });
       keyCount.frames += one2.keyCount.frames;
       keyCount.tracks += one2.keyCount.tracks;
@@ -19539,6 +19680,16 @@ window.addEventListener('unhandledrejection', function (event) {
       dropped += one2.dropped;
       if (one2.duration > duration) duration = one2.duration;
     });
+    /* 槽位顺序要和画布一致：Spine 里 **slots 数组越靠后越画在上层**，
+       而画布是 systems 倒着画（systems[0] 最后画 = 最上层）。所以这里必须
+       把 parts 倒过来合并 —— 升序合并会让列表第一行落到最底层，多个系统
+       互相重叠时成品和编辑器预览正好反了；用加色混合时因为加法可交换看不出来，
+       只有 normal 混合才暴露。（2026-12-04 修复）
+       骨骼顺序不用倒：它只决定父子声明顺序，不参与绘制层级。 */
+    for (var pi2 = parts.length - 1; pi2 >= 0; pi2--) {
+      var oneSlots = parts[pi2].slots;
+      for (var sl2 = 0; sl2 < oneSlots.length; sl2++) slots.push(oneSlots[sl2]);
+    }
 
     /* 动画按名字合并：同名动画里各个系统的骨骼轨道放在一起，长度取最长的
        那个系统。某个系统没有这段衔接动画时，它的骨骼在这段动画里没有轨道，
@@ -19609,6 +19760,11 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function exportSpine() {
     if (spineBusy) return;
+    /* 和录制互斥：见 recordMp4 开头的说明（并发会让导出的时间轴长度出错） */
+    if (recBusy) {
+      status('正在录制视频，等它跑完再导出', 4000);
+      return;
+    }
     /* 导出前先按和 HUD 同一套推演量一遍（2026-12-01）：
        以前 rate 1 / 持续时间 1 这种参数，画面上看着有粒子在闪，导出却只报
        「时间轴里没有粒子」，用户完全不知道是哪儿的问题。推演已经写好了，
@@ -20144,6 +20300,13 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.hudRight = $('pt-hud-right');
     dom.play = $('pt-play');
     dom.exportSpine = $('pt-export-spine');
+    /* Spine 版本下拉也要缓存进 dom（2026-12-04 修复）。
+       serializeProject / applyProject 读的都是 dom.spineVersion，但以前 init 里
+       漏了这一行 —— 它恒为 undefined，于是工程文件里的 spineVersion 永远是
+       '3.8'（不管界面上选的是 4.0/4.1/4.2），导入工程时那段「恢复版本」的分支
+       也永远走不到，下拉停在导入前的值。文件里写的版本和实际导出格式对不上，
+       换台机器打开同一份工程就会按错误的版本导出。 */
+    dom.spineVersion = $('pt-spine-version');
     dom.exportProject = $('pt-export-project');
     dom.importProject = $('pt-import-project');
     dom.projectInput = $('pt-project-input');
@@ -20447,6 +20610,15 @@ window.addEventListener('unhandledrejection', function (event) {
      也就是录你正在看的这一段，不用另开一个「录哪段」的下拉。 */
   async function recordMp4() {
     if (recBusy) return;
+    /* 导出和录制共用同一批 sim，必须互斥（2026-12-04 修复）。
+       两边都会 seek / focusSim / advanceTo，而且都用 baking 挡住别的重算 ——
+       同时跑会让烘焙读到被录制推过的粒子：实测「导出 + 录制」并发时，
+       同一份参数的导出结果从 600 帧变成 800 帧（时间轴长度被录制的 seek 改掉），
+       文件本身看不出异常，只有对比才看得出来。 */
+    if (spineBusy) {
+      status('正在导出 Spine，等它跑完再录', 4000);
+      return;
+    }
     if (!recSupported()) {
       status('这个浏览器不支持 WebCodecs 录制（需要 Chrome / Edge 且支持 H.264 编码）', 9000, true);
       return;
@@ -20458,6 +20630,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var size = recTargetSize();
     var withBg = !!(bgLayer.img && bgLayer.show);
 
+    /* 上一次拖动可能还压着一次没落的 seek：先落定再记时间，录完才回到用户看到的那一帧
+       （和 exportSpine 的做法一致，2026-12-04 补上） */
+    flushSeek();
     var savedTime = time;
     var wasPlaying = playing;
     var segName = previewAnim || 'idle';
@@ -20472,6 +20647,10 @@ window.addEventListener('unhandledrejection', function (event) {
        不会「录到一半改成 5 次」。界面也一起置灰，别让人以为还能改。 */
     var loops = recLoopCount();
     if (dom.recLoops) dom.recLoops.disabled = true;
+    /* 编码器声明在 try 外面：取消 / 抛错时 finally 里要把它关掉。
+       以前只在成功路径 close，反复「录制→取消」会把已 configure 的编码器连着
+       待编的帧一起丢掉，攒多了后续录制会直接报 configure failed，只能刷新页面。 */
+    var encoder = null;
     /* 循环录制重放用的帧快照。声明在 try 外面，finally 里统一关闭 ——
        中途抛错（取消 / 编码器报错）时也不会留一堆 ImageBitmap 占内存。 */
     var frames = [];
@@ -20503,7 +20682,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var encErr = null;
       var seen = 0;
 
-      var encoder = new VideoEncoder({
+      encoder = new VideoEncoder({
         output: function (chunk, meta) {
           /* 第一帧的 metadata 里带 avcC 描述（avc1 才有），先收下来 */
           if (!descSet && meta && meta.decoderConfig && meta.decoderConfig.description) {
@@ -20579,22 +20758,37 @@ window.addEventListener('unhandledrejection', function (event) {
         }
         /* 每 1 秒一个关键帧：拖进度条能定位，也不至于让文件变大太多。
            每遍循环的第一帧也钉成关键帧 —— 有些播放器跳到循环点时会先找
-           关键帧，不钉的话循环头会有一瞬间的糊。 */
-        encoder.encode(vf, { keyFrame: f % REC_FPS === 0 || ft === 0 });
-        vf.close();
+           关键帧，不钉的话循环头会有一瞬间的糊。
+           encode 抛错（编码器已经 errored）时也要把这一帧关掉，否则漏一个 VideoFrame。 */
+        try { encoder.encode(vf, { keyFrame: f % REC_FPS === 0 || ft === 0 }); }
+        finally { vf.close(); }
         if (f % 4 === 0) {
           recOverlay(true, '正在录制 ' + segName + '…', f + 1, frameCount);
           await ptYield();
         }
-        /* 编码是异步的，攒太多帧会吃满内存；超过 12 帧就让出一次等它消化 */
+        /* 编码是异步的，攒太多帧会吃满内存；超过 12 帧就让出一次等它消化。
+           等待里要接住取消和编码器报错：不然编码器一旦 errored 又没清空队列，
+           这里会一直空转，取消按钮完全失效，只能刷新页面（2026-12-04 修复）。 */
         if (encoder.encodeQueueSize > 12) {
-          while (encoder.encodeQueueSize > 6) await ptYield();
+          var drainGuard = 0;
+          while (encoder.encodeQueueSize > 6) {
+            if (encErr) throw encErr;
+            if (recCancelRequested()) throw new Error('__cancelled__');
+            await ptYield();
+            if (++drainGuard > 3000) throw new Error('编码器队列迟迟没有消化，已中止录制');
+          }
         }
       }
       /* 快照的关闭放在 finally 里统一做（见下），这里不再单独关一次 */
 
+      /* 封装阶段也要认取消（2026-12-04）：循环结束后到下载之间还有 flush 和
+         build 两步较长的工作，这段时间浮层上的取消按钮仍然可点。
+         以前点下去标题会变成「正在取消…」，但代码再也不查标志，文件照样下载 ——
+         用户以为取消坏了。 */
+      if (recCancelRequested()) throw new Error('__cancelled__');
       recOverlay(true, '正在封装 MP4…', frameCount, frameCount);
       await encoder.flush();
+      if (recCancelRequested()) throw new Error('__cancelled__');
       encoder.close();
 
       if (!descSet) throw new Error('编码器没有给出 avcC 描述，无法封装 H.264');
@@ -20634,6 +20828,13 @@ window.addEventListener('unhandledrejection', function (event) {
     } finally {
       baking = false;
       recBusy = false;
+      /* 编码器必须在所有出口关掉（2026-12-04）：以前只有成功路径 close()，
+         取消 / 抛错时那个已经 configure 的编码器连同待编的帧一起被丢下。
+         反复「录制 → 取消」会攒下没释放的编码会话，之后录制直接报
+         configure failed，只能刷新页面。 */
+      if (encoder && encoder.state !== 'closed') {
+        try { encoder.close(); } catch (e) { /* 已经出错就随它去 */ }
+      }
       /* 循环录制的帧快照在这里统一释放：正常结束、取消、编码器报错都会走到
          这里，不会留下几十张 ImageBitmap 占内存/显存。 */
       for (var fi = 0; fi < frames.length; fi++) {
@@ -20652,13 +20853,21 @@ window.addEventListener('unhandledrejection', function (event) {
       if (previewAnim || segName !== 'idle') {
         for (var ri = 0; ri < sims.length; ri++) { sims[ri].dirty = true; sims[ri].dieMode = false; }
       }
-      seek(savedTime);
-      if (wasPlaying) setPlaying(true);
+      /* 收尾本身也要兜住（2026-12-04，和 exportSpine 的写法统一）：
+         seek 一旦抛错（sim 损坏、drawImage 因内存失败等），下面那句
+         setPlaying(true) 就走不到，录制前正在播放的状态恢复不回来，
+         而且 recordMp4() 会变成未处理的 rejection。 */
+      try {
+        seek(savedTime);
+        if (wasPlaying) setPlaying(true);
+      } catch (e) {
+        console.error('[录制 MP4] 收尾失败', e);
+      }
     }
   }
 
   window.__particleEditor = {
-    version: '1.14',
+    version: '1.15',
     enter: enter,
     leave: leave,
     getState: function () {
