@@ -2652,6 +2652,23 @@ body.particle-active .sidebar { display: none !important; }
   flex: 1; min-width: 0; font-size: 9.5px; color: var(--text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* 每张贴图的占比（2026-12-04，按用户要求用百分比而不是权重倍数）：
+   卡片右侧一个窄数字框 + 一个 % 号，宽度固定 34px，中文千分位放得下。
+   单张贴图时这一组隐藏（100% 没有意义，见 renderImages）。 */
+.pt-img-pct {
+  display: flex; align-items: center; gap: 2px; flex: none;
+}
+.pt-img-pct .pt-num {
+  width: 34px; height: 19px; padding: 0 3px;
+  font-size: 10px; text-align: right;
+  border-radius: 4px;
+}
+.pt-img-pct .pt-img-pct-unit {
+  font: 9.5px var(--mono); color: var(--dim); flex: none;
+}
+/* 鼠标悬停在其它贴图的百分比上时，提示「合计 100%」，避免用户误以为
+   需要自己凑满（实际上改一个之后其它会自动按比例重算）。 */
+.pt-img-pct .pt-num:focus { border-color: rgba(167, 139, 250, 0.65); }
 .pt-img-x {
   width: 18px; height: 18px; flex: none; padding: 0;
   border: 0; border-radius: 4px; background: transparent;
@@ -2688,7 +2705,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.15</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.16</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2816,7 +2833,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.15</span>
+          <span class="version">v1.16</span>
         </div>
       </div>
     </aside>
@@ -17676,17 +17693,118 @@ window.addEventListener('unhandledrejection', function (event) {
     var sig = imgs.map(function (im) { return im.id + '|' + im.name + '|' + im.url; }).join('\n');
     if (sig === imagesSig) return;
     imagesSig = sig;
+    var multi = imgs.length > 1;
+    var pcts = imagePercentList(imgs);
     var html = '';
     imgs.forEach(function (im, i) {
-      /* 权重和缩放默认都是 1，界面上不再给输入框 —— 多张贴图按等概率抽，
-         缩放 1（1×1）就是贴图原尺寸，需要更精细的控制改模型或走属性面板。 */
+      /* 多张贴图时给出「占比」百分比输入框（2026-12-04 按用户要求）。
+         模型里存的是 weight（加权抽样的份数），这里显示的是归一化后的百分比：
+         pickImage 用的就是 weight/sum，所以百分比==实际抽中概率。
+         单张贴图时不给框（100% 没有意义）。 */
       html += '<div class="pt-img" data-img="' + i + '">' +
         '<img src="' + im.url + '" alt="">' +
         '<span class="pt-img-name" title="' + escapeHtml(im.name) + '">' + escapeHtml(im.name) + '</span>' +
+        (multi
+          ? '<span class="pt-img-pct">' +
+              '<input class="pt-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
+              ' data-img-pct="' + i + '" aria-label="贴图占比"' +
+              ' title="这张贴图占所有粒子的百分比。改这一项时，其余几张会按它们原来的比例自动调整，合计始终 100%（0% = 这张不再出现）">' +
+              '<span class="pt-img-pct-unit">%</span>' +
+            '</span>'
+          : '') +
         '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
         '</div>';
     });
     dom.images.innerHTML = html;
+    /* 重建之后把输入框和当前 weight 对齐（重建用的是当时的百分比，本来就对；
+       这里再同步一次是给「没重建」的路径兜底，例如撤销后 weight 变了但
+       id/name/url 没变、列表不重建 —— 不同步的话框里会留着过期的数字）。 */
+    syncImagePercentInputs();
+  }
+
+  /* 一批贴图的归一化百分比（0-100 的整数，四舍五入）。合计可能因为舍入
+     差 1，仅用于显示，不影响抽样（抽样直接用 weight）。 */
+  function imagePercentList(imgs) {
+    var n = imgs.length, total = 0, i;
+    for (i = 0; i < n; i++) {
+      var w = Number(imgs[i].weight);
+      if (!isFinite(w) || w < 0) w = 1;
+      total += w;
+    }
+    var out = [];
+    for (i = 0; i < n; i++) {
+      var wi = Number(imgs[i].weight);
+      if (!isFinite(wi) || wi < 0) wi = 1;
+      out.push(total > 0 ? Math.round(wi / total * 100) : Math.round(100 / n));
+    }
+    return out;
+  }
+
+  /* 把某一张贴图的占比设成 percent（0-100 整数），其余按原有比例重算，
+     保证合计正好 100（最大余数法，避免 33.3/33.3/33.4 这种小数乱飞）。 */
+  function applyImagePercent(index, value) {
+    var imgs = sys().appearance.images;
+    var n = imgs.length;
+    if (n === 0 || index < 0 || index >= n) return false;
+    var target = Math.round(Number(value) || 0);
+    if (!isFinite(target)) target = 0;
+    target = clamp(target, 0, 100);
+    if (n === 1) { imgs[0].weight = 100; return true; }
+
+    var rest = 100 - target;
+    var others = [], sum = 0, i;
+    for (i = 0; i < n; i++) {
+      if (i === index) continue;
+      var w = Number(imgs[i].weight);
+      if (!isFinite(w) || w < 0) w = 1;
+      others.push({ idx: i, w: w });
+      sum += w;
+    }
+    /* 其余全是 0（例如用户把别的都填成了 0）：平分剩余，否则除零 */
+    var raw = [], floorSum = 0;
+    for (i = 0; i < others.length; i++) {
+      var share = sum > 0 ? rest * (others[i].w / sum) : rest / others.length;
+      var base = Math.floor(share + 1e-9);
+      raw.push({ idx: others[i].idx, base: base, frac: share - base });
+      floorSum += base;
+    }
+    var need = rest - floorSum;
+    raw.sort(function (a, b) { return b.frac - a.frac; });
+    for (i = 0; i < raw.length && need > 0; i++, need--) raw[i].base += 1;
+    for (i = 0; i < raw.length; i++) imgs[raw[i].idx].weight = raw[i].base;
+    imgs[index].weight = target;
+    return true;
+  }
+
+  /* 把输入框的显示值同步成当前 weight。跳过正在输入的那个 ——
+     否则用户打到一半会被自己的中间值顶掉。 */
+  function syncImagePercentInputs() {
+    if (!dom.images) return;
+    var imgs = sys().appearance.images;
+    if (imgs.length < 2) return;
+    var pcts = imagePercentList(imgs);
+    var inputs = dom.images.querySelectorAll('[data-img-pct]');
+    for (var i = 0; i < inputs.length; i++) {
+      var inp = inputs[i];
+      if (inp === document.activeElement) continue;
+      var idx = parseInt(inp.getAttribute('data-img-pct'), 10);
+      if (!(idx >= 0) || idx >= pcts.length) continue;
+      inp.value = String(pcts[idx]);
+    }
+  }
+
+  function onImagesPercentChange(event) {
+    var inp = event.target.closest ? event.target.closest('[data-img-pct]') : null;
+    if (!inp) return;
+    var idx = parseInt(inp.getAttribute('data-img-pct'), 10);
+    if (!(idx >= 0)) return;
+    if (!applyImagePercent(idx, inp.value)) return;
+    /* 占比变了：已经出生的粒子不变，但后续发射要按新比例抽 ——
+       整条时间轴重算一遍，画布立即反映新分布（和删除贴图同一条路）。 */
+    scheduleResim();
+    draw();
+    syncImagePercentInputs();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
   }
 
   function addImages(files) {
@@ -17716,10 +17834,26 @@ window.addEventListener('unhandledrejection', function (event) {
           slots[hit].url = url;
           slots[hit].img = img;
         } else {
+          /* 新贴图的默认占比取「现有贴图的平均值」（2026-12-04）。
+             以前写死 weight: 1 —— 等权重时看不出问题，但用户一旦调过比例
+             （比如两张 50/50），再拖一张进来就只有 1/(50+50+1) ≈ 1%，
+             几乎不出现，看着像「拖进去没生效」。取平均值就是「新来的和别人一样多」：
+             50/50 加一张 → 50/50/50（各 33%）；33/33/34 加一张 → 各 25%。 */
+          var slotsBefore = target.appearance.images;
+          var avgW = 1;
+          if (slotsBefore.length) {
+            var ws = 0;
+            for (var bi = 0; bi < slotsBefore.length; bi++) {
+              var bw = Number(slotsBefore[bi].weight);
+              if (!isFinite(bw) || bw < 0) bw = 1;
+              ws += bw;
+            }
+            avgW = ws > 0 ? ws / slotsBefore.length : 1;
+          }
           target.appearance.images.push({
             id: 'img' + Date.now().toString(36) + Math.floor(Math.random() * 1000),
             name: file.name,
-            weight: 1,
+            weight: avgW,
             scale: 1,
             url: url,
             img: img
@@ -20262,6 +20396,19 @@ window.addEventListener('unhandledrejection', function (event) {
     bindLifeEditors();
 
     dom.images.addEventListener('click', onImagesClick);
+    /* 每张贴图的占比（2026-12-04）。用 change 而不是 input：
+       百分比是整数、改动即重算整条时间轴，逐字符触发会卡；change 在
+       失焦或回车时才发一次。 */
+    dom.images.addEventListener('change', onImagesPercentChange);
+    /* 滚轮不要改数值（2026-12-04）：贴图卡片在右栏里、用户经常是滚面板，
+       鼠标划过一个 number 输入框就会把占比改掉，而且改的是「重算整条时间轴」
+       的东西 —— 太容易误伤。滚轮落到这里就不管了（不 preventDefault，
+       让面板自己滚）。 */
+    dom.images.addEventListener('wheel', function (event) {
+      if (event.target && event.target.matches && event.target.matches('[data-img-pct]')) {
+        event.target.blur();
+      }
+    }, { passive: true });
 
     dom.imgInput.addEventListener('change', function () {
       if (dom.imgInput.files && dom.imgInput.files.length) addImages(dom.imgInput.files);
@@ -20867,7 +21014,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.15',
+    version: '1.16',
     enter: enter,
     leave: leave,
     getState: function () {
