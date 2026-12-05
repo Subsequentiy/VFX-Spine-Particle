@@ -2404,22 +2404,19 @@ body.particle-active .sidebar { display: none !important; }
   background: rgba(167, 139, 250, .16);
 }
 /* 跟随轨道下拉：占满整格 */
-.pt-track-select { width: 100%; }
+/* 跟随轨道下拉（2026-12-05 按用户要求对齐「移动时长」的输入框）：
+   放进 .pt-val-field 的控件列里，和数字框一一对应 —— 所以宽度跟着那一列
+   （半宽算式），右边缘和数字框落在同一条线上。 */
+#pt-right .pt-field.pt-val-field > .pt-inline .pt-track-select { width: 100%; }
 /* 轨道卡片：空状态提示 + 节点数（「N 个节点」那一行 2026-12-05 已按用户要求删除，
    相关样式保留一小段给将来可能的补充信息用，实际已无引用）。 */
-/* 移动进度曲线默认收起（2026-12-05 按用户要求）：
-   标题条可点，展开后才显示曲线画布。收起时画布 display:none，
-   所以 drawLifeCanvas 量不到尺寸 —— 展开那一刻要重画一次（见 click 处理）。 */
+/* 移动进度曲线的标题（2026-12-05 按用户要求改成常驻展开 + 文字靠左）：
+   不再是可点折叠的开关 —— 文字单独一行、左对齐，下面是曲线本体。
+   原来那套 `.pt-follow-caret` / `.is-open` / canvas 默认 display:none 的
+   折叠样式一并删掉，曲线直接显示。 */
 .pt-follow-curve .pt-follow-curve-head {
-  cursor: pointer; user-select: none; gap: 5px;
+  display: block; text-align: left;
 }
-.pt-follow-curve .pt-follow-caret {
-  font: 10px var(--mono); color: var(--text-2);
-  display: inline-block; width: 10px; text-align: center;
-  transition: transform .15s ease;
-}
-.pt-follow-curve .pt-follow-curve-cv { display: none; }
-.pt-follow-curve.is-open .pt-follow-curve-cv { display: block; }
 /* 画布进入绘制轨道模式时的光标提示 */
 .pt-stage.track-mode { cursor: crosshair; }
 .pt-stage.track-mode.track-editing { cursor: grabbing; }
@@ -2763,6 +2760,19 @@ body.particle-active .sidebar { display: none !important; }
   background: var(--accent); border: 0;
 }
 .pt-img-side .pt-range:disabled { opacity: .45; cursor: not-allowed; }
+/* 每行末尾的重置按钮（2026-12-05 按用户要求加在输入框后面）：
+   占比 → 恢复等分；轴心 → 归零（贴图正中）。
+   宽 16px 和「移除 ✕」同一档，三行都占这一列，输入框因此整体左移、
+   各列依然对齐。`.is-ghost` 是 Y 行那个纯占位（不可见、不可点），
+   只为把列宽撑住，免得 Y 的滑块比 X 长一截。 */
+.pt-img-side .pt-img-reset {
+  flex: none; width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent;
+  color: var(--dim); font-size: 11px; line-height: 1; cursor: pointer;
+}
+.pt-img-side .pt-img-reset:hover { background: rgba(167,139,250,.18); color: #ddd6fe; }
+.pt-img-side .pt-img-reset:disabled { opacity: .35; cursor: not-allowed; background: transparent; }
+.pt-img-side .pt-img-reset.is-ghost { visibility: hidden; }
 /* 一条参数行 = 标签 + 滑块 + 数字框 + 后缀。三行（占比 / 轴心 X / 轴心 Y）
    必须逐列对齐（2026-12-05 按用户要求「把占比的输入框跟轴心的输入框对齐」）：
    滑块是 flex:1，所以只要**前面那列和后面那列的宽度都统一**，
@@ -2851,7 +2861,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.32</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.33</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2979,7 +2989,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.32</span>
+          <span class="version">v1.33</span>
         </div>
       </div>
     </aside>
@@ -14693,15 +14703,21 @@ window.addEventListener('unhandledrejection', function (event) {
   /* ---- 发射器跟随的面板（2026-12-05） ---- */
 
   /* 轨道下拉：列出所有轨道，值存 trackId。第二条之后的空 id 统一指向第一条
-     （见 followActive），所以下拉里第一项用空值也能生效。 */
+     （见 followActive），所以下拉里第一项用空值也能生效。
+
+     2026-12-05 按用户要求「大小位置跟移动时长的输入框对齐、一样」：
+     改用 `.pt-val-field` 那套三列布局（标签 1fr / 控件列 / 18px 行尾位），
+     让下拉落在**和数字框同一列**上 —— 之前它用的是 `.pt-field` 两列，
+     下拉会被内容撑成 67px 宽、右边缘顶到行末，和「移动时长」的 78px 数字框
+     既不对齐也不等宽。 */
   function fTrackSelect(label, path, when) {
     var opts = tracks.map(function (t) {
       return '<option value="' + t.id + '">' + escapeHtml(t.name) + '</option>';
     }).join('');
-    return '<div class="pt-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
+    return '<div class="pt-field pt-val-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
-      '<select class="pt-select pt-track-select" data-path="' + path + '" data-kind="str" aria-label="' + label + '">' +
-      opts + '</select>' +
+      '<span class="pt-inline"><select class="pt-select pt-track-select" data-path="' + path + '" data-kind="str" aria-label="' + label + '">' +
+      opts + '</select></span>' +
       '</div>';
   }
 
@@ -14770,16 +14786,15 @@ window.addEventListener('unhandledrejection', function (event) {
 
      2026-12-05 按用户要求：
      · 标题文案去掉括号里的「（0→1）」
-     · **曲线默认收起**，点标题才展开 —— 这个模块一共就几个参数，
-       曲线一展开要占掉一大块，不点开就看不到下面的「移动时长」等行 */
+     · **曲线常驻展开**，没有折叠开关了（原来那套「点标题展开 / 收起」已删）
+     · 标题文字**靠左**对齐（`.pt-life-head` 默认是 space-between，
+       文字会被推到最右边 —— 这一块没有右侧控件，看着很怪） */
   function fFollowCurve() {
     return '<div class="pt-life pt-follow-curve" data-when="modifiers.follow.enabled=true">' +
-      '<div class="pt-life-head pt-follow-curve-head" data-follow-curve-toggle role="button" tabindex="0"' +
-        ' title="点一下展开 / 收起进度曲线">' +
-        '<span class="pt-follow-caret">▸</span>' +
+      '<div class="pt-follow-curve-head">' +
         '<span class="pt-life-name">移动进度曲线</span>' +
       '</div>' +
-      '<canvas class="pt-curve pt-follow-curve-cv" data-curve="follow"' +
+      '<canvas class="pt-curve" data-curve="follow"' +
         ' title="决定发射器沿轨道走的快慢节奏：左下 = 起点、右上 = 终点。' +
         '拖动点改位置；双击空白处加点；选中一个点后拖动它两侧的蓝色小圆点改切线角度"></canvas>' +
       '</div>';
@@ -18810,6 +18825,11 @@ window.addEventListener('unhandledrejection', function (event) {
               ' aria-label="贴图占比"' +
               ' title="可以直接填数字" >' +
             '<span class="pt-img-unit">%</span>' +
+            /* 重置按钮（2026-12-05 按用户要求加在输入框后面）：占比恢复等分。
+               加了它之后滑块会相应缩短、输入框整体左移，正是用户要的样子。 */
+            '<button class="pt-img-reset" type="button" data-img-pct-reset="' + i + '"' +
+              (multi ? '' : ' disabled') +
+              ' title="把这批贴图的占比恢复成平均分配" aria-label="重置占比">↺</button>' +
           '</span>' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap">轴心</span>' +
@@ -18819,6 +18839,8 @@ window.addEventListener('unhandledrejection', function (event) {
               ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
               ' title="' + pivotTitle + '">' +
             '<span class="pt-img-axis">X</span>' +
+            '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '"' +
+              ' title="把轴心归零（贴图正中，绕自身中心旋转）" aria-label="重置轴心">↺</button>' +
           '</span>' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap"></span>' +
@@ -18828,6 +18850,10 @@ window.addEventListener('unhandledrejection', function (event) {
               ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
               ' title="' + pivotTitle + '">' +
             '<span class="pt-img-axis">Y</span>' +
+            /* Y 行放一颗**不可见的占位**（不是真按钮）：X 行已经有重置按钮了，
+               再放一颗功能重复；但这一列宽度必须留着，否则 Y 的滑块会比
+               X 长一截、输入框错位（这正是 1.31 修过的那类对齐问题）。 */
+            '<button class="pt-img-reset is-ghost" type="button" disabled aria-hidden="true">↺</button>' +
           '</span>' +
         '</span>' +
         '</div>';
@@ -19158,6 +19184,37 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function onImagesClick(event) {
+    /* 占比重置（2026-12-05 按用户要求加在输入框后面的 ↺）：
+       把这批贴图的占比恢复成平均分配。 */
+    var pr = event.target.closest('[data-img-pct-reset]');
+    if (pr && !pr.disabled) {
+      var imgsP = sys().appearance.images;
+      if (imgsP.length > 1) {
+        for (var pi = 0; pi < imgsP.length; pi++) imgsP[pi].weight = 1;
+        spriteCacheReset();
+        scheduleResim();
+        draw();
+        syncImagePercentInputs();
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      }
+      return;
+    }
+    /* 轴心重置：归零 = 贴图正中（绕自身中心旋转） */
+    var xr = event.target.closest('[data-img-pivot-reset]');
+    if (xr && !xr.disabled) {
+      var idx = parseInt(xr.getAttribute('data-img-pivot-reset'), 10);
+      var imgsX = sys().appearance.images;
+      if (idx >= 0 && idx < imgsX.length) {
+        imgsX[idx].pivotX = 0;
+        imgsX[idx].pivotY = 0;
+        syncImagePivotInputs();
+        syncImagePivotDots();
+        spriteCacheReset();
+        draw();
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      }
+      return;
+    }
     var rm = event.target.closest('[data-img-remove]');
     if (rm) {
       var i = parseInt(rm.getAttribute('data-img-remove'), 10);
@@ -21796,18 +21853,6 @@ window.addEventListener('unhandledrejection', function (event) {
          增删点直接在曲线上双击。 */
       if (event.target.closest && event.target.closest('[data-track-add]')) { addTrack(); return; }
       if (event.target.closest && event.target.closest('[data-track-del]')) { deleteTrack(); return; }
-      /* 进度曲线标题：点一下展开 / 收起（默认收起） */
-      if (event.target.closest && event.target.closest('[data-follow-curve-toggle]')) {
-        var fc = event.target.closest('.pt-follow-curve');
-        if (fc) {
-          var on = fc.classList.toggle('is-open');
-          var car = fc.querySelector('.pt-follow-caret');
-          if (car) car.textContent = on ? '▾' : '▸';
-          /* 展开之后再画：收起时画布宽度是 0，画出来是空白 */
-          if (on) drawLifeCanvases();
-        }
-        return;
-      }
       var pres = event.target.closest('[data-pos-reset]');
       if (pres) {
         onPosReset();
@@ -22587,7 +22632,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.32',
+    version: '1.33',
     enter: enter,
     leave: leave,
     getState: function () {
