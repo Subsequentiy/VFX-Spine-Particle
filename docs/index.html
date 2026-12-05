@@ -2887,7 +2887,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.36</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.37</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3015,7 +3015,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.36</span>
+          <span class="version">v1.37</span>
         </div>
       </div>
     </aside>
@@ -13407,6 +13407,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var end = e.mode === 'burst'
       ? Math.max(0, Number(e.time) || 0)
       : Math.max(0, Number(e.streamStart) || 0) + Math.max(0, Number(e.duration) || 0);
+    /* 爆发 + 曲线模式（2026-12-05）：这一批要摊在「延迟发射 + 持续时间」这个
+       窗口里发完，所以时间轴至少要盖到窗口末尾，否则后半段粒子根本播不到。 */
+    if (e.mode === 'burst' && e.countMode === 'curve') {
+      end = Math.max(end, (Number(e.time) || 0) + Math.max(0, Number(e.duration) || 0));
+    }
     /* 只在跟随真的生效时才算（有轨道 + 已开启）：
        没轨道时跟随是空转，不该因为它把时间轴拉长。 */
     var f = s.modifiers && s.modifiers.follow;
@@ -13955,30 +13960,34 @@ window.addEventListener('unhandledrejection', function (event) {
     for (var i = 0; i < n; i++) spawnOne();
   }
 
-  /* 「每秒发射」在某一时刻的瞬时速率（2026-12-05 加「发射数量 → 曲线模式」）。
-     曲线模式下它是**速率包络**：基础速率 × 曲线在当前进度的值。
-     曲线值的取值范围由 countCurveMin / countCurveMax 决定，归一化到 0~1
-     之后再当倍率用 —— 和生命曲线那套「绝对数值 + 范围」的做法一致，
-     这样范围调大也只是把刻度拉宽，倍率语义不变。
-     进度 u = 本周期内已过去的时间 / 持续时间，落在 [0,1]。 */
-  function emissionRateAt(now) {
-    var e = sys().emission;
-    var base = Math.max(0, Number(e.rate) || 0);
-    if (e.countMode !== 'curve') return base;
-    var curves = e.countCurve;
-    if (!Array.isArray(curves) || curves.length < 2) return base;
-    var st = Math.max(0, Number(e.streamStart) || 0);
-    var dur = Math.max(1e-6, Number(e.duration) || 0);
-    var u = clamp((now - st) / dur, 0, 1);
+  /* 数量曲线在进度 u（0~1）处的**归一化倍率**（0~1）。
+     取值范围由 countCurveMin / countCurveMax 决定，先归一化再当倍率用 ——
+     和生命曲线那套「绝对数值 + 范围」一致，范围调大只是把刻度拉宽，
+     倍率语义不变。曲线关着 / 数据不合法时返回 1（等价于固定模式）。 */
+  function countCurveFactor(e, u) {
+    if (!e || e.countMode !== 'curve') return 1;
+    var pts = e.countCurve;
+    if (!Array.isArray(pts) || pts.length < 2) return 1;
     var lo = Number(e.countCurveMin), hi = Number(e.countCurveMax);
     if (!isFinite(lo)) lo = 0;
     if (!isFinite(hi)) hi = 1;
     if (hi === lo) hi = lo + 1;
     if (hi < lo) { var tmp = lo; lo = hi; hi = tmp; }
     var mode = e.countCurveInterp === 'linear' ? 'linear' : 'bezier';
-    var v = curveAt(curves, u, mode);
-    var k = clamp((v - lo) / (hi - lo), 0, 1);
-    return base * k;
+    var v = curveAt(pts, clamp(u, 0, 1), mode);
+    return clamp((v - lo) / (hi - lo), 0, 1);
+  }
+
+  /* 「每秒发射」在某一时刻的瞬时速率（2026-12-05 加「发射数量 → 曲线模式」）。
+     曲线下它是**速率包络**：基础速率 × 曲线在当前进度的倍率。
+     进度 u = 本窗口内已过去的时间 / 持续时间，落在 [0,1]。 */
+  function emissionRateAt(now) {
+    var e = sys().emission;
+    var base = Math.max(0, Number(e.rate) || 0);
+    if (e.countMode !== 'curve') return base;
+    var st = Math.max(0, Number(e.streamStart) || 0);
+    var dur = Math.max(1e-6, Number(e.duration) || 0);
+    return base * countCurveFactor(e, (now - st) / dur);
   }
 
   function stepSim(dt) {
@@ -13989,7 +13998,28 @@ window.addEventListener('unhandledrejection', function (event) {
 
     if (s.emission.mode === 'burst') {
       var bt = Number(s.emission.time) || 0;
-      if (!sim.mute && !sim.burstDone && now >= bt) {
+      if (s.emission.countMode === 'curve') {
+        /* 爆发 + 曲线模式（2026-12-05 按用户要求）：不再一次全出，
+           而是把这一批 count 颗摊在「延迟发射 → 延迟发射 + 持续时间」窗口里，
+           每个时刻的速率 = (count / 持续时间) × 曲线倍率。
+           曲线形状决定「集中在前半段 / 中间 / 后半段」。
+           窗口长度取 0 时退化成原来的一次性爆发（下面 while 会把它们一次放完）。 */
+        if (!sim.mute && !sim.burstDone) {
+          var bd = Math.max(0, Number(s.emission.duration) || 0);
+          var cnt = Math.max(0, Number(s.emission.count) || 0);
+          if (now >= bt && now <= bt + bd) {
+            var bk = countCurveFactor(s.emission, bd > 1e-6 ? (now - bt) / bd : 1);
+            var brate = bd > 1e-6 ? cnt / bd : cnt;
+            sim.spawnCarry += brate * bk * dt;
+            var bguard = 0;
+            while (sim.spawnCarry >= 1 && bguard++ < 200) {
+              spawnOne();
+              sim.spawnCarry -= 1;
+            }
+          }
+          if (now > bt + bd) sim.burstDone = true;
+        }
+      } else if (!sim.mute && !sim.burstDone && now >= bt) {
         spawnBurst();
         sim.burstDone = true;
       }
@@ -14906,13 +14936,27 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
-  /* 数量曲线（2026-12-05 按用户要求新增）：持续发射时「每个时刻发多少」。
+  /* 数量模式切换箭头（2026-12-05 按用户要求）：
+     挂在「粒子数量」（爆发）/「每秒发射」（持续）输入框后面，点一下在
+     固定 ↔ 曲线之间切换。复用 `.pt-mode-toggle` 那套样式（和「速度」「生命」
+     行尾的 ▾ 同一个长相），所以三列布局里正好落在最后一列。 */
+  function countModeArrow() {
+    return '<button class="pt-mode-toggle pt-count-mode-toggle" type="button"' +
+      ' data-count-mode-toggle="1" title="点一下切换「固定 / 曲线」数量模式" aria-label="切换数量模式">' +
+      '<span class="pt-mode-arrow"></span></button>';
+  }
+
+  /* 数量曲线（2026-12-05 按用户要求新增）：发射窗口内「每个时刻发多少」。
      和移动进度曲线同一套做法 —— 复用生命曲线的 canvas / 预设 / 插值 / 复制粘贴 /
      选点行，数据存在 `emission.countCurve`，`lifeCfg('count')` 把它包装成曲线认识的样子。
-     语义是**速率包络**：某时刻速率 = 每秒发射 × 曲线在该时刻的归一化值。 */
+     语义是**速率包络**：
+       · 持续模式：某时刻速率 = 每秒发射 × 曲线归一化值；
+       · 爆发模式：把 count 颗摊在「延迟发射 → 延迟发射 + 持续时间」窗口里，
+         每个时刻的速率 = (count / 持续时间) × 曲线归一化值。
+     所以两种模式共用一条曲线、同一套控件，只是时间基准不同。 */
   function fCountCurve() {
     var key = 'count';
-    return '<div class="pt-life pt-count-curve" data-when="emission.mode=stream;emission.countMode=curve">' +
+    return '<div class="pt-life pt-count-curve" data-when="emission.countMode=curve">' +
       '<div class="pt-life-head"><span class="pt-life-name">数量曲线</span></div>' +
       '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
         '<input class="pt-num" type="number" step="0.05" data-path="emission.countCurveMin" data-kind="num" title="范围下限" aria-label="数量曲线范围下限">' +
@@ -16021,6 +16065,15 @@ window.addEventListener('unhandledrejection', function (event) {
     if (opts.step != null) attrs += ' step="' + opts.step + '"';
     if (opts.min != null) attrs += ' min="' + opts.min + '"';
     if (opts.max != null) attrs += ' max="' + opts.max + '"';
+    /* opts.unit = 'frames'：这个框按**帧**填，模型里仍存**秒**
+       （2026-12-05 按用户要求「延迟发射输入的是帧不是秒」）。
+       只做一层界面换算，模型字段语义不变 —— 工程文件、导出、内部计时
+       全都还是秒，老工程读进来照旧正确。换算在 UI 三处收口：
+         · syncControls 往框里写值 → 秒转帧
+         · onFieldInput 从框里读值 → 帧转秒
+       单位只影响这两个方向的转换，不涉及别的路径。 */
+    if (opts.unit) attrs += ' data-unit="' + opts.unit + '"';
+    if (opts.title) attrs += ' title="' + opts.title + '"';
     /* 标签可以很短（影响器里四行都叫「强度」），但读屏得能分清。
        opts.ariaName 传全名时挂到 input 上，不传就不加 aria-label，
        和以前完全一样。 */
@@ -17746,20 +17799,36 @@ window.addEventListener('unhandledrejection', function (event) {
          两行都是同一个语义（什么时候开始），所以共用一行、按模式换标签文案
          没必要 —— 直接用两个 when 互斥的行，标签各自贴合那种模式的说法。
          这两个字段模拟一直在读，只是界面上被藏了很久。 */
-      fNum('延迟发射', 'emission.time', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=burst', half: true }) +
-      fNum('开始时间', 'emission.streamStart', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=stream' }) +
-      /* 粒子数量（爆发）：固定值。2026-12-05 按用户要求给「每秒发射」那行
-         加了「曲线模式」，所以这里先摆模式开关，再摆固定值 / 曲线。 */
-      fCycle('粒子数量', 'emission.countMode', [['fixed', '固定'], ['curve', '曲线']],
-        'emission.mode=stream', true) +
-      fNum('粒子数量', 'emission.count', { step: 1, min: 0, max: 2000, when: 'emission.mode=burst', half: true }) +
-      fNum('每秒发射', 'emission.rate', { step: 1, min: 0, when: 'emission.mode=stream;emission.countMode=fixed' }) +
-      /* 数量曲线（只对持续发射有意义）：描述「发射窗口内每个时刻发多少」 */
+      /* 按帧填（2026-12-05 按用户要求「延迟发射输入的是帧不是秒」）。
+         界面帧、模型秒，换算见 fNum 的 opts.unit。 */
+      fNum('延迟发射', 'emission.time', { step: 1, min: 0, unit: 'frames', title: '第几帧开始发射（模型内部按秒存）', when: 'emission.mode=burst', half: true }) +
+      fNum('开始时间', 'emission.streamStart', { step: 1, min: 0, unit: 'frames', title: '第几帧开始发射（模型内部按秒存）', when: 'emission.mode=stream' }) +
+      /* 发射数量（2026-12-05 按用户要求）：
+         · 固定 / 曲线两种模式，切换入口做成**输入框后面那颗 ▾ 箭头**
+           （原来单独占一行「粒子数量 固定/曲线」，按用户要求收进输入框，
+           点了直接在两种模式之间切 —— 和「速度」「生命」那些行的 ▾ 一个做法）。
+         · 持续模式那颗切的是「每秒发射」，爆发模式切的是「粒子数量」，
+           两者背后是同一个 countMode。
+         · 爆发模式**也支持曲线**了（第 3 条要求）：曲线模式让爆发不再一次全出，
+           而是在「延迟发射 → 延迟发射 + 持续时间」这个窗口内按曲线把 count 颗
+           摊开发射 —— 见 stepSim 的爆发分支。 */
+      fNum('粒子数量', 'emission.count', {
+        step: 1, min: 0, max: 2000, when: 'emission.mode=burst',
+        title: '爆发时一共发多少颗；点行尾 ▾ 可切换「曲线模式」把这一批摊到一段时间上',
+        extra: countModeArrow()
+      }) +
+      fNum('每秒发射', 'emission.rate', {
+        step: 1, min: 0, when: 'emission.mode=stream;emission.countMode=fixed',
+        extra: countModeArrow()
+      }) +
+      /* 数量曲线（持续 + 爆发都可用）：描述「发射窗口内每个时刻发多少」 */
       fCountCurve() +
       /* 标签里的单位（原来的「持续时间 (秒)」「锥形角度 (°)」这些）2026-10-31 按用户
          要求全部去掉：单位是固定的，写一次就够，挂在每个标签后面只是噪声。
-         数值本身没变 —— 持续时间仍是秒，几个角度仍是度。 */
-      fNum('持续时间', 'emission.duration', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=stream' }) +
+         数值本身没变 —— 持续时间仍是秒，几个角度仍是度。
+         2026-12-05：爆发 + 曲线模式时也要显示这一行 —— 那时它就是这个窗口的长度。
+         条件写法 `,` 是「或」：持续模式（任何数量模式）或曲线模式（任何发射方式）。 */
+      fNum('持续时间', 'emission.duration', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=stream,emission.countMode=curve' }) +
       /* 发射器形状并进「发射模式」：发射方式和发射器本来就一起决定
          「在什么时候、从哪里冒出来」，拆成两个折叠组要来回翻。
          2026-10-31 第五轮：「显示发射器形状」按用户要求跟着各自形状参数走 ——
@@ -17980,6 +18049,12 @@ window.addEventListener('unhandledrejection', function (event) {
           el.type !== 'range' && el.type !== 'checkbox') {
         return;
       }
+      /* 按帧显示的框（data-unit="frames"）：模型里是秒，这里乘 FPS 给帧数。
+         取整 —— 帧是整数，显示 55.0000001 这种数没有意义。 */
+      if (el.getAttribute('data-unit') === 'frames') {
+        el.value = (v == null || !isFinite(Number(v))) ? '0' : String(Math.round(Number(v) * SPINE_FPS));
+        return;
+      }
       el.value = v == null ? '' : String(v);
     });
     Array.prototype.forEach.call(document.querySelectorAll('#particle-view [data-seg]'), function (seg) {
@@ -17993,6 +18068,14 @@ window.addEventListener('unhandledrejection', function (event) {
       btn.classList.toggle('random', isRandom);
       btn.setAttribute('aria-pressed', isRandom ? 'true' : 'false');
       btn.title = isRandom ? '随机 · 点击切换为固定' : '固定 · 点击切换为随机';
+    });
+    /* 数量模式的 ▾ 箭头（2026-12-05）：曲线模式时箭头点亮成主题色，
+       提示「现在是曲线」，和上面「固定 / 随机」那颗 ▾ 同一套观感。 */
+    Array.prototype.forEach.call(document.querySelectorAll('#particle-view [data-count-mode-toggle]'), function (btn) {
+      var onCurve = String(s.emission && s.emission.countMode) === 'curve';
+      btn.classList.toggle('random', onCurve);
+      btn.setAttribute('aria-pressed', onCurve ? 'true' : 'false');
+      btn.title = onCurve ? '曲线 · 点击切换为固定' : '固定 · 点击切换为曲线';
     });
     /* 标签文字做成的开关（现在只有「大小」这一行，见 fModeRow 的 opts.labelToggle）：
        开着的时候文字变紫常亮，提示「再点一下就是关」。 */
@@ -18141,11 +18224,14 @@ window.addEventListener('unhandledrejection', function (event) {
   function enforceEmissionRules(path) {
     var s = sys();
     if (path === 'emission.mode' && s.emission.mode === 'stream') s.emission.seamless = true;
-    /* 爆发模式下「粒子数量 → 曲线」不成立（爆发是一次性的，没有发射窗口
-       可以铺曲线），钉回固定值 —— 否则切回持续时会带着一个效果看不懂的
-       曲线状态回来（那一行在爆发下是隐藏的，用户没法把它改回来）。
-       （2026-12-05 加「发射数量曲线模式」时补） */
-    if (s.emission.mode === 'burst') s.emission.countMode = 'fixed';
+    /* 爆发模式下「粒子数量 → 曲线」原本不成立（一次性的、没有窗口铺曲线），
+       2026-12-05 按用户要求开放：爆发 + 曲线 = 把这一批摊在
+       「延迟发射 + 持续时间」窗口里发。所以这里不再归位。
+       只保证 curve 模式下「持续时间」有个正数，否则窗口长度为 0，
+       曲线摊不开（退化成一次性爆发）。 */
+    if (s.emission.countMode === 'curve' && !(Number(s.emission.duration) > 0)) {
+      s.emission.duration = 2;
+    }
     /* 「首尾循环」和两个衔接动画只对持续发射有意义（爆发是一次性的，没有周期可接）。
        这三行现在在爆发模式下也常驻显示，用户点它们就是明确表达了「我要循环 / 我要
        出生和死亡衔接」—— 这里直接把发射方式切到持续，而不是让点击落空。
@@ -18260,6 +18346,9 @@ window.addEventListener('unhandledrejection', function (event) {
     else if (kind === 'num') {
       val = parseFloat(el.value);
       if (!isFinite(val)) return;
+      /* 按帧填的框（data-unit="frames"）：界面帧 → 模型秒。
+         和 syncControls 那边的「秒 → 帧」互为一对。 */
+      if (el.getAttribute('data-unit') === 'frames') val = val / SPINE_FPS;
     } else if (kind === 'numstr') {
       /* 值存在 data-cycle-opts 里是字符串（如方向 "1" / "-1"），
          但模型里要的是数字 —— 类别开关用它。 */
@@ -22171,6 +22260,23 @@ window.addEventListener('unhandledrejection', function (event) {
          增删点直接在曲线上双击。 */
       if (event.target.closest && event.target.closest('[data-track-add]')) { addTrack(); return; }
       if (event.target.closest && event.target.closest('[data-track-del]')) { deleteTrack(); return; }
+      /* 数量模式的 ▾ 箭头（2026-12-05）：点一下在 固定 ↔ 曲线 之间切。
+         位置在输入框行尾，和「速度」「生命」那些行的 ▾ 同一个交互。 */
+      if (event.target.closest && event.target.closest('[data-count-mode-toggle]')) {
+        var emT = sys().emission;
+        if (emT) {
+          emT.countMode = emT.countMode === 'curve' ? 'fixed' : 'curve';
+          enforceEmissionRules('emission.countMode');
+          syncControls();
+          scheduleResim();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+          status(emT.countMode === 'curve'
+            ? '数量模式：曲线（下方出现「数量曲线」，默认平线，所以画面暂时不变）'
+            : '数量模式：固定', 2600);
+        }
+        return;
+      }
       var pres = event.target.closest('[data-pos-reset]');
       if (pres) {
         onPosReset();
@@ -22952,7 +23058,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.36',
+    version: '1.37',
     enter: enter,
     leave: leave,
     getState: function () {
