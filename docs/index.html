@@ -2636,45 +2636,66 @@ body.particle-active .sidebar { display: none !important; }
    摊满整行，看起来和原来那张整行卡一样，不会出现「一张图只占半行」的怪样子。 */
 .pt-imgs {
   display: grid; gap: 5px; margin-bottom: 7px;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
 }
+/* 贴图卡片（2026-12-05 改两行布局）：第一行缩略图 + 文件名 + 移除，
+   第二行放「占比」和「轴心 X / Y」。原来是一行 flex，加不下轴心。 */
 .pt-img {
-  display: flex; align-items: center; gap: 5px; min-width: 0;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) 18px;
+  grid-template-rows: auto auto;
+  gap: 3px 5px;
+  align-items: center;
+  min-width: 0;
   padding: 4px 5px;
   border: 1px solid var(--line-soft); border-radius: 6px;
   background: #0f1218;
 }
-.pt-img img {
-  width: 24px; height: 24px; object-fit: contain; flex: none;
-  background: #000; border-radius: 4px;
+.pt-img-thumb {
+  grid-column: 1; grid-row: 1 / span 2;
+  position: relative; width: 26px; height: 26px;
+}
+.pt-img-thumb img {
+  width: 100%; height: 100%; object-fit: contain;
+  background: #000; border-radius: 4px; display: block;
+}
+/* 轴心小点：叠在缩略图上，标出「贴图哪个位置对齐粒子坐标」。
+   居中时（默认）就压在正中，非居中时跟着 left/top 走。 */
+.pt-img-pivot-dot {
+  position: absolute; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%; background: #8b6cff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .75);
+  pointer-events: none;
 }
 .pt-img-name {
-  flex: 1; min-width: 0; font-size: 9.5px; color: var(--text-2);
+  grid-column: 2; grid-row: 1;
+  min-width: 0; font-size: 9.5px; color: var(--text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* 每张贴图的占比（2026-12-04，按用户要求用百分比而不是权重倍数）：
-   卡片右侧一个窄数字框 + 一个 % 号，宽度固定 34px，中文千分位放得下。
-   单张贴图时这一组隐藏（100% 没有意义，见 renderImages）。 */
-.pt-img-pct {
-  display: flex; align-items: center; gap: 2px; flex: none;
-}
-.pt-img-pct .pt-num {
-  width: 34px; height: 19px; padding: 0 3px;
-  font-size: 10px; text-align: right;
-  border-radius: 4px;
-}
-.pt-img-pct .pt-img-pct-unit {
-  font: 9.5px var(--mono); color: var(--dim); flex: none;
-}
-/* 鼠标悬停在其它贴图的百分比上时，提示「合计 100%」，避免用户误以为
-   需要自己凑满（实际上改一个之后其它会自动按比例重算）。 */
-.pt-img-pct .pt-num:focus { border-color: rgba(167, 139, 250, 0.65); }
 .pt-img-x {
-  width: 18px; height: 18px; flex: none; padding: 0;
+  grid-column: 3; grid-row: 1;
+  width: 18px; height: 18px; padding: 0;
   border: 0; border-radius: 4px; background: transparent;
   color: var(--dim); font-size: 11px; cursor: pointer;
 }
 .pt-img-x:hover { background: rgba(242, 139, 130, .16); color:color-mix(in srgb, #ffb4ae calc(var(--ui-accent-inv) * 100%), #000); }
+/* 第二行的控件条：占比 + 轴心 X/Y */
+.pt-img-ctrl {
+  grid-column: 2 / span 2; grid-row: 2;
+  display: flex; align-items: center; gap: 3px; min-width: 0;
+}
+.pt-img-ctrl .pt-num {
+  height: 18px; padding: 0 2px; font-size: 9.5px; text-align: right;
+  border-radius: 4px;
+}
+.pt-img-ctrl .pt-img-pct-num { width: 30px; }
+.pt-img-ctrl .pt-img-pivot-num { width: 26px; }
+.pt-img-ctrl .pt-img-unit {
+  font: 9px var(--mono); color: var(--dim); flex: none;
+}
+.pt-img-ctrl .pt-img-axis {
+  font: 9px var(--mono); color: var(--dim); flex: none; margin-left: 2px;
+}
 .pt-add-img {
   width: 100%; height: 25px;
   border: 1px dashed #3a3f4d; border-radius: 6px;
@@ -2705,7 +2726,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.16</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.17</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2833,7 +2854,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.16</span>
+          <span class="version">v1.17</span>
         </div>
       </div>
     </aside>
@@ -13503,33 +13524,38 @@ window.addEventListener('unhandledrejection', function (event) {
       var sf = lifeValue(lifeCfg.speed, p.age / p.life);
       p.x += p.vx * dt * sf;
       p.y += p.vy * dt * sf;
-      /* 「面向运动」开着时，角度完全由速度方向决定：面板上「初始角度」和
-         「生命周期内旋转」两个控件是灰的、点不动，这里也就不再读它们 —— 否则
-         那些拨不动的曲线还在偷偷改画面，等于骗人。速度接近 0 时保留上一帧的
-         角度，免得静止粒子因为 atan2(0,0) 突然翻到 0 度。 */
+      /* 「面向运动」开着时，基准角度由速度方向决定；「初始角度」和
+         「生命周期内旋转」是**叠加**在它上面的两项（2026-12-05 按用户要求放开）。
+         以前这两个控件在面向运动开着时是灰的、这里也不读它们，理由是
+         「基准角度已经被接管，留着也改不了画面，等于骗人」。但实际需求是
+         「贴住速度方向，再统一掰一个角度 / 再让它自转」，而那两件事只能靠
+         「面向偏移」——一个全局常量、不能随机、也不能走曲线。所以现在：
+             角度 = 速度方向 + 面向偏移 + 初始角度 + 自转
+         两者的默认值都是 0（曲线默认关着），所以没动过这两项的工程画面完全不变。
+         速度接近 0 时保留上一帧的朝向，免得静止粒子因为 atan2(0,0) 突然翻到 0 度。 */
+      var spinRate = lifeSpin(lifeCfg.spin, p.age / p.life, p.spinRand);
       if (faceMotionOn) {
-        p.spin = 0;
         var vm = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
         if (vm > 1e-4) p.faceAngle = deg(Math.atan2(p.vy, p.vx));
+        p.spin = (Number(p.spin) || 0) + spinRate * dt;
         var raw = p.faceAngle == null ? 0 : p.faceAngle;
         /* atan2 在 ±180° 处会跳变，直接把跳变写进关键帧，Spine 线性插值
            会让贴图在那一帧原地转一整圈。把角度展开到离上一帧最近的一圈，
            保证导出的是连续旋转。
-           展开必须在**加面向偏移之前**做：偏移是个常量，加进去之后整条角度链
+           展开必须在**加那些常量偏移之前**做：偏移是常量，加进去之后整条角度链
            整体挪了 offset 度，跨 ±180 边界的时刻跟着变，展开出来的绝对值就会
            整体多跳一个 360（画面等价，但导出的关键帧数值会莫名其妙差一圈）。
-           减掉 offset 再比，展开出来的链和无偏移时逐帧一致，最后再把 offset 加
-           回去 —— 于是「开了偏移」和「没开偏移」的导出只差这一常量。 */
+           减掉旋转量再比，展开出来的链和无偏移时逐帧一致，最后再把它们加回去。 */
+        var baseOffset = faceOffset + (Number(p.rot0) || 0) + p.spin;
         if (typeof p.rot === 'number' && isFinite(p.rot)) {
-          raw += Math.round(((p.rot - faceOffset) - raw) / 360) * 360;
+          raw += Math.round(((p.rot - baseOffset) - raw) / 360) * 360;
         }
-        p.rot = raw + faceOffset;
+        p.rot = raw + baseOffset;
       } else {
         /* 生命周期内旋转：角速度（度/秒）累加到 spin 里，再叠在初始角度上。
            曲线关着时 lifeSpin 返回 0，也就是不转 —— 和删掉的「旋转速度 = 0」
            完全一致。 */
-        p.spin = (Number(p.spin) || 0) +
-          lifeSpin(lifeCfg.spin, p.age / p.life, p.spinRand) * dt;
+        p.spin = (Number(p.spin) || 0) + spinRate * dt;
         p.rot = (Number(p.rot0) || 0) + p.spin;
       }
     }
@@ -14284,7 +14310,15 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.translate(sx, sy);
       ctx.rotate(-rad((Number(p.rot) || 0) + sysRot));
       ctx.globalAlpha = alpha;
-      ctx.drawImage(spr, -dw / 2, -dh / 2, dw, dh);
+      /* 贴图轴心（2026-12-05）：默认居中就是 -dw/2, -dh/2，和以前完全一样。
+         轴心是**贴图的属性**，所以每一帧都从当前贴图实时读，而不是在出生时
+         把它拷进粒子 —— 这样改完轴心立刻生效（draw() 就够，不用重算时间轴），
+         也和导出侧（读 textureInfo().pivotX）保持同一份数据。
+         存的是 0-1 比例（0.5 居中），画布 y 轴朝下所以 y 取反。 */
+      var attIm = p.img >= 0 ? s.appearance.images[p.img] : null;
+      var pvX = attIm ? (Number(attIm.pivotX) || 0) : 0;
+      var pvY = attIm ? (Number(attIm.pivotY) || 0) : 0;
+      ctx.drawImage(spr, -dw / 2 - pvX * dw, -dh / 2 + pvY * dh, dw, dh);
       ctx.restore();
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -16542,13 +16576,20 @@ window.addEventListener('unhandledrejection', function (event) {
       fModeRow('大小', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY!=true', labelToggle: { path: 'base.scaleXY', title: '点一下分离 X / Y 轴（宽高各用一条曲线），再点一下合并' } }) +
       fModeRow('大小 X', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY=true', labelToggle: { path: 'base.scaleXY', title: '点一下合并回一个「大小」（取消分离 X / Y）' } }) +
       fModeRow('大小 Y', 'base.scaleYMode', 'base.scaleYMin', 'base.scaleYMax', { step: 0.1, min: 0.01, fixedPath: 'base.scaleY', when: 'base.scaleXY=true', labelToggle: { path: 'base.scaleXY', title: '点一下合并回一个「大小」（取消分离 X / Y）' } }) +
-      /* 初始角度在「面向运动」开着时整行变灰、控件连同那颗「固定 / 随机」
-         切换按钮一起按不动：基准角度已经由速度方向接管，再让人能拨这个值，
-         改完看不到变化，只会以为是坏了。
-         「旋转速度」那一行 2026-10-31 第四轮删掉，换成了下面生命期那一段里的
+      /* 初始角度（2026-12-05 按用户要求改成「面向运动」开着也能用）。
+         以前 faceMotion 一开这一行整行变灰，理由是「基准角度已经由速度方向接管」。
+         但用户实际想要的是「贴着速度方向，再统一掰一个角度」—— 那种需求以前
+         只能用「面向偏移」，而面向偏移是全局一个常量、不能随机、也不能按曲线走。
+         现在改成叠加关系：
+             面向运动开 → 角度 = 速度方向 + 面向偏移 + 初始角度 + 生命周期内旋转
+         也就是初始角度退化成「额外的一个角度基准」。它默认是 0，所以没动过这个值
+         的工程画面完全不变。
+         「生命周期内旋转」同理放开（见下面 fLifeCurve 那行）—— 否则
+         「一边贴速度方向一边自转」这种最常见的需求还是做不到。
+         「旋转速度」那一行 2026-10-31 第四轮删掉，换成了生命期那一段里的
          「生命周期内旋转」双曲线 —— 匀速转满足不了「停下来 / 慢慢加速」，
          而曲线本来就有编辑器、预设和上下限，不必再留一个常量入口。 */
-      fModeRow('初始角度', 'base.rotMode', 'base.rotMin', 'base.rotMax', { step: 1, offWhen: 'base.faceMotion=false' }) +
+      fModeRow('初始角度', 'base.rotMode', 'base.rotMin', 'base.rotMax', { step: 1 }) +
       fSeed('随机种子', 'base.seed') +
       /* 面向运动：贴图长边跟着速度方向转（同 AE Particular 的「面向运动」）。
          原来它夹在「初始角度」和「旋转速度」中间，这一行也挪到「随机种子」下面
@@ -16577,7 +16618,10 @@ window.addEventListener('unhandledrejection', function (event) {
          offWhen，自动关掉那一半在 enforceEmissionRules 里（API 和预设也吃）。 */
       fLifeCurve('speed', '生命周期内速度', 0.1, { offWhen: 'modifiers.drag.enabled=false' }) +
       fLifeCurve('scale', '生命周期内缩放', 0.1) +
-      fLifeCurve('spin', '生命周期内旋转', 1, { offWhen: 'base.faceMotion=false' }) +
+      /* 生命周期内旋转也跟着放开（2026-12-05）：面向运动只接管「基准朝向」，
+         自转是叠上去的 —— 「一边贴着速度方向、一边自己转」是最常见的用法。
+         两条曲线默认都关着（曲线关 = 不转），所以老工程画面不变。 */
+      fLifeCurve('spin', '生命周期内旋转', 1) +
       fLifeCurve('opacity', '生命周期内透明度', 0.05) +
       fLifeColor();
 
@@ -17410,7 +17454,11 @@ window.addEventListener('unhandledrejection', function (event) {
     clone.id = 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36);
     clone.name = sys().name + ' copy';
     clone.appearance.images = sys().appearance.images.map(function (im) {
-      return { id: im.id, name: im.name, weight: im.weight, scale: im.scale, url: im.url, img: im.img };
+      return {
+        id: im.id, name: im.name, weight: im.weight, scale: im.scale,
+        pivotX: im.pivotX, pivotY: im.pivotY,
+        url: im.url, img: im.img
+      };
     });
     clone.base.seed = Math.floor(Math.random() * 1000000);
     systems.push(clone);
@@ -17605,6 +17653,9 @@ window.addEventListener('unhandledrejection', function (event) {
           name: (im && im.name) || ('image' + (ix + 1) + '.png'),
           weight: (im && typeof im.weight === 'number') ? im.weight : 1,
           scale: (im && typeof im.scale === 'number') ? im.scale : 1,
+          /* 轴心（2026-12-05）：老工程没有这两个字段，按居中补 0 */
+          pivotX: (im && typeof im.pivotX === 'number') ? im.pivotX : 0,
+          pivotY: (im && typeof im.pivotY === 'number') ? im.pivotY : 0,
           url: '',          /* 空 = 还没认领到像素，渲染时走默认白块 */
           img: null
         };
@@ -17701,25 +17752,109 @@ window.addEventListener('unhandledrejection', function (event) {
          模型里存的是 weight（加权抽样的份数），这里显示的是归一化后的百分比：
          pickImage 用的就是 weight/sum，所以百分比==实际抽中概率。
          单张贴图时不给框（100% 没有意义）。 */
+      /* 一张贴图 = 两行卡片：
+         第一行  缩略图 + 文件名 + ✕
+         第二行  占比（多张时才显示）+ 轴心 X / Y（2026-12-05 新增）
+         轴心单位是「贴图宽/高的百分比」，正值往右/往上 —— 和 Spine 的
+         attachment 坐标方向一致（见 buildOneSystem 里写 region 的地方）。 */
+      var pv = imagePivotOf(im);
+      var pivotTitle = '轴心：贴图上「哪个点」对齐粒子的坐标，单位是贴图宽/高的百分比，' +
+        '正值往右 / 往上（0,0 = 贴图正中）。改完粒子会绕这个点旋转。';
       html += '<div class="pt-img" data-img="' + i + '">' +
-        '<img src="' + im.url + '" alt="">' +
+        '<span class="pt-img-thumb">' +
+          '<img src="' + im.url + '" alt="">' +
+          '<i class="pt-img-pivot-dot" data-pivot-dot="' + i + '"' +
+            ' style="left:' + (50 - pv.x * 50) + '%;top:' + (50 + pv.y * 50) + '%"></i>' +
+        '</span>' +
         '<span class="pt-img-name" title="' + escapeHtml(im.name) + '">' + escapeHtml(im.name) + '</span>' +
-        (multi
-          ? '<span class="pt-img-pct">' +
-              '<input class="pt-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
+        '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
+        '<span class="pt-img-ctrl">' +
+          (multi
+            ? '<input class="pt-num pt-img-pct-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
               ' data-img-pct="' + i + '" aria-label="贴图占比"' +
               ' title="这张贴图占所有粒子的百分比。改这一项时，其余几张会按它们原来的比例自动调整，合计始终 100%（0% = 这张不再出现）">' +
-              '<span class="pt-img-pct-unit">%</span>' +
-            '</span>'
-          : '') +
-        '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
+              '<span class="pt-img-unit">%</span>'
+            : '') +
+          '<input class="pt-num pt-img-pivot-num" type="number" min="-500" max="500" step="1" value="' + pv.x + '"' +
+            ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
+            ' title="' + pivotTitle + '">' +
+          '<span class="pt-img-axis">X</span>' +
+          '<input class="pt-num pt-img-pivot-num" type="number" min="-500" max="500" step="1" value="' + pv.y + '"' +
+            ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
+            ' title="' + pivotTitle + '">' +
+          '<span class="pt-img-axis">Y</span>' +
+        '</span>' +
         '</div>';
     });
     dom.images.innerHTML = html;
-    /* 重建之后把输入框和当前 weight 对齐（重建用的是当时的百分比，本来就对；
-       这里再同步一次是给「没重建」的路径兜底，例如撤销后 weight 变了但
-       id/name/url 没变、列表不重建 —— 不同步的话框里会留着过期的数字）。 */
+    /* 重建之后把输入框和当前模型对齐（重建时用的就是当时的值，本来是对的；
+       这里再同步一次是给「没重建」的路径兜底 —— imagesSig 只看 id/name/url，
+       而撤销会让 weight / 轴心变、这三样可能不变，于是列表不重建、
+       框里留着过期的数字）。跳过正在输入的那个，别把用户打到一半的值顶掉。 */
     syncImagePercentInputs();
+    syncImagePivotInputs();
+    syncImagePivotDots();
+  }
+
+  /* 轴心输入框的值 ← 模型（撤销 / 切系统之后要跟上），跳过正在编辑的那个。 */
+  function syncImagePivotInputs() {
+    if (!dom.images) return;
+    var imgs = sys().appearance.images;
+    for (var i = 0; i < imgs.length; i++) {
+      var pv = imagePivotOf(imgs[i]);
+      var xi = dom.images.querySelector('[data-img-pivot-x="' + i + '"]');
+      var yi = dom.images.querySelector('[data-img-pivot-y="' + i + '"]');
+      if (xi && xi !== document.activeElement) xi.value = String(Math.round(pv.x * 100));
+      if (yi && yi !== document.activeElement) yi.value = String(Math.round(pv.y * 100));
+    }
+  }
+
+  /* 一张贴图的轴心（0-1 比例，0.5 = 正中）。老工程没有这两个字段 → 默认居中。 */
+  function imagePivotOf(im) {
+    var px = Number(im && im.pivotX);
+    var py = Number(im && im.pivotY);
+    if (!isFinite(px)) px = 0;
+    if (!isFinite(py)) py = 0;
+    return { x: clamp(px, -5, 5), y: clamp(py, -5, 5) };
+  }
+
+  /* 轴心变化后刷新缩略图上的小点（百分比 → left/top）。 */
+  function syncImagePivotDots() {
+    if (!dom.images) return;
+    var imgs = sys().appearance.images;
+    var dots = dom.images.querySelectorAll('[data-pivot-dot]');
+    for (var i = 0; i < dots.length; i++) {
+      var idx = parseInt(dots[i].getAttribute('data-pivot-dot'), 10);
+      if (!(idx >= 0) || idx >= imgs.length) continue;
+      var pv = imagePivotOf(imgs[idx]);
+      dots[i].style.left = (50 - pv.x * 50) + '%';
+      dots[i].style.top = (50 + pv.y * 50) + '%';
+    }
+  }
+
+  function onImagesPivotChange(event) {
+    var el = event.target;
+    if (!el || !el.closest) return;
+    var ax = el.closest('[data-img-pivot-x]');
+    var ay = el.closest('[data-img-pivot-y]');
+    if (!ax && !ay) return;
+    var idx = parseInt((ax || ay).getAttribute(ax ? 'data-img-pivot-x' : 'data-img-pivot-y'), 10);
+    if (!(idx >= 0)) return;
+    var imgs = sys().appearance.images;
+    if (idx >= imgs.length) return;
+    var im = imgs[idx];
+    var v = Number(el.value);
+    if (!isFinite(v)) v = 0;
+    v = clamp(v, -500, 500) / 100;      /* 输入是百分比，存 0-1 比例 */
+    if (ax) im.pivotX = v; else im.pivotY = v;
+    el.value = String(Math.round(v * 100));
+    /* 轴心影响的是「贴图怎么摆」，出生时算好的粒子不用重算，
+       但已经存在的粒子要重画 —— draw() 足够；重算一遍也无害，
+       顺手让「录制 / 导出」拿到的是一样的结果。 */
+    spriteCacheReset();
+    draw();
+    syncImagePivotDots();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
   }
 
   /* 一批贴图的归一化百分比（0-100 的整数，四舍五入）。合计可能因为舍入
@@ -17855,6 +17990,8 @@ window.addEventListener('unhandledrejection', function (event) {
             name: file.name,
             weight: avgW,
             scale: 1,
+            pivotX: 0,      /* 轴心默认居中（0,0 = 贴图正中），和以前画法一致 */
+            pivotY: 0,
             url: url,
             img: img
           });
@@ -19333,6 +19470,10 @@ window.addEventListener('unhandledrejection', function (event) {
     return {
       base: Math.max(1, Math.max(w, h) * (Number(im.scale) || 1)),
       w: w, h: h, name: im.name,
+      /* 轴心（2026-12-05）：导出 region 附件时要换算成 x/y 偏移，
+         让它和画布上「绕轴心旋转」的观感一致。0 表示居中。 */
+      pivotX: imagePivotOf(im).x,
+      pivotY: imagePivotOf(im).y,
       src: im.url || tex.currentSrc || tex.src || ''
     };
   }
@@ -19588,12 +19729,26 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 附件宽高按贴图真实长宽比写：宽 = 长边 × (原宽/长边)，高同理。
            写成正方形会让导入后的长条贴图被拉伸（和画布里的显示对不上）。 */
         var texMax = Math.max(1, Math.max(info.tex.w || 1, info.tex.h || 1));
-        skinAtt[info.slot][info.att] = {
+        var attW = spineR4(info.tex.base * ((info.tex.w || texMax) / texMax));
+        var attH = spineR4(info.tex.base * ((info.tex.h || texMax) / texMax));
+        /* 贴图轴心（2026-12-05）：Spine 的 region 以附件自身中心为原点，
+           要让「轴心点」落在骨骼原点上，就得把附件整体平移一个偏移量。
+           画布那边是 drawImage(-w/2 - pivotX*w, -h/2 + pivotY*h, w, h)，
+           即贴图中心相对骨骼原点的位移是 (-pivotX*w, +pivotY*h)，y 轴朝下；
+           Spine 里 y 轴朝上，所以 y 取反 —— 两边正好一致。
+           轴心为 0（默认、也是所有老工程的值）时**一个字段都不写**，
+           这样默认导出的 json 和加这个功能之前逐字节相同。 */
+        var att = {
           type: 'region',
-          width: spineR4(info.tex.base * ((info.tex.w || texMax) / texMax)),
-          height: spineR4(info.tex.base * ((info.tex.h || texMax) / texMax)),
+          width: attW,
+          height: attH,
           path: info.att
         };
+        var attPivotX = Number(info.tex.pivotX) || 0;
+        var attPivotY = Number(info.tex.pivotY) || 0;
+        if (Math.abs(attPivotX) > 1e-6) att.x = spineR4(-attPivotX * attW);
+        if (Math.abs(attPivotY) > 1e-6) att.y = spineR4(attPivotY * attH);
+        skinAtt[info.slot][info.att] = att;
       });
 
       anims.forEach(function (an) {
@@ -20400,6 +20555,8 @@ window.addEventListener('unhandledrejection', function (event) {
        百分比是整数、改动即重算整条时间轴，逐字符触发会卡；change 在
        失焦或回车时才发一次。 */
     dom.images.addEventListener('change', onImagesPercentChange);
+    /* 轴心 X / Y（2026-12-05）。和占比同一条 change 通道，按 data 属性分流。 */
+    dom.images.addEventListener('change', onImagesPivotChange);
     /* 滚轮不要改数值（2026-12-04）：贴图卡片在右栏里、用户经常是滚面板，
        鼠标划过一个 number 输入框就会把占比改掉，而且改的是「重算整条时间轴」
        的东西 —— 太容易误伤。滚轮落到这里就不管了（不 preventDefault，
@@ -20537,7 +20694,8 @@ window.addEventListener('unhandledrejection', function (event) {
         base: s.base, life: s.life, modifiers: s.modifiers,
         timeline: s.timeline, blend: s.appearance.blend,
         images: s.appearance.images.map(function (im) {
-          return [im.id, im.name, im.weight, im.scale, im.url];
+          /* weight / 轴心都是「会被用户拨、要能撤销」的值，必须进指纹 */
+          return [im.id, im.name, im.weight, im.scale, im.pivotX, im.pivotY, im.url];
         })
       };
     })) + '|' + current + '|' + (bgLayer.name || '') + (bgLayer.url || '') + (bgLayer.show ? '1' : '0') +
@@ -21014,7 +21172,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.16',
+    version: '1.17',
     enter: enter,
     leave: leave,
     getState: function () {
