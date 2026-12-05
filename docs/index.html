@@ -2809,7 +2809,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.26</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.27</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2937,7 +2937,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.26</span>
+          <span class="version">v1.27</span>
         </div>
       </div>
     </aside>
@@ -12607,15 +12607,15 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 手调 —— 和生命曲线里那套 bezier 字段的约定一致。                        */
   /* ------------------------------------------------------------------ */
 
+  /* 新建一条轨道。**不预置任何节点**（2026-12-05 按用户要求「点击新建轨道后
+     不要给我生成一条线」）：轨道是用户自己画出来的，凭空给一条横线既占位置，
+     又让人以为「这条已经是我的轨道了」。空轨道在画布上什么都不画，
+     用户双击空白处落第一个点，再依次双击加点 —— 从零开始画。
+     pts 参数保留给「导入工程」用（那里本来就带着节点）。 */
   function newTrack(index, pts) {
     var nodes = (pts && pts.length) ? pts.map(function (p) {
       return { x: p[0], y: p[1], inX: 0, inY: 0, outX: 0, outY: 0 };
-    }) : [
-      /* 默认一条横穿舞台的直线：三条节点就够看出「可以拖」 */
-      { x: -320, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 },
-      { x: 0, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 },
-      { x: 320, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 }
-    ];
+    }) : [];
     return { id: 'trk' + (++uid), name: '轨道 ' + (index + 1), nodes: nodes };
   }
 
@@ -12655,7 +12655,10 @@ window.addEventListener('unhandledrejection', function (event) {
       };
       nodes.push(node);
     }
-    if (!nodes.length) return null;
+    /* 节点可以是空的（2026-12-05）：新建的轨道就是 0 个节点，用户还没点。
+       以前这里 `if (!nodes.length) return null;` 会把整条空轨道丢掉 ——
+       于是「新建轨道 → 存工程 → 再读回来」之后轨道凭空消失。
+       只有 t 本身不是对象（或名字之类的字段全废）才丢弃。 */
     return {
       id: (typeof t.id === 'string' && t.id) ? t.id : ('trk' + (++uid)),
       name: (typeof t.name === 'string' && t.name) ? t.name : '轨道',
@@ -14414,7 +14417,10 @@ window.addEventListener('unhandledrejection', function (event) {
     tracks.forEach(function (tr) {
       var active = (tr.id === trackSel);
       var poly = trackPolyline(tr, 24);
-      if (poly.length < 2) return;
+      /* 空轨道 / 只有一个点：没有线可画，但**节点还得画出来**（2026-12-05）——
+         刚新建的轨道是一个点都没有的，如果连节点都不画，画布上完全没反应，
+         用户会以为「新建」没生效。下面节点那一圈照常跑。 */
+      if (poly.length >= 2) {
       /* 轨道线 */
       ctx.save();
       ctx.lineJoin = 'round';
@@ -14432,29 +14438,39 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.lineWidth = (active ? 2 : 1.4) * dpr;
       ctx.stroke();
 
-      /* 控制柄只在当前轨道上画，而且只画「拖过的那一侧」（偏移非 0）：
-         自动切线是推算出来的，画出来会变成一片虚线噪音。 */
+      /* 控制柄：每个节点两侧各一颗小圆点 + 一条引线（2026-12-05 按用户要求
+         「轨道上的点加上小手柄」）。
+         以前只在「用户拖过那一侧」（偏移非 0）时才画，于是自动模式下什么
+         都看不到、用户也不知道该拖哪儿改曲率。现在**始终画出来**：
+         偏移非 0 用用户的值，为 0 就用自动切线推算出的位置 ——
+         拖它才变成手调，和生命曲线那套的交互一致。
+         末点的进手柄、首点的出手柄不画（那两侧没有相邻段，没有曲线可调）。 */
       if (active) {
+        var dpr2 = canvasMetrics().dpr;
         tr.nodes.forEach(function (n, i) {
           var p = trackNodeScreen(n, cx, cy, zoom);
-          ctx.strokeStyle = 'rgba(96,165,250,.85)';
-          ctx.lineWidth = 1.2 * dpr;
-          if (n.inX || n.inY) {
-            var hx = p.x + n.inX * zoom, hy = p.y - n.inY * zoom;
+          var hs = trackHandlePos(tr, i);
+          ctx.lineWidth = 1.2 * dpr2;
+          ctx.strokeStyle = 'rgba(96,165,250,.75)';
+          ctx.fillStyle = '#60a5fa';
+          ['in', 'out'].forEach(function (side) {
+            var h = hs[side];
+            if (!h) return;
+            var hx = cx + h.x * zoom, hy = cy - h.y * zoom;
             ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(hx, hy); ctx.stroke();
-            ctx.beginPath(); ctx.arc(hx, hy, 3.4 * dpr, 0, TAU);
-            ctx.fillStyle = '#60a5fa'; ctx.fill();
-          }
-          if (n.outX || n.outY) {
-            var ox = p.x + n.outX * zoom, oy = p.y - n.outY * zoom;
-            ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(ox, oy); ctx.stroke();
-            ctx.beginPath(); ctx.arc(ox, oy, 3.4 * dpr, 0, TAU);
-            ctx.fillStyle = '#60a5fa'; ctx.fill();
-          }
+            ctx.beginPath(); ctx.arc(hx, hy, 4 * dpr2, 0, TAU);
+            ctx.fill();
+            ctx.lineWidth = 1.2 * dpr2;
+            ctx.strokeStyle = 'rgba(20,26,38,.9)';
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(96,165,250,.75)';
+          });
         });
       }
+      ctx.restore();
+      }   /* end if (poly.length >= 2) —— 线画完，下面节点无论有没有线都要画 */
 
-      /* 节点 */
+      /* 节点（空轨道上也画：新建的轨道一个点都没有，界面上得看得出「能往里点」） */
       tr.nodes.forEach(function (n, i) {
         var p = trackNodeScreen(n, cx, cy, zoom);
         var sel = active && trackNodeSel === i;
@@ -14466,7 +14482,6 @@ window.addEventListener('unhandledrejection', function (event) {
         ctx.strokeStyle = active ? '#1e1b2e' : 'rgba(30,27,46,.6)';
         ctx.stroke();
       });
-      ctx.restore();
 
       /* 记下当前轨道的屏幕节点，给命中测试用 */
       if (active) {
@@ -14477,13 +14492,23 @@ window.addEventListener('unhandledrejection', function (event) {
     });
   }
 
-  /* 在轨道的某一段上插入一个节点。选「离点击点最近的那一段」，
-     插在它中间 —— 用户双击哪儿，新节点就落在哪儿附近，路径不会突然拐个弯。
-     插入后把原来那一段的手柄清掉（切成自动切线）：手工控制柄是按旧段算的，
+  /* 在轨道上落一个节点。
+     · 节点不足 2 个（刚新建、还是一条线都没有）：直接**追加** ——
+       空轨道没有「段」可插，只能一个一个点着往下接。
+     · 已有一段以上：插在「离点击点最近的那一段」中间 ——
+       用户双击哪儿，新节点就落在哪儿附近，路径不会突然拐个弯。
+     插入后把两侧邻点的旧手柄清掉（切成自动切线）：手工控制柄是按旧段算的，
      硬留着会让曲线在插入点两侧急拐。 */
   function insertTrackNode(track, wx, wy) {
-    if (!track || !track.nodes || track.nodes.length < 2) return;
+    if (!track) return;
+    if (!track.nodes) track.nodes = [];
     var nodes = track.nodes;
+    /* 0 个或 1 个节点：直接接在末尾，不做「找最近段」那套 */
+    if (nodes.length < 2) {
+      nodes.push({ x: wx, y: wy, inX: 0, inY: 0, outX: 0, outY: 0 });
+      trackNodeSel = nodes.length - 1;
+      return trackNodeSel;
+    }
     var segs = nodes.length - 1;
     var best = { i: 0, d: Infinity };
     /* 每段取 16 个采样点找最近 */
@@ -14505,6 +14530,37 @@ window.addEventListener('unhandledrejection', function (event) {
     });
     trackNodeSel = idx;
     return idx;
+  }
+
+  /* 一个节点两侧的控制柄**世界坐标**（画和命中都用它，保证「看到哪就点到哪」）。
+     · 用户拖过的（inX/inY 或 outX/outY 非 0）直接用他的值；
+     · 没拖过的回退到自动切线算出来的位置 —— 这样自动模式下也能看到、能拖。
+     首点的「进」和末点的「出」返回 null：那两侧没有相邻段，没有曲线可调。
+     只有 2 个节点的轨道，两侧都可调（只有一段曲线）。 */
+  function trackHandlePos(track, i) {
+    var nodes = track ? track.nodes : null;
+    if (!nodes || i < 0 || i >= nodes.length) return { in: null, out: null };
+    var n = nodes[i];
+    var out = { in: null, out: null };
+    if (i > 0) {
+      if (n.inX || n.inY) out.in = { x: n.x + n.inX, y: n.y + n.inY };
+      else {
+        var prev = nodes[i - 1];
+        /* 和 trackSegCtrl 里同一套：经此点的切线 = (下一点 − 上一点)/2，
+           控制柄在锚点往回 1/3 处 */
+        var next = nodes[i + 1] || n;
+        out.in = { x: n.x - (next.x - prev.x) / 6, y: n.y - (next.y - prev.y) / 6 };
+      }
+    }
+    if (i < nodes.length - 1) {
+      if (n.outX || n.outY) out.out = { x: n.x + n.outX, y: n.y + n.outY };
+      else {
+        var nx = nodes[i + 1];
+        var pv = nodes[i - 1] || n;
+        out.out = { x: n.x + (nx.x - pv.x) / 6, y: n.y + (nx.y - pv.y) / 6 };
+      }
+    }
+    return out;
   }
 
   /* 轨道选择状态：当前在画布上编辑哪条、选中第几个节点、正在拖什么。
@@ -14891,7 +14947,15 @@ window.addEventListener('unhandledrejection', function (event) {
   function drawEmitterGizmo(ctx, s, cx, cy, zoom) {
     var e = s.emitter;
     if (!e.show) return;
-    var wp = worldFromLocal(s, Number(e.x) || 0, Number(e.y) || 0);
+    /* 发射器跟随（2026-12-05）：开启之后，图标要画在「轨道当前进度的位置」，
+       而不是 emitter.x / y。以前这里固定读 emitter.x/y，于是粒子确实沿轨道
+       出生了、画布上的发射器图标却钉在原地 —— 用户看到的就是
+       「开了跟随，发射器并没有沿轨道移动」。
+       读的是当前播放时刻的跟随点，所以拖时间轴 / 播放时图标会跟着走。 */
+    var fo = followPointAt(time);
+    var lx = fo ? fo.x : (Number(e.x) || 0);
+    var ly = fo ? fo.y : (Number(e.y) || 0);
+    var wp = worldFromLocal(s, lx, ly);
     var sx = cx + wp[0] * zoom;
     var sy = cy - wp[1] * zoom;
     var k = zoom;
@@ -21121,20 +21185,21 @@ window.addEventListener('unhandledrejection', function (event) {
       var py = (event.clientY - m.rect.top) * m.dpr;
       var zoom = m.zoom;
       var hitR = 7 * m.dpr;
-      var handleR = 6 * m.dpr;
-      for (var i = 0; i < tr.nodes.length; i++) {
-        var n = tr.nodes[i];
-        var p = { x: ctr.cx + n.x * zoom, y: ctr.cy - n.y * zoom };
-        if (n.inX || n.inY) {
-          var hx = p.x + n.inX * zoom, hy = p.y - n.inY * zoom;
+      var handleR = 7 * m.dpr;
+      /* 手柄优先于节点：两者可能重叠（曲线很陡时手柄离锚点很近），
+         点在圆点上是想调曲率，不是想把整颗节点拖走。 */
+      for (var h = 0; h < tr.nodes.length; h++) {
+        var hs = trackHandlePos(tr, h);
+        var anchor = { x: ctr.cx + tr.nodes[h].x * zoom, y: ctr.cy - tr.nodes[h].y * zoom };
+        var sides = ['in', 'out'];
+        for (var si = 0; si < sides.length; si++) {
+          var hp = hs[sides[si]];
+          if (!hp) continue;
+          var hx = ctr.cx + hp.x * zoom, hy = ctr.cy - hp.y * zoom;
+          /* 手柄和锚点几乎重合时跳过，否则永远点不到节点 */
+          if (Math.abs(hx - anchor.x) < 2 && Math.abs(hy - anchor.y) < 2) continue;
           if (Math.abs(px - hx) <= handleR && Math.abs(py - hy) <= handleR) {
-            return { kind: 'handle', index: i, side: 'in' };
-          }
-        }
-        if (n.outX || n.outY) {
-          var ox = p.x + n.outX * zoom, oy = p.y - n.outY * zoom;
-          if (Math.abs(px - ox) <= handleR && Math.abs(py - oy) <= handleR) {
-            return { kind: 'handle', index: i, side: 'out' };
+            return { kind: 'handle', index: h, side: sides[si] };
           }
         }
       }
@@ -22308,7 +22373,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.26',
+    version: '1.27',
     enter: enter,
     leave: leave,
     getState: function () {
