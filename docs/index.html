@@ -2405,11 +2405,8 @@ body.particle-active .sidebar { display: none !important; }
 }
 /* 跟随轨道下拉：占满整格 */
 .pt-track-select { width: 100%; }
-/* 轨道卡片：空状态提示 + 节点数 */
-.pt-track-empty {
-  font-size: 10px; color: var(--dim); line-height: 1.5; margin-bottom: 7px;
-}
-.pt-track-meta { font-size: 9.5px; color: var(--dim); margin-top: 2px; }
+/* 轨道卡片：空状态提示 + 节点数（「N 个节点」那一行 2026-12-05 已按用户要求删除，
+   相关样式保留一小段给将来可能的补充信息用，实际已无引用）。 */
 /* 移动进度曲线默认收起（2026-12-05 按用户要求）：
    标题条可点，展开后才显示曲线画布。收起时画布 display:none，
    所以 drawLifeCanvas 量不到尺寸 —— 展开那一刻要重画一次（见 click 处理）。 */
@@ -2676,7 +2673,7 @@ body.particle-active .sidebar { display: none !important; }
    摊满整行，看起来和原来那张整行卡一样，不会出现「一张图只占半行」的怪样子。 */
 .pt-imgs {
   display: grid; gap: 5px; margin-bottom: 7px;
-  grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
 }
 /* 贴图卡片（2026-12-05 改两行布局）：第一行缩略图 + 文件名 + 移除，
    第二行放「占比」和「轴心 X / Y」。原来是一行 flex，加不下轴心。 */
@@ -2685,12 +2682,12 @@ body.particle-active .sidebar { display: none !important; }
    空白里，并按上下排。缩略图和文件名都竖向居中，和右侧两行对齐。 */
 .pt-img {
   display: grid;
-  /* 四列：缩略图 / 文件名（吃掉剩余空间）/ 控件块 / ✕。
-     控件块从 auto 改成 max-content 并靠左对齐（2026-12-05 用户要求
-     「整体再往左移动点」，之前它被挤到卡片最右边、看着很挤）——
-     文件名那一列是 1fr，会把剩下的空间全吃掉，控件块自然贴到它右边。 */
-  grid-template-columns: 26px minmax(0, 1fr) max-content 16px;
-  grid-template-rows: auto auto;
+  /* 三列（2026-12-05 按用户要求去掉文件名后重排）：
+     缩略图 / 控件块（吃掉剩余空间）/ ✕。
+     控件块里现在每条参数都是「标签 + 滑块 + 数字框」，滑块需要横向空间，
+     所以把它设成 1fr 让它尽量宽。 */
+  grid-template-columns: 26px minmax(0, 1fr) 16px;
+  grid-template-rows: auto;
   gap: 3px 7px;
   align-items: center;
   min-width: 0;
@@ -2699,8 +2696,9 @@ body.particle-active .sidebar { display: none !important; }
   background: #0f1218;
 }
 .pt-img-thumb {
-  grid-column: 1; grid-row: 1 / span 2;
+  grid-column: 1; grid-row: 1;
   position: relative; width: 26px; height: 26px;
+  cursor: help;
 }
 .pt-img-thumb img {
   width: 100%; height: 100%; object-fit: contain;
@@ -2713,39 +2711,58 @@ body.particle-active .sidebar { display: none !important; }
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .75);
   pointer-events: none;
 }
-.pt-img-name {
-  grid-column: 2; grid-row: 1 / span 2;
-  min-width: 0; font-size: 9.5px; color: var(--text-2);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
+/* 文件名不再显示（2026-12-05 按用户要求）：缩略图已经够认图，
+   一排小字只是挤。文件名挪到缩略图的 title 上，鼠标停上去还能看到。 */
 .pt-img-x {
-  grid-column: 4; grid-row: 1;
+  grid-column: 3; grid-row: 1;
   align-self: start;
   width: 16px; height: 16px; padding: 0;
   border: 0; border-radius: 4px; background: transparent;
   color: var(--dim); font-size: 11px; cursor: pointer;
 }
 .pt-img-x:hover { background: rgba(242, 139, 130, .16); color:color-mix(in srgb, #ffb4ae calc(var(--ui-accent-inv) * 100%), #000); }
-/* 右侧控件块：两行，占比在上、轴心在下。
-   靠左对齐（不是 flex-end）—— 用户反馈「很挤」，之前是被推到最右边、
-   和文件名的间隙只有几个像素；现在跟文件名之间留 7px，输入框也放大了一点。 */
+/* 右侧控件块：占比 / 轴心 X / 轴心 Y 三行（2026-12-05 加滑块后 X、Y 分成两行）。
+   每行 = 标签 + 滑块 + 数字框 + 徽标。 */
 .pt-img-side {
-  grid-column: 3; grid-row: 1 / span 2;
+  grid-column: 2; grid-row: 1;
   display: flex; flex-direction: column; gap: 2px; min-width: 0;
 }
 .pt-img-side .pt-img-row {
   display: flex; align-items: center; gap: 3px; justify-content: flex-start;
-  white-space: nowrap;
+  white-space: nowrap; min-width: 0;
 }
 .pt-img-side .pt-num {
   height: 18px; padding: 0 2px; font-size: 9.5px; text-align: right;
-  border-radius: 4px;
+  border-radius: 4px; flex: none;
 }
 .pt-img-side .pt-img-pct-num { width: 28px; }
 .pt-img-side .pt-img-pivot-num { width: 26px; }
 .pt-img-side .pt-num:disabled {
   opacity: .55; cursor: not-allowed;
 }
+/* 滑块（2026-12-05 按用户要求新增）：细条 + 圆点，占满这一行剩下的宽度。
+   和数字框共用同一个模型值 —— 拖它时数字框实时跟着走，反之亦然。 */
+.pt-img-side .pt-range {
+  flex: 1 1 0; min-width: 40px; height: 18px;
+  margin: 0; padding: 0; background: transparent;
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+}
+.pt-img-side .pt-range::-webkit-slider-runnable-track {
+  height: 3px; border-radius: 2px; background: #2a3040;
+}
+.pt-img-side .pt-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 10px; height: 10px; margin-top: -3.5px;
+  border-radius: 50%; background: var(--accent); border: 0;
+}
+.pt-img-side .pt-range::-moz-range-track {
+  height: 3px; border-radius: 2px; background: #2a3040;
+}
+.pt-img-side .pt-range::-moz-range-thumb {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: var(--accent); border: 0;
+}
+.pt-img-side .pt-range:disabled { opacity: .45; cursor: not-allowed; }
 /* 标签文字（「占比」「轴心」）：用次要文字色，比数字暗但不至于看不清 */
 .pt-img-side .pt-img-cap {
   font: 9.5px var(--sans); color: var(--text-2); flex: none; white-space: nowrap;
@@ -2822,7 +2839,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.29</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.30</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2950,7 +2967,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.29</span>
+          <span class="version">v1.30</span>
         </div>
       </div>
     </aside>
@@ -3253,10 +3270,10 @@ body.particle-active .sidebar { display: none !important; }
            它管的是「画布上那条路径」——和具体某个粒子系统无关（多条系统可以
            共用一条轨道），所以不属于「对象属性」（那只管当前系统），
            也不属于「影响器」（那是逐帧加在粒子上的力）。
-           单独一张卡片，默认展开：没有轨道时这一块就是入口，
-           收起来用户找不到「新建」。 -->
+           2026-12-05 按用户要求**默认收起**（原来默认展开占地方）：
+           不带 open 属性，用户点标题才展开。 -->
       <div class="pt-card" id="pt-track-card">
-        <details class="pt-group" id="pt-track-group" open>
+        <details class="pt-group" id="pt-track-group">
           <summary class="pt-group-head">
             <span class="pt-group-title">轨道</span>
           </summary>
@@ -12637,8 +12654,17 @@ window.addEventListener('unhandledrejection', function (event) {
       name: '轨道 ' + (index + 1),
       nodes: nodes,
       closed: false,
-      color: '#a78bfa'
+      /* 默认橙色（2026-12-05 按用户要求）。橙色在深色画布上醒目，
+         也和粒子常用的白 / 蓝紫贴图分得开。 */
+      color: '#ff8a1f',
+      visible: true
     };
+  }
+
+  /* 一条轨道的颜色，非法值一律回落到默认橙色。 */
+  function trackColor(t) {
+    var c = t && t.color;
+    return (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c)) ? c : '#ff8a1f';
   }
 
   /* 全局轨道表。放在系统之外 —— 多条系统可以跟同一条轨道（参考图的下拉就是
@@ -12687,7 +12713,9 @@ window.addEventListener('unhandledrejection', function (event) {
       name: (typeof t.name === 'string' && t.name) ? t.name : '轨道',
       nodes: nodes,
       closed: !!t.closed,
-      color: (typeof t.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.color)) ? t.color : '#a78bfa'
+      color: trackColor(t),
+      /* visible 默认 true：老工程没有这个字段，读出来应该是「显示」 */
+      visible: t.visible !== false
     };
   }
 
@@ -14517,6 +14545,9 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!tracks.length) return;
     var dpr = canvasMetrics().dpr;
     tracks.forEach(function (tr) {
+      /* 隐藏的轨道不画（2026-12-05 按用户要求加「显示轨道」开关）。
+         注意：只影响绘制，跟随仍然用它 —— 显示与否是编辑期的视觉开关。 */
+      if (tr.visible === false) return;
       var active = (tr.id === trackSel);
       var poly = trackPolyline(tr, 24);
       /* 空轨道 / 只有一个点：没有线可画，但**节点还得画出来**（2026-12-05）——
@@ -14540,8 +14571,7 @@ window.addEventListener('unhandledrejection', function (event) {
          多条轨道叠在一起时靠颜色区分。当前编辑的那条按原色画满，
          其它轨道同色但压低透明度 —— 既保留「这是哪条」的信息，
          又不会喧宾夺主。 */
-      var baseColor = (typeof tr.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(tr.color))
-        ? tr.color : '#a78bfa';
+      var baseColor = trackColor(tr);
       var bc = parseHex(baseColor);
       ctx.strokeStyle = active
         ? baseColor
@@ -14702,29 +14732,29 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
-  /* 轨道管理条：新建 / 删除 / 绘制开关。
-     「改名」2026-12-05 按用户要求删掉 —— 改成双击「当前轨道」下拉直接改名，
-     少一颗按钮、少占一行。 */
+  /* 轨道管理条（2026-12-05 定稿）：只剩 新建 / 删除。
+     「绘制轨道」按钮按用户要求删掉了 —— 点「新建」就直接进入绘制状态，
+     少一步点击；「改名」早先已改成双击「当前轨道」下拉。 */
   function fTrackBar() {
     return '<div class="pt-track-bar">' +
-      '<button class="pt-track-btn" type="button" data-track-add="1" title="新建一条轨道">＋ 新建</button>' +
+      '<button class="pt-track-btn" type="button" data-track-add="1"' +
+        ' title="新建一条轨道并直接开始绘制">＋ 新建</button>' +
       '<button class="pt-track-btn" type="button" data-track-del="1" title="删除当前轨道">删除</button>' +
-      '<button class="pt-track-btn pt-track-draw" type="button" data-track-draw="1"' +
-        ' title="在画布上绘制 / 编辑当前轨道：拖节点移动，双击空白加点，双击节点删除，拖蓝色小点改曲率">绘制轨道</button>' +
       '</div>';
   }
 
   /* 轨道卡片的内容：没有轨道时只有一行提示 + 新建按钮；
-     有轨道时是「当前轨道」下拉 + 管理条 + 节点数。 */
+     有轨道时是「当前轨道」下拉 + 管理条 + 显示 / 闭合 / 颜色。
+     节点数那一行按用户要求删掉了（2026-12-05）。 */
   function renderTrackPanel() {
     var box = $('pt-track-fields');
     if (!box) return;
     if (!tracks.length) {
-      /* 空状态：只留「＋ 新建」（改名 / 删除 / 绘制都无从谈起）。
-         2026-12-05 按用户要求删掉原来那句提示文字，只留按钮。 */
+      /* 空状态：只留「＋ 新建」 */
       box.innerHTML =
         '<div class="pt-track-bar">' +
-          '<button class="pt-track-btn" type="button" data-track-add="1" title="新建一条轨道">＋ 新建</button>' +
+          '<button class="pt-track-btn" type="button" data-track-add="1"' +
+            ' title="新建一条轨道并直接开始绘制">＋ 新建</button>' +
         '</div>';
       return;
     }
@@ -14734,7 +14764,7 @@ window.addEventListener('unhandledrejection', function (event) {
       return '<option value="' + t.id + '"' + (t.id === tr.id ? ' selected' : '') + '>' +
         escapeHtml(t.name) + '</option>';
     }).join('');
-    var color = (typeof tr.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(tr.color)) ? tr.color : '#a78bfa';
+    var color = trackColor(tr);
     box.innerHTML =
       '<div class="pt-field">' +
         /* 双击这一格直接改名（2026-12-05 按用户要求）：原来那颗「改名」按钮删掉了 */
@@ -14743,7 +14773,13 @@ window.addEventListener('unhandledrejection', function (event) {
           ' title="双击这里给当前轨道改名">' + opts + '</select>' +
       '</div>' +
       fTrackBar() +
-      /* 闭合轨道 + 轨道颜色（2026-12-05 按用户要求新增） */
+      /* 显示 / 隐藏（2026-12-05 按用户要求新增）：只影响画布上画不画这条轨道，
+         不影响跟随（跟随用的是几何，和显示无关）。 */
+      '<div class="pt-field">' +
+        '<span class="pt-label" title="只控制画布上显不显示这条轨道，不影响发射器跟随">显示轨道</span>' +
+        '<label class="pt-switch"><input type="checkbox" data-track-visible' + (tr.visible !== false ? ' checked' : '') + '><i></i></label>' +
+      '</div>' +
+      /* 闭合轨道 + 轨道颜色 */
       '<div class="pt-field">' +
         '<span class="pt-label" title="首尾接上成一个环，发射器走到终点直接绕回起点">闭合轨道</span>' +
         '<label class="pt-switch"><input type="checkbox" data-track-closed' + (tr.closed ? ' checked' : '') + '><i></i></label>' +
@@ -14751,8 +14787,7 @@ window.addEventListener('unhandledrejection', function (event) {
       '<div class="pt-field">' +
         '<span class="pt-label">轨道颜色</span>' +
         '<input class="pt-color pt-track-color" type="color" data-track-color value="' + color + '" aria-label="轨道颜色">' +
-      '</div>' +
-      '<div class="pt-track-meta">' + (tr.nodes || []).length + ' 个节点</div>';
+      '</div>';
   }
 
   /* 移动进度曲线（发射器跟随）：一条 0→1 的映射曲线。
@@ -14794,6 +14829,9 @@ window.addEventListener('unhandledrejection', function (event) {
      轨道是全局的（多条系统可共用），所以这几个操作只动 tracks 数组，
      不碰 systems。改完统一走 buildPanels + syncControls 重建右栏，
      因为下拉里的条目、跟随模块的显隐都跟着变。 */
+  /* 新建轨道（2026-12-05 按用户要求）：建完**直接进入绘制状态**，
+     不需要再点一次「绘制轨道」那个按钮（按钮本身也删掉了）。
+     同时暂停播放，否则画面一直在动、节点对不准。 */
   function addTrack() {
     var t = newTrack(trackSeq++);
     tracks.push(t);
@@ -14804,9 +14842,10 @@ window.addEventListener('unhandledrejection', function (event) {
     if (f) f.trackId = t.id;
     buildPanels();
     syncControls();
+    /* 直接进绘制模式（会顺带暂停播放） */
+    setTrackEdit(true);
     draw();
     if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
-    status('已新建「' + t.name + '」，点「绘制轨道」到画布上拖节点', 3000);
   }
 
   function renameTrack() {
@@ -14842,17 +14881,21 @@ window.addEventListener('unhandledrejection', function (event) {
     status('已删除「' + t.name + '」', 2000);
   }
 
-  /* 「绘制轨道」是一个画布编辑模式：开着时左键拖节点、双击加点/删点；
-     关着时画布行为和以前完全一样。按钮本身是高亮的开关样式。 */
-  function toggleTrackEdit() {
-    trackEditOn = !trackEditOn;
-    var btn = dom.right && dom.right.querySelector('[data-track-draw]');
-    if (btn) btn.classList.toggle('is-on', trackEditOn);
-    if (dom.stage) dom.stage.classList.toggle('track-mode', trackEditOn);
-    if (trackEditOn) {
+  /* 进入 / 退出「绘制轨道」模式（2026-12-05 起没有独立按钮了：
+     点「新建」自动进入、切到别的轨道自动退出）。
+     进入时**暂停播放** —— 绘制时画面一直在动会看不清节点的落点，
+     用户点一下拖一下都得追着跑。 */
+  function setTrackEdit(on) {
+    on = !!on;
+    if (trackEditOn === on) return;
+    trackEditOn = on;
+    if (dom.stage) dom.stage.classList.toggle('track-mode', on);
+    if (on) {
+      /* 暂停预览：播放中画节点会一直跟着动，根本对不准 */
+      if (typeof setPlaying === 'function' && playing) setPlaying(false);
       var t = trackById(trackSel) || tracks[0];
       if (t) trackSel = t.id;
-      status('绘制轨道：拖节点移动 · 双击空白加点 · 双击节点删除 · 拖蓝色小点改曲率', 5000);
+      status('绘制轨道中：拖节点移动 · 双击空白加点 · 双击节点删除 · 拖蓝色小点改曲率', 5000);
     }
     draw();
   }
@@ -14869,14 +14912,12 @@ window.addEventListener('unhandledrejection', function (event) {
       var want = f.trackId && trackById(f.trackId) ? f.trackId : (tracks[0] ? tracks[0].id : '');
       if (want && sel.value !== want) sel.value = want;
     }
-    /* 轨道卡片里的「当前轨道」下拉 + 节点数 */
+    /* 轨道卡片里的「当前轨道」下拉（「N 个节点」那一行已按用户要求删掉） */
     var pick = dom.right.querySelector('[data-track-pick]');
     if (pick && trackSel) pick.value = trackSel;
-    var meta = dom.right.querySelector('.pt-track-meta');
-    var tr = trackById(trackSel);
-    if (meta && tr) meta.textContent = (tr.nodes || []).length + ' 个节点';
-    var btn = dom.right.querySelector('[data-track-draw]');
-    if (btn) btn.classList.toggle('is-on', trackEditOn);
+    var trNow = trackById(trackSel);
+    var vis = dom.right.querySelector('[data-track-visible]');
+    if (vis && trNow) vis.checked = trNow.visible !== false;
     syncFollowCurve();
   }
 
@@ -17625,6 +17666,8 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 折叠卡片的 toggle 监听同理：<details> 也是新节点，重建后不重挂的话
        「展开时补画曲线」那一步就失效了。 */
     if (typeof bindGroupFolds === 'function') bindGroupFolds();
+    /* #pt-images 也是新节点：贴图的点击 / 占比 / 轴心 / 滑块监听全都要重挂 */
+    if (typeof bindImageCardEvents === 'function') bindImageCardEvents();
   }
 
   /* ------------------------------------------------------------------ */
@@ -18551,7 +18594,8 @@ window.addEventListener('unhandledrejection', function (event) {
           id: t.id,
           name: t.name,
           closed: !!t.closed,
-          color: (typeof t.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.color)) ? t.color : '#a78bfa',
+          color: trackColor(t),
+          visible: t.visible !== false,
           nodes: (t.nodes || []).map(function (n) {
             return { x: n.x, y: n.y, inX: n.inX, inY: n.inY, outX: n.outX, outY: n.outY };
           })
@@ -18767,31 +18811,46 @@ window.addEventListener('unhandledrejection', function (event) {
         '正值往右 / 往上（0 = 贴图正中）。' +
         '范围 −100% ~ 100%：±100% 正好是贴图边缘对齐粒子（再往外就超出贴图范围了）。' +
         '改完粒子会绕这个点旋转。';
+      /* 2026-12-05 按用户要求：
+         · 不再显示文件名（一排小字既挤又看不出内容，缩略图已经够认了；
+           文件名挪到缩略图的 title 上，鼠标停上去还能看到）
+         · 占比 / 轴心 X / 轴心 Y 都**加一条滑块**，同时保留数字框手动输入 ——
+           滑块用来快速找手感，数字框用来填精确值 */
       html += '<div class="pt-img" data-img="' + i + '">' +
-        '<span class="pt-img-thumb">' +
+        '<span class="pt-img-thumb" title="' + escapeHtml(im.name) + '">' +
           '<img src="' + im.url + '" alt="">' +
           '<i class="pt-img-pivot-dot" data-pivot-dot="' + i + '"' +
             ' style="left:' + (50 + pv.x * 50) + '%;top:' + (50 - pv.y * 50) + '%"></i>' +
         '</span>' +
-        '<span class="pt-img-name" title="' + escapeHtml(im.name) + '">' + escapeHtml(im.name) + '</span>' +
         '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
         '<span class="pt-img-side">' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap">占比</span>' +
+            '<input class="pt-range pt-img-pct-range" type="range" min="0" max="100" step="1" value="' + pcts[i] + '"' +
+              ' data-img-pct-range="' + i + '"' + (multi ? '' : ' disabled') +
+              ' aria-label="贴图占比滑块"' +
+              ' title="' + (multi
+                ? '这张贴图占所有粒子的百分比。拖这一项时，其余几张会按它们原来的比例自动调整，合计始终 100%（0% = 这张不再出现）'
+                : '只有一张贴图时占比恒为 100%，放第二张之后才能调') + '">' +
             '<input class="pt-num pt-img-pct-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
               ' data-img-pct="' + i + '"' + (multi ? '' : ' disabled') +
               ' aria-label="贴图占比"' +
-              ' title="' + (multi
-                ? '这张贴图占所有粒子的百分比。改这一项时，其余几张会按它们原来的比例自动调整，合计始终 100%（0% = 这张不再出现）'
-                : '只有一张贴图时占比恒为 100%，放第二张之后才能调') + '">' +
+              ' title="可以直接填数字" >' +
             '<span class="pt-img-unit">%</span>' +
           '</span>' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap">轴心</span>' +
+            '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.x + '"' +
+              ' data-img-pivot-x-range="' + i + '" aria-label="轴心 X 滑块" title="' + pivotTitle + '">' +
             '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.x + '"' +
               ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
               ' title="' + pivotTitle + '">' +
             '<span class="pt-img-axis">X</span>' +
+          '</span>' +
+          '<span class="pt-img-row">' +
+            '<span class="pt-img-cap"></span>' +
+            '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.y + '"' +
+              ' data-img-pivot-y-range="' + i + '" aria-label="轴心 Y 滑块" title="' + pivotTitle + '">' +
             '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.y + '"' +
               ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
               ' title="' + pivotTitle + '">' +
@@ -18849,16 +18908,26 @@ window.addEventListener('unhandledrejection', function (event) {
     syncImagesHead();
   }
 
-  /* 轴心输入框的值 ← 模型（撤销 / 切系统之后要跟上），跳过正在编辑的那个。 */
+  /* 轴心输入框 / 滑块的値 ← 模型（撤销 / 切系统之后要跟上），跳过正在编辑的那个。 */
   function syncImagePivotInputs() {
     if (!dom.images) return;
     var imgs = sys().appearance.images;
     for (var i = 0; i < imgs.length; i++) {
       var pv = imagePivotOf(imgs[i]);
-      var xi = dom.images.querySelector('[data-img-pivot-x="' + i + '"]');
-      var yi = dom.images.querySelector('[data-img-pivot-y="' + i + '"]');
-      if (xi && xi !== document.activeElement) xi.value = String(Math.round(pv.x * 100));
-      if (yi && yi !== document.activeElement) yi.value = String(Math.round(pv.y * 100));
+      var vx = String(Math.round(pv.x * 100));
+      var vy = String(Math.round(pv.y * 100));
+      /* 数字框和滑块绑同一个值（2026-12-05 加了滑块），四个控件一起同步。
+         注意选择器要拼成 `[attr="i"]`（属性名不带方括号）——
+         写成 `pair[0] + '="' + i + '"'` 会拼出 `[a]="0"` 这种非法选择器，
+         querySelector 直接抛 SyntaxError，把整个同步打断。 */
+      var targets = [
+        ['data-img-pivot-x', vx], ['data-img-pivot-x-range', vx],
+        ['data-img-pivot-y', vy], ['data-img-pivot-y-range', vy]
+      ];
+      for (var k = 0; k < targets.length; k++) {
+        var el = dom.images.querySelector('[' + targets[k][0] + '="' + i + '"]');
+        if (el && el !== document.activeElement) el.value = targets[k][1];
+      }
     }
   }
 
@@ -18896,28 +18965,35 @@ window.addEventListener('unhandledrejection', function (event) {
   function onImagesPivotChange(event) {
     var el = event.target;
     if (!el || !el.closest) return;
-    var ax = el.closest('[data-img-pivot-x]');
-    var ay = el.closest('[data-img-pivot-y]');
+    /* 数字框和滑块都能触发（2026-12-05 加了滑块）——
+       两种控件的 data 属性不同，但落到模型上的处理完全一样。 */
+    var ax = el.closest('[data-img-pivot-x]') || el.closest('[data-img-pivot-x-range]');
+    var ay = el.closest('[data-img-pivot-y]') || el.closest('[data-img-pivot-y-range]');
     if (!ax && !ay) return;
-    var idx = parseInt((ax || ay).getAttribute(ax ? 'data-img-pivot-x' : 'data-img-pivot-y'), 10);
+    var attr = ax
+      ? (ax.hasAttribute('data-img-pivot-x') ? 'data-img-pivot-x' : 'data-img-pivot-x-range')
+      : (ay.hasAttribute('data-img-pivot-y') ? 'data-img-pivot-y' : 'data-img-pivot-y-range');
+    var idx = parseInt((ax || ay).getAttribute(attr), 10);
     if (!(idx >= 0)) return;
     var imgs = sys().appearance.images;
     if (idx >= imgs.length) return;
     var im = imgs[idx];
     var v = Number(el.value);
     if (!isFinite(v)) v = 0;
-    /* 输入是百分比（±100），存成 [-1, 1] 的比例。超界就地夹回来并回写输入框，
+    /* 输入是百分比（±100），存成 [-1, 1] 的比例。超界就地夹回来并回写，
        让用户立刻看到「最多只能到 ±100%」。 */
     v = clamp(Math.round(v), -100, 100) / 100;
     if (ax) im.pivotX = v; else im.pivotY = v;
-    el.value = String(Math.round(v * 100));
+    /* 拖滑块时只回写**另一个**控件，不回写自己 —— 正在拖的那个元素
+       改 value 会打断拖动（滑块会「跳」一下）。 */
+    syncImagePivotInputs();
     /* 轴心影响的是「贴图怎么摆」，出生时算好的粒子不用重算，
        但已经存在的粒子要重画 —— draw() 足够；重算一遍也无害，
        顺手让「录制 / 导出」拿到的是一样的结果。 */
     spriteCacheReset();
     draw();
     syncImagePivotDots();
-    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    if (event.type === 'change' && window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
   }
 
   /* 一批贴图的归一化百分比（0-100 的整数，四舍五入）。合计可能因为舍入
@@ -18981,28 +19057,37 @@ window.addEventListener('unhandledrejection', function (event) {
     var imgs = sys().appearance.images;
     if (imgs.length < 2) return;
     var pcts = imagePercentList(imgs);
-    var inputs = dom.images.querySelectorAll('[data-img-pct]');
-    for (var i = 0; i < inputs.length; i++) {
-      var inp = inputs[i];
-      if (inp === document.activeElement) continue;
-      var idx = parseInt(inp.getAttribute('data-img-pct'), 10);
-      if (!(idx >= 0) || idx >= pcts.length) continue;
-      inp.value = String(pcts[idx]);
-    }
+    /* 数字框和滑块一起同步（2026-12-05 加了滑块）：
+       两者绑同一个模型值，任何一边改了另一边都要跟上，否则拖完滑块
+       数字框还停在旧值，看着像两个不同的参数。 */
+    ['[data-img-pct]', '[data-img-pct-range]'].forEach(function (sel) {
+      var inputs = dom.images.querySelectorAll(sel);
+      for (var i = 0; i < inputs.length; i++) {
+        var inp = inputs[i];
+        if (inp === document.activeElement) continue;
+        var idx = parseInt(inp.getAttribute(sel.indexOf('range') >= 0 ? 'data-img-pct-range' : 'data-img-pct'), 10);
+        if (!(idx >= 0) || idx >= pcts.length) continue;
+        inp.value = String(pcts[idx]);
+      }
+    });
   }
 
   function onImagesPercentChange(event) {
+    /* 数字框和滑块都能触发（2026-12-05 加了滑块） */
     var inp = event.target.closest ? event.target.closest('[data-img-pct]') : null;
-    if (!inp) return;
-    var idx = parseInt(inp.getAttribute('data-img-pct'), 10);
+    var rng = event.target.closest ? event.target.closest('[data-img-pct-range]') : null;
+    var el = inp || rng;
+    if (!el) return;
+    var idx = parseInt(el.getAttribute(inp ? 'data-img-pct' : 'data-img-pct-range'), 10);
     if (!(idx >= 0)) return;
-    if (!applyImagePercent(idx, inp.value)) return;
+    if (!applyImagePercent(idx, el.value)) return;
     /* 占比变了：已经出生的粒子不变，但后续发射要按新比例抽 ——
        整条时间轴重算一遍，画布立即反映新分布（和删除贴图同一条路）。 */
     scheduleResim();
     draw();
     syncImagePercentInputs();
-    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    /* 拖滑块时每一步都进历史会把撤销栈塞满，所以只在松手（change）时记一次。 */
+    if (event.type === 'change' && window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
   }
 
   function addImages(files) {
@@ -21532,6 +21617,41 @@ window.addEventListener('unhandledrejection', function (event) {
     });
   }
 
+  /* 贴图卡片上的事件（2026-12-05 抽成函数）。
+     必须能在**面板重建之后重挂**：buildPanels 会把 #pt-images 整个换成新节点，
+     旧监听跟着旧节点一起没了 —— 于是切系统 / 导入工程 / 新建轨道之后，
+     贴图的占比、轴心、滑块全都失灵。实测新建轨道后滑块拖不动就是这个原因。 */
+  function bindImageCardEvents() {
+    if (!dom.images) return;
+    dom.images.addEventListener('click', onImagesClick);
+    /* 每张贴图的占比（2026-12-04）。用 change 而不是 input：
+       百分比是整数、改动即重算整条时间轴，逐字符触发会卡；change 在
+       失焦或回车时才发一次。 */
+    dom.images.addEventListener('change', onImagesPercentChange);
+    /* 轴心 X / Y（2026-12-05）。和占比同一条 change 通道，按 data 属性分流。 */
+    dom.images.addEventListener('change', onImagesPivotChange);
+    /* 滑块要**实时**跟手（2026-12-05 按用户要求加滑块）：只有滑块吃 input，
+       数字框仍然走 change —— 数字框逐字符触发会不断重算整条时间轴。
+       历史只在松手那一次记（见两个处理函数里的 event.type 判断）。 */
+    dom.images.addEventListener('input', function (event) {
+      var el = event.target;
+      if (!el || !el.matches) return;
+      if (el.matches('[data-img-pct-range],[data-img-pivot-x-range],[data-img-pivot-y-range]')) {
+        if (el.matches('[data-img-pct-range]')) onImagesPercentChange(event);
+        else onImagesPivotChange(event);
+      }
+    });
+    /* 滚轮不要改数值（2026-12-04）：贴图卡片在右栏里、用户经常是滚面板，
+       鼠标划过一个 number 输入框就会把占比改掉，而且改的是「重算整条时间轴」
+       的东西 —— 太容易误伤。滚轮落到这里就不管了（不 preventDefault，
+       让面板自己滚）。 */
+    dom.images.addEventListener('wheel', function (event) {
+      if (event.target && event.target.matches && event.target.matches('[data-img-pct]')) {
+        event.target.blur();
+      }
+    }, { passive: true });
+  }
+
   function bind() {
     bindViewport();
     dom.play.addEventListener('click', function () {
@@ -21703,7 +21823,6 @@ window.addEventListener('unhandledrejection', function (event) {
          增删点直接在曲线上双击。 */
       if (event.target.closest && event.target.closest('[data-track-add]')) { addTrack(); return; }
       if (event.target.closest && event.target.closest('[data-track-del]')) { deleteTrack(); return; }
-      if (event.target.closest && event.target.closest('[data-track-draw]')) { toggleTrackEdit(); return; }
       /* 进度曲线标题：点一下展开 / 收起（默认收起） */
       if (event.target.closest && event.target.closest('[data-follow-curve-toggle]')) {
         var fc = event.target.closest('.pt-follow-curve');
@@ -21776,6 +21895,17 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.right.addEventListener('change', function (event) {
       var el = event.target;
       if (!el || !el.closest) return;
+      /* 轨道卡片的「显示轨道」开关（2026-12-05 按用户要求新增）：
+         只影响画布上画不画，不影响跟随。 */
+      if (el.closest('[data-track-visible]')) {
+        var tv = trackById(trackSel);
+        if (tv) {
+          tv.visible = !!el.checked;
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
       /* 轨道卡片的「闭合轨道」开关 */
       if (el.closest('[data-track-closed]')) {
         var t1 = trackById(trackSel);
@@ -21798,11 +21928,15 @@ window.addEventListener('unhandledrejection', function (event) {
         return;
       }
       /* 「当前轨道」下拉：切换正在编辑 / 绘制的轨道。
-         它只改 trackSel（纯视图状态），不写模型、不进历史。 */
+         它只改 trackSel（纯视图状态），不写模型、不进历史。
+         2026-12-05：既然没有「绘制轨道」按钮了，切到另一条轨道就直接进入
+         绘制模式 —— 否则用户在绘制模式下换轨道，反而退出了编辑，
+         还得再想办法进来。 */
       if (!el.closest('[data-track-pick]')) return;
       trackSel = el.value;
       trackNodeSel = -1;
       syncTrackUI();
+      setTrackEdit(true);
       draw();
     });
     /* 双击「当前轨道」下拉 = 改名（2026-12-05 按用户要求，
@@ -21847,23 +21981,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if (ptRow) syncLifePoint(ptRow.getAttribute('data-life-pt'));
     });
     bindLifeEditors();
-
-    dom.images.addEventListener('click', onImagesClick);
-    /* 每张贴图的占比（2026-12-04）。用 change 而不是 input：
-       百分比是整数、改动即重算整条时间轴，逐字符触发会卡；change 在
-       失焦或回车时才发一次。 */
-    dom.images.addEventListener('change', onImagesPercentChange);
-    /* 轴心 X / Y（2026-12-05）。和占比同一条 change 通道，按 data 属性分流。 */
-    dom.images.addEventListener('change', onImagesPivotChange);
-    /* 滚轮不要改数值（2026-12-04）：贴图卡片在右栏里、用户经常是滚面板，
-       鼠标划过一个 number 输入框就会把占比改掉，而且改的是「重算整条时间轴」
-       的东西 —— 太容易误伤。滚轮落到这里就不管了（不 preventDefault，
-       让面板自己滚）。 */
-    dom.images.addEventListener('wheel', function (event) {
-      if (event.target && event.target.matches && event.target.matches('[data-img-pct]')) {
-        event.target.blur();
-      }
-    }, { passive: true });
+    bindImageCardEvents();
 
     dom.imgInput.addEventListener('change', function () {
       if (dom.imgInput.files && dom.imgInput.files.length) addImages(dom.imgInput.files);
@@ -22005,7 +22123,7 @@ window.addEventListener('unhandledrejection', function (event) {
          放在末尾单独一段，系统的部分保持原样。
          closed / color 一起进 —— 勾闭合、改颜色同样是用户能看见的编辑动作。 */
       '|TK:' + JSON.stringify(tracks.map(function (t) {
-        return [t.id, t.name, !!t.closed, t.color || '', (t.nodes || []).map(function (n) {
+        return [t.id, t.name, !!t.closed, t.color || '', t.visible !== false, (t.nodes || []).map(function (n) {
           return [n.x, n.y, n.inX, n.inY, n.outX, n.outY];
         })];
       })) +
@@ -22496,7 +22614,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.29',
+    version: '1.30',
     enter: enter,
     leave: leave,
     getState: function () {
