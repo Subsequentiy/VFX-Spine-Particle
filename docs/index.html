@@ -2386,6 +2386,28 @@ body.particle-active .sidebar { display: none !important; }
 .pt-life-pt.pt-pt-idle .pt-life-pt-tag { color: var(--dim); }
 .pt-life-pt.pt-pt-idle .pt-num,
 .pt-life-pt.pt-pt-idle .pt-life-reset { opacity: .45; cursor: not-allowed; }
+/* 轨道管理条（2026-12-05）：新建 / 改名 / 删除 / 绘制轨道。
+   「绘制轨道」是一颗开关型按钮，开着时高亮，提示当前在画布上编辑轨道。 */
+.pt-track-bar {
+  display: flex; gap: 4px; margin: 2px 0 6px;
+}
+.pt-track-btn {
+  flex: 1 1 0; min-width: 0; height: 24px; padding: 0 4px;
+  border: 1px solid var(--line-soft); border-radius: 5px;
+  background: #161a22; color: var(--text-2); font-size: 10px; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pt-track-btn:hover { background: #1c212b; color: var(--text); }
+.pt-track-draw { flex: 1.5 1 0; }
+.pt-track-btn.is-on {
+  border-color: var(--accent); color: #ddd6fe;
+  background: rgba(167, 139, 250, .16);
+}
+/* 跟随轨道下拉：占满整格 */
+.pt-track-select { width: 100%; }
+/* 画布进入绘制轨道模式时的光标提示 */
+.pt-stage.track-mode { cursor: crosshair; }
+.pt-stage.track-mode.track-editing { cursor: grabbing; }
 .pt-life-preset-row {
   display: grid; grid-template-columns: 34px minmax(0, 1fr);
   align-items: center; gap: 6px;
@@ -2782,7 +2804,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.24</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.25</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2910,7 +2932,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.24</span>
+          <span class="version">v1.25</span>
         </div>
       </div>
     </aside>
@@ -12546,6 +12568,177 @@ window.addEventListener('unhandledrejection', function (event) {
 
   var uid = 0;
 
+  /* ------------------------------------------------------------------ */
+  /* 轨道（2026-12-05 用户要求「增加绘制轨道功能」+ 影响器里的「发射器跟随」）  */
+  /*                                                                    */
+  /* 轨道 = 一条贝塞尔路径，发射器沿它移动。存成**世界坐标**（和 position /   */
+  /* 背景图同一套空间），所以换系统、换视图都不影响轨道的绝对位置。            */
+  /*                                                                    */
+  /* 每条轨道：                                                            */
+  /*   id / name        身份与下拉里显示的名字                              */
+  /*   nodes            节点数组，见下面                                    */
+  /* 节点：                                                                */
+  /*   x, y             世界坐标                                          */
+  /*   inX, inY         进入这一侧的控制柄**相对该点的偏移**（0,0 = 自动平滑） */
+  /*   outX, outY       出去那一侧的控制柄偏移                              */
+  /* 控制柄用「偏移」而不是绝对坐标：拖动节点时手柄自动跟着走，不用逐个改。   */
+  /* 全部为 0 时走 Catmull-Rom 自动切线（auto 模式），用户拖过手柄就变成     */
+  /* 手调 —— 和生命曲线里那套 bezier 字段的约定一致。                        */
+  /* ------------------------------------------------------------------ */
+
+  function newTrack(index, pts) {
+    var nodes = (pts && pts.length) ? pts.map(function (p) {
+      return { x: p[0], y: p[1], inX: 0, inY: 0, outX: 0, outY: 0 };
+    }) : [
+      /* 默认一条横穿舞台的直线：三条节点就够看出「可以拖」 */
+      { x: -320, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 },
+      { x: 0, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 },
+      { x: 320, y: 0, inX: 0, inY: 0, outX: 0, outY: 0 }
+    ];
+    return { id: 'trk' + (++uid), name: '轨道 ' + (index + 1), nodes: nodes };
+  }
+
+  /* 全局轨道表。放在系统之外 —— 多条系统可以跟同一条轨道（参考图的下拉就是
+     这个意思），这也是把轨道写进工程文件顶层而不是每个系统各存一份的原因。 */
+  var tracks = [];
+  var trackSeq = 0;
+
+  function ensureTracks() {
+    if (!tracks.length) tracks = [newTrack(trackSeq++)];
+    return tracks;
+  }
+
+  function trackById(id) {
+    for (var i = 0; i < tracks.length; i++) if (tracks[i].id === id) return tracks[i];
+    return null;
+  }
+
+  /* 一条轨道的节点做最低限度的清洗：坐标必须是有限数，控制柄缺了就补 0。
+     顺序保持原样 —— 用户画出来的顺序就是走向。 */
+  function sanitizeTrack(t) {
+    if (!t || typeof t !== 'object') return null;
+    var nodes = [];
+    var src = Array.isArray(t.nodes) ? t.nodes : [];
+    for (var i = 0; i < src.length; i++) {
+      var p = src[i];
+      if (!p) continue;
+      var x = Number(p.x), y = Number(p.y);
+      if (!isFinite(x) || !isFinite(y)) continue;
+      var node = {
+        x: x, y: y,
+        inX: isFinite(Number(p.inX)) ? Number(p.inX) : 0,
+        inY: isFinite(Number(p.inY)) ? Number(p.inY) : 0,
+        outX: isFinite(Number(p.outX)) ? Number(p.outX) : 0,
+        outY: isFinite(Number(p.outY)) ? Number(p.outY) : 0
+      };
+      nodes.push(node);
+    }
+    if (!nodes.length) return null;
+    return {
+      id: (typeof t.id === 'string' && t.id) ? t.id : ('trk' + (++uid)),
+      name: (typeof t.name === 'string' && t.name) ? t.name : '轨道',
+      nodes: nodes
+    };
+  }
+
+  /* 一段贝塞尔：p0 → p3，控制柄 c0 / c1 是**绝对坐标**。
+     自动模式下按 Catmull-Rom 推切线：内部点的切线 = (下一点 − 上一点)/2，
+     端点直接用相邻那一段的方向。切线转成贝塞尔控制柄要除以 3（因为
+     三次贝塞尔在端点处的导数是 3·(c−p)）；两件事合起来，内部点的控制柄
+     偏移就是 (下一点 − 上一点)/6。
+
+     ⚠️ 这个 /6 曾经写成 /3（少除了一次 2），后果是控制柄被推远一倍：
+     一条**直线**轨道的段中点会从 −160 跑到 −200，整条线变成向内凹的弧。
+     已验证：3 节点直线 (−320,0)→(0,0)→(320,0)，中点为 −160 ✓。 */
+  function trackSegCtrl(nodes, i) {
+    var p0 = nodes[i], p3 = nodes[i + 1];
+    var out, inn;
+    if (p0.outX || p0.outY) out = { x: p0.x + p0.outX, y: p0.y + p0.outY };
+    else {
+      var prev = nodes[i - 1];
+      var dx, dy;
+      if (!prev) { dx = p3.x - p0.x; dy = p3.y - p0.y; }
+      else { dx = (p3.x - prev.x) / 2; dy = (p3.y - prev.y) / 2; }
+      out = { x: p0.x + dx / 3, y: p0.y + dy / 3 };
+    }
+    if (p3.inX || p3.inY) inn = { x: p3.x + p3.inX, y: p3.y + p3.inY };
+    else {
+      var next = nodes[i + 2];
+      var ex, ey;
+      if (!next) { ex = p3.x - p0.x; ey = p3.y - p0.y; }
+      else { ex = (next.x - p0.x) / 2; ey = (next.y - p0.y) / 2; }
+      inn = { x: p3.x - ex / 3, y: p3.y - ey / 3 };
+    }
+    return { p0: p0, c0: out, c1: inn, p3: p3 };
+  }
+
+  /* 轨道上 u ∈ [0,1] 处的点。u 按**节点段**等分（不是按弧长）——
+     等弧长要预先积分，而且用户拖节点时长度会变，「走一半」的位置会跟着漂。
+     按段等分意味着「第 2 段的中点永远是 u=0.5 附近」这种可预期的行为，
+     调里程碑位置时好算。 */
+  function trackPointAt(track, u) {
+    if (!track || !track.nodes || !track.nodes.length) return { x: 0, y: 0, ang: 0 };
+    var nodes = track.nodes;
+    if (nodes.length === 1) return { x: nodes[0].x, y: nodes[0].y, ang: 0 };
+    var segs = nodes.length - 1;
+    var t = clamp(u, 0, 1) * segs;
+    var i = Math.min(segs - 1, Math.floor(t));
+    var lt = t - i;
+    var sg = trackSegCtrl(nodes, i);
+    var mt = 1 - lt;
+    var a = mt * mt * mt, b = 3 * mt * mt * lt, c = 3 * mt * lt * lt, d = lt * lt * lt;
+    var x = a * sg.p0.x + b * sg.c0.x + c * sg.c1.x + d * sg.p3.x;
+    var y = a * sg.p0.y + b * sg.c0.y + c * sg.c1.y + d * sg.p3.y;
+    /* 切向（一阶导数）拿来做「发射器角度」：沿轨道方向的朝向 */
+    var tx = 3 * mt * mt * (sg.c0.x - sg.p0.x) + 6 * mt * lt * (sg.c1.x - sg.c0.x) + 3 * lt * lt * (sg.p3.x - sg.c1.x);
+    var ty = 3 * mt * mt * (sg.c0.y - sg.p0.y) + 6 * mt * lt * (sg.c1.y - sg.c0.y) + 3 * lt * lt * (sg.p3.y - sg.c1.y);
+    var ang = (Math.abs(tx) < 1e-9 && Math.abs(ty) < 1e-9) ? 0 : deg(Math.atan2(ty, tx));
+    return { x: x, y: y, ang: ang };
+  }
+
+  /* 把轨道采样成一串点，供画布描边用（每段固定 24 步，够顺滑也不贵）。 */
+  function trackPolyline(track, steps) {
+    var out = [];
+    if (!track || !track.nodes || !track.nodes.length) return out;
+    var n = steps || 24;
+    var segs = Math.max(1, track.nodes.length - 1);
+    var total = segs * n;
+    for (var i = 0; i <= total; i++) {
+      var pt = trackPointAt(track, i / total);
+      out.push(pt);
+    }
+    return out;
+  }
+
+  /* 「发射器跟随」真正生效的条件（和 UI 的显示条件共用一套判定）。
+     缺什么返回什么，便于 tooltip 说明为什么没生效。 */
+  function followActive(mods) {
+    var f = mods && mods.follow;
+    if (!f || !f.enabled) return null;
+    var track = trackById(f.trackId);
+    if (!track || !track.nodes || track.nodes.length < 2) return null;
+    return track;
+  }
+
+  /* 跟随的进度：0→1。按「移动时长」走一圈，时间轴比时长长就自动重来
+     （取小数部分是循环），而不是走到终点就停在那里。
+     顺序：线性时间 → 加「偏移起始点」→ 按「移动方向」可能取反 →
+     过一遍「移动进度曲线」（0→1 的映射，决定快慢节奏）。
+     参考图里那条默认斜线就是恒等映射，接上曲线之前行为是匀速。 */
+  function followProgress(f, t) {
+    var dur = Number(f.duration);
+    if (!isFinite(dur) || dur <= 0) dur = 2;
+    var start = Number(f.startOffset);
+    if (!isFinite(start)) start = 0;
+    var u = (t / dur) + start;
+    u = u - Math.floor(u);                       /* 取小数部分 = 自动循环 */
+    if (Number(f.direction) === -1) u = 1 - u;   /* 反向（终点 → 起点） */
+    if (f.progressCurve && f.progressCurve.length >= 2) {
+      u = clamp(curveAt(f.progressCurve, u, 'bezier'), 0, 1);
+    }
+    return u;
+  }
+
   function newSystem(index) {
     return {
       id: 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36),
@@ -12717,6 +12910,30 @@ window.addEventListener('unhandledrejection', function (event) {
           strengthMax: 30,
           scale: 100,
           speed: 1
+        },
+        /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
+           让发射器沿一条轨道移动，出生位置随之改变 —— 拖尾、卷曲、绕圈的
+           粒子带都靠它。字段与参考图一一对应：
+             mode            跟随模式（目前只有「跟随轨道」，留字段便于以后扩）
+             trackId         跟哪条轨道（空 = 第一条）
+             angleMode       发射器角度模式：fixed 固定角度 / tangent 沿轨道切线
+             progressCurve   移动进度曲线（0→1 的映射，决定快慢节奏）
+             duration        移动时长（秒，走完一圈的时间）
+             space           world 世界空间 / local 局部空间
+             direction       1 正向（起点→终点）/ -1 反向
+             startOffset     偏移起始点（0→1）
+           注意「跟随时长」和系统自身的时间轴是两回事：前者管发射器走多快，
+           后者管整段动画多长。时长比时间轴短时，发射器会在时间轴内绕好几圈。 */
+        follow: {
+          enabled: false,
+          mode: 'track',
+          trackId: '',
+          angleMode: 'fixed',
+          progressCurve: [[0, 0], [1, 1]],
+          duration: 2,
+          space: 'world',
+          direction: 1,
+          startOffset: 0
         }
       },
       timeline: { duration: 2 }
@@ -13332,6 +13549,49 @@ window.addEventListener('unhandledrejection', function (event) {
     return { x: x, y: y, ang: ang };
   }
 
+  /* 「发射器跟随」：算出 t 时刻发射器应该落在哪儿（**系统局部坐标**），
+     连同轨道在那一点的切线角度。返回 null = 没开 / 轨道不可用，
+     调用方就照原样用 emitter.x / emitter.y。 */
+  function followPointAt(t) {
+    var s = sys();
+    var f = s.modifiers ? s.modifiers.follow : null;
+    var track = followActive(s.modifiers);
+    if (!f || !track) return null;
+    var u = followProgress(f, t);
+    var pt = trackPointAt(track, u);
+    var lx = pt.x, ly = pt.y;
+    /* 轨道节点存的是世界坐标（画布上看到的位置），而发射器采样用的是系统
+       局部坐标（emitter.x / y 就是局部量），所以要按系统摆放逆变换回来。
+       local 模式下不换算 —— 那时轨道等于「跟着系统一起走」的局部路径。
+       逆变换就是 worldFromLocal 的反解：局部 = R(-a)·(世界 − position)。 */
+    if (String(f.space || 'world') !== 'local') {
+      var px = Number(s.position && s.position.x) || 0;
+      var py = Number(s.position && s.position.y) || 0;
+      var dx = pt.x - px, dy = pt.y - py;
+      var a = rad(Number(s.rotation) || 0);
+      if (a) {
+        var c = Math.cos(a), sn = Math.sin(a);
+        lx = dx * c + dy * sn;
+        ly = -dx * sn + dy * c;
+      } else {
+        lx = dx; ly = dy;
+      }
+    }
+    return { x: lx, y: ly, ang: pt.ang };
+  }
+
+  /* 跟随开了「沿轨道切线」时的发射方向：轨道那一点的切向角。
+     注意切线是世界坐标下的方向，系统旋转时要一起转，否则系统一转、
+     粒子飞的方向就和轨道对不上。 */
+  function followAngleAt(t) {
+    var s = sys();
+    var f = s.modifiers ? s.modifiers.follow : null;
+    var pt = followPointAt(t);
+    if (!pt || !f) return null;
+    if (String(f.angleMode || 'fixed') !== 'tangent') return null;
+    return pt.ang + (Number(s.rotation) || 0);
+  }
+
   function pickImage(rng) {
     var imgs = sys().appearance.images;
     if (!imgs.length) return -1;
@@ -13412,9 +13672,23 @@ window.addEventListener('unhandledrejection', function (event) {
       }
     }
 
-    var a = rad(em.ang);
+    /* 发射器跟随（2026-12-05）：出生位置改成「轨道当前进度的位置」，
+       形状采样出来的那点偏移（圆环/矩形/锥形）照旧叠加上去，所以一个
+       沿轨道移动的环形发射器也能用。emitter.x / y 此时不参与定位 ——
+       那是「没有轨道时的固定位置」，两套互不混用，免得数字互相干扰。
+       角度模式为「沿轨道切线」时，发射方向也跟着轨道走向。 */
+    var fo = followPointAt(sim.t);
+    var emitX = fo ? fo.x : em.x;
+    var emitY = fo ? fo.y : em.y;
+    var emitAng = em.ang;
+    if (fo) {
+      var fa = followAngleAt(sim.t);
+      if (fa != null) emitAng = fa;
+    }
+
+    var a = rad(emitAng);
     sim.particles.push({
-      x: em.x, y: em.y,
+      x: emitX, y: emitY,
       vx: Math.cos(a) * speed,
       vy: Math.sin(a) * speed,
       age: 0,
@@ -14077,6 +14351,316 @@ window.addEventListener('unhandledrejection', function (event) {
      松手后左栏「系统 X / Y」里的数字就是新位置，能直接拿去用。
      形状是四向箭头（不是准星）：发射器的准星已经画在同一个地方了，
      两个十字叠在一起分不清哪个能拖。图标大小不跟缩放走，缩到很小也点得住。 */
+  /* 轨道在画布上的屏幕位置。命中测试和绘制都用它，保证「点到哪就是哪」。
+     世界 → 屏幕：sx = cx + wx*zoom、sy = cy - wy*zoom（画布 y 朝下）。 */
+  function trackNodeScreen(n, cx, cy, zoom) {
+    return { x: cx + n.x * zoom, y: cy - n.y * zoom };
+  }
+
+  /* 画所有轨道。当前编辑的轨道（trackSel）用高亮色，其它轨道压暗 ——
+     多条轨道时一眼能看出「现在拖的是哪一条」。 */
+  function drawTracks(ctx, s, cx, cy, zoom) {
+    if (!tracks.length) return;
+    var dpr = canvasMetrics().dpr;
+    tracks.forEach(function (tr) {
+      var active = (tr.id === trackSel);
+      var poly = trackPolyline(tr, 24);
+      if (poly.length < 2) return;
+      /* 轨道线 */
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      /* 先铺一层深色底，浅色线条压在深色背景图上也看得清 */
+      ctx.strokeStyle = 'rgba(0,0,0,.55)';
+      ctx.lineWidth = (active ? 5 : 3.5) * dpr;
+      ctx.beginPath();
+      poly.forEach(function (p, i) {
+        var sx = cx + p.x * zoom, sy = cy - p.y * zoom;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+      ctx.strokeStyle = active ? '#a78bfa' : 'rgba(167,139,250,.35)';
+      ctx.lineWidth = (active ? 2 : 1.4) * dpr;
+      ctx.stroke();
+
+      /* 控制柄只在当前轨道上画，而且只画「拖过的那一侧」（偏移非 0）：
+         自动切线是推算出来的，画出来会变成一片虚线噪音。 */
+      if (active) {
+        tr.nodes.forEach(function (n, i) {
+          var p = trackNodeScreen(n, cx, cy, zoom);
+          ctx.strokeStyle = 'rgba(96,165,250,.85)';
+          ctx.lineWidth = 1.2 * dpr;
+          if (n.inX || n.inY) {
+            var hx = p.x + n.inX * zoom, hy = p.y - n.inY * zoom;
+            ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(hx, hy); ctx.stroke();
+            ctx.beginPath(); ctx.arc(hx, hy, 3.4 * dpr, 0, TAU);
+            ctx.fillStyle = '#60a5fa'; ctx.fill();
+          }
+          if (n.outX || n.outY) {
+            var ox = p.x + n.outX * zoom, oy = p.y - n.outY * zoom;
+            ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(ox, oy); ctx.stroke();
+            ctx.beginPath(); ctx.arc(ox, oy, 3.4 * dpr, 0, TAU);
+            ctx.fillStyle = '#60a5fa'; ctx.fill();
+          }
+        });
+      }
+
+      /* 节点 */
+      tr.nodes.forEach(function (n, i) {
+        var p = trackNodeScreen(n, cx, cy, zoom);
+        var sel = active && trackNodeSel === i;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, (sel ? 6 : 4.6) * dpr, 0, TAU);
+        ctx.fillStyle = sel ? '#fbbf24' : (active ? '#ddd6fe' : 'rgba(221,214,254,.45)');
+        ctx.fill();
+        ctx.lineWidth = 1.4 * dpr;
+        ctx.strokeStyle = active ? '#1e1b2e' : 'rgba(30,27,46,.6)';
+        ctx.stroke();
+      });
+      ctx.restore();
+
+      /* 记下当前轨道的屏幕节点，给命中测试用 */
+      if (active) {
+        trackHit.nodes = tr.nodes.map(function (n) { return trackNodeScreen(n, cx, cy, zoom); });
+        trackHit.zoom = zoom;
+        trackHit.dpr = dpr;
+      }
+    });
+  }
+
+  /* 在轨道的某一段上插入一个节点。选「离点击点最近的那一段」，
+     插在它中间 —— 用户双击哪儿，新节点就落在哪儿附近，路径不会突然拐个弯。
+     插入后把原来那一段的手柄清掉（切成自动切线）：手工控制柄是按旧段算的，
+     硬留着会让曲线在插入点两侧急拐。 */
+  function insertTrackNode(track, wx, wy) {
+    if (!track || !track.nodes || track.nodes.length < 2) return;
+    var nodes = track.nodes;
+    var segs = nodes.length - 1;
+    var best = { i: 0, d: Infinity };
+    /* 每段取 16 个采样点找最近 */
+    for (var i = 0; i < segs; i++) {
+      for (var k = 0; k <= 16; k++) {
+        var u = (segs === 1) ? k / 16 : (i + k / 16) / segs;
+        var pt = trackPointAt(track, u);
+        var d = (pt.x - wx) * (pt.x - wx) + (pt.y - wy) * (pt.y - wy);
+        if (d < best.d) best = { i: i, d: d };
+      }
+    }
+    var idx = best.i + 1;
+    nodes.splice(idx, 0, { x: wx, y: wy, inX: 0, inY: 0, outX: 0, outY: 0 });
+    /* 两侧邻点的旧手柄一并清掉，交给自动切线重算 */
+    [idx - 1, idx + 1].forEach(function (j) {
+      var n = nodes[j];
+      if (!n) return;
+      n.inX = 0; n.inY = 0; n.outX = 0; n.outY = 0;
+    });
+    trackNodeSel = idx;
+    return idx;
+  }
+
+  /* 轨道选择状态：当前在画布上编辑哪条、选中第几个节点、正在拖什么。
+     纯视图状态，不进工程、不进历史。 */
+  var trackSel = '';
+  var trackNodeSel = -1;
+  var trackHit = { nodes: [], zoom: 1, dpr: 1 };
+  var trackDrag = null;
+  /* 「绘制轨道」模式开关：关着时画布行为和以前完全一样（平移 / 拖手柄），
+     开着才吃轨道上的点击。默认关 —— 这是新增的编辑模式，不能默认抢走
+     原有的拖拽语义。 */
+  var trackEditOn = false;
+
+  /* ---- 发射器跟随的面板（2026-12-05） ---- */
+
+  /* 轨道下拉：列出所有轨道，值存 trackId。第二条之后的空 id 统一指向第一条
+     （见 followActive），所以下拉里第一项用空值也能生效。 */
+  function fTrackSelect(label, path, when) {
+    var opts = tracks.map(function (t) {
+      return '<option value="' + t.id + '">' + escapeHtml(t.name) + '</option>';
+    }).join('');
+    return '<div class="pt-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
+      '<span class="pt-label">' + label + '</span>' +
+      '<select class="pt-select pt-track-select" data-path="' + path + '" data-kind="str" aria-label="' + label + '">' +
+      opts + '</select>' +
+      '</div>';
+  }
+
+  /* 轨道管理条：新建 / 重命名 / 删除 / 绘制开关。放在下拉下面一整行 ——
+     「跟随轨道」只能选已有的，造轨道得先能画，入口就摆在一起。 */
+  function fTrackManage(when) {
+    return '<div class="pt-track-bar"' + (when ? ' data-when="' + when + '"' : '') + '>' +
+      '<button class="pt-track-btn" type="button" data-track-add="1" title="新建一条轨道">＋ 新建</button>' +
+      '<button class="pt-track-btn" type="button" data-track-rename="1" title="给当前轨道改名">改名</button>' +
+      '<button class="pt-track-btn" type="button" data-track-del="1" title="删除当前轨道">删除</button>' +
+      '<button class="pt-track-btn pt-track-draw" type="button" data-track-draw="1"' +
+        ' title="在画布上绘制 / 编辑当前轨道：拖节点移动，双击空白加点，双击节点删除，拖蓝色小点改曲率">绘制轨道</button>' +
+      '</div>';
+  }
+
+  /* 移动进度曲线（发射器跟随）：一条 0→1 的映射曲线。
+     和生命曲线共用 canvas 那套绘制 / 拖拽（`data-curve` 上多一个 key `follow`），
+     但数据存在 modifiers.follow.progressCurve，值域固定 0~1（不显示「范围」行），
+     因为进度本来就是归一化的。 */
+  function fFollowCurve() {
+    return '<div class="pt-life pt-follow-curve" data-when="modifiers.follow.enabled=true">' +
+      '<div class="pt-life-head"><span class="pt-life-name">移动进度曲线（0→1）</span></div>' +
+      '<canvas class="pt-curve" data-curve="follow"' +
+        ' title="决定发射器沿轨道走的快慢节奏：左下 = 起点、右上 = 终点。' +
+        '拖动点改位置；双击空白处加点；选中一个点后拖动它两侧的蓝色小圆点改切线角度"></canvas>' +
+      fFollowPoint() +
+      '</div>';
+  }
+
+  /* 进度曲线的工具行：照参考图做成「节点数 + ＋节点」。
+     选中 / 拖动手柄都交给生命曲线那套（复用 onLifePointerDown 等），
+     这里只负责显示节点数和加点 / 删点。外观直接用生命曲线那一行的
+     `.pt-life-pt` 样式，不再另发明一套。 */
+  function fFollowPoint() {
+    return '<div class="pt-life-pt pt-follow-pt" data-follow-point>' +
+      '<span class="pt-life-pt-tag" data-follow-count>节点</span>' +
+      '<button class="pt-life-reset" type="button" data-follow-add title="在曲线中间加一个节点">＋</button>' +
+      '<button class="pt-life-reset" type="button" data-follow-del title="删掉选中的点（先点一下曲线上的点选中它）">✕</button>' +
+      '</div>';
+  }
+
+  /* 进度曲线的「节点数」显示（参考图里那枚「≡ 节点列表 2」）。
+     加点 / 删点 / 拖点之后都要刷一次。 */
+  function syncFollowCurve() {
+    var row = dom.right && dom.right.querySelector('[data-follow-point]');
+    if (!row) return;
+    var f = sys().modifiers && sys().modifiers.follow;
+    var n = (f && Array.isArray(f.progressCurve)) ? f.progressCurve.length : 0;
+    var chip = row.querySelector('[data-follow-count]');
+    if (chip) chip.textContent = '≡ 节点列表 ' + n;
+  }
+
+  /* 在进度曲线中间插一个点：取当前最长的一段，在它中间插 —— 这样连续点
+     「＋节点」会均匀地把曲线切开，而不是全挤在同一个位置。 */
+  function addFollowPoint() {
+    var f = sys().modifiers && sys().modifiers.follow;
+    if (!f) return;
+    if (!Array.isArray(f.progressCurve) || f.progressCurve.length < 2) f.progressCurve = [[0, 0], [1, 1]];
+    var pts = f.progressCurve;
+    var bestI = 0, bestSpan = -1;
+    for (var i = 1; i < pts.length; i++) {
+      var span = pts[i][0] - pts[i - 1][0];
+      if (span > bestSpan) { bestSpan = span; bestI = i; }
+    }
+    var a = pts[bestI - 1], b = pts[bestI];
+    var u = (a[0] + b[0]) / 2;
+    /* 新点的值取这条曲线在 u 处的高度（保持形状不变），而不是硬塞 0 */
+    var v = clamp(curveAt(pts, u, 'bezier'), 0, 1);
+    pts.splice(bestI, 0, [u, v]);
+    lifeSel = { key: 'follow', which: 'curve', index: bestI };
+    drawLifeCanvases();
+    syncLifePoint('follow');
+    syncFollowCurve();
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
+  function delFollowPoint() {
+    var f = sys().modifiers && sys().modifiers.follow;
+    if (!f) return;
+    var pts = f.progressCurve;
+    if (!Array.isArray(pts) || pts.length <= 2) { status('至少要留首尾两个点', 1800, true); return; }
+    if (!lifeSel || lifeSel.key !== 'follow') { status('先在曲线上点一下要删的点', 1800, true); return; }
+    var idx = lifeSel.index;
+    if (idx === 0 || idx === pts.length - 1) { status('首尾两个点不能删', 1800, true); return; }
+    pts.splice(idx, 1);
+    lifeSel = null;
+    drawLifeCanvases();
+    syncLifePoint('follow');
+    syncFollowCurve();
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
+  /* ---- 轨道管理（2026-12-05） ----
+     轨道是全局的（多条系统可共用），所以这几个操作只动 tracks 数组，
+     不碰 systems。改完统一走 buildPanels + syncControls 重建右栏，
+     因为下拉里的条目、跟随模块的显隐都跟着变。 */
+  function addTrack() {
+    var t = newTrack(trackSeq++);
+    tracks.push(t);
+    trackSel = t.id;
+    /* 新建之后顺手把它设成当前系统的跟随目标 —— 用户点「新建」十有八九
+       就是想用它，再让他去下拉里选一次是多余的。 */
+    var f = sys().modifiers && sys().modifiers.follow;
+    if (f) f.trackId = t.id;
+    buildPanels();
+    syncControls();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    status('已新建「' + t.name + '」，点「绘制轨道」到画布上拖节点', 3000);
+  }
+
+  function renameTrack() {
+    var t = trackById(trackSel) || tracks[0];
+    if (!t) return;
+    var name = prompt('轨道名称', t.name);
+    if (name == null) return;
+    name = String(name).trim();
+    if (!name) return;
+    t.name = name.slice(0, 40);
+    buildPanels();
+    syncControls();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
+  function deleteTrack() {
+    var t = trackById(trackSel) || tracks[0];
+    if (!t) return;
+    /* 至少留一条：跟随功能、以及「新建」之后的默认指向都依赖它存在 */
+    if (tracks.length <= 1) { status('至少要留一条轨道', 2000, true); return; }
+    var idx = tracks.indexOf(t);
+    tracks.splice(idx, 1);
+    trackSel = tracks[Math.min(idx, tracks.length - 1)].id;
+    /* 所有指向它 / 指向空白的系统都改成指向剩下的第一条 */
+    systems.forEach(function (s) {
+      var f = s.modifiers && s.modifiers.follow;
+      if (f && (!f.trackId || !trackById(f.trackId))) f.trackId = tracks[0].id;
+    });
+    buildPanels();
+    syncControls();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    status('已删除「' + t.name + '」', 2000);
+  }
+
+  /* 「绘制轨道」是一个画布编辑模式：开着时左键拖节点、双击加点/删点；
+     关着时画布行为和以前完全一样。按钮本身是高亮的开关样式。 */
+  function toggleTrackEdit() {
+    trackEditOn = !trackEditOn;
+    var btn = dom.right && dom.right.querySelector('[data-track-draw]');
+    if (btn) btn.classList.toggle('is-on', trackEditOn);
+    if (dom.stage) dom.stage.classList.toggle('track-mode', trackEditOn);
+    if (trackEditOn) {
+      var t = trackById(trackSel) || tracks[0];
+      if (t) trackSel = t.id;
+      status('绘制轨道：拖节点移动 · 双击空白加点 · 双击节点删除 · 拖蓝色小点改曲率', 5000);
+    }
+    draw();
+  }
+
+  /* 右栏里和轨道 / 跟随相关的动态部分（下拉条目、节点数）刷新。
+     面板重建后 syncControls 会调它。 */
+  function syncTrackUI() {
+    if (!dom.right) return;
+    var f = sys().modifiers && sys().modifiers.follow;
+    /* 跟随轨道下拉：条目跟着 tracks 变，重建面板时已生成好；
+       这里只负责把值对齐（撤销 / 删轨道之后可能指向不存在的 id）。 */
+    var sel = dom.right.querySelector('.pt-track-select');
+    if (sel && f) {
+      var want = f.trackId && trackById(f.trackId) ? f.trackId : (tracks[0] ? tracks[0].id : '');
+      if (want && sel.value !== want) sel.value = want;
+    }
+    var btn = dom.right.querySelector('[data-track-draw]');
+    if (btn) btn.classList.toggle('is-on', trackEditOn);
+    syncFollowCurve();
+  }
+
   function drawPosHandle(ctx, s, cx, cy, zoom) {
     var dpr = canvasMetrics().dpr;
     var wx = Number(s.position.x) || 0;
@@ -14439,6 +15023,10 @@ window.addEventListener('unhandledrejection', function (event) {
        每个系统都画一套会糊成一团。系统被隐藏时手柄照画：它是用来摆放特效的，
        把粒子先藏起来、对着背景图挪位置是常见用法。 */
     if (opts.overlays === false) return;
+    /* 轨道画在所有手柄之前：轨道是「场景级的路径」，粒子、发射器图标都压在
+       它上面，这样拖节点时能看清粒子是否从路径上长出来。
+       录制（overlays === false）时不画 —— 轨道是编辑辅助，不属于特效本体。 */
+    drawTracks(ctx, s, cx, cy, zoom);
     if (s.visible) drawEmitterGizmo(ctx, s, cx, cy, zoom);
     drawPosHandle(ctx, s, cx, cy, zoom);
     /* 旋转环画在位置箭头之后：两者圆心相同但半径错开（箭头到 13.6，
@@ -15248,6 +15836,24 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function lifeCfg(key) {
+    /* 进度曲线（发射器跟随）借用同一套 canvas 机制：把它的数据包装成
+       生命曲线那边认识的形状（curve + min/max + on）。值域固定 0~1，
+       永远 on —— 它没有开关，关掉这门功能时整块面板都被藏起来了。 */
+    if (key === 'follow') {
+      var f = sys().modifiers && sys().modifiers.follow;
+      if (!f) return null;
+      if (!Array.isArray(f.progressCurve) || f.progressCurve.length < 2) {
+        f.progressCurve = [[0, 0], [1, 1]];
+      }
+      return {
+        on: true,
+        min: 0,
+        max: 1,
+        interp: 'bezier',
+        curve: f.progressCurve,
+        __follow: true
+      };
+    }
     var life = sys().life;
     if (!life) return null;
     return life[key] || null;
@@ -15420,6 +16026,11 @@ window.addEventListener('unhandledrejection', function (event) {
       setLifePreset(key, matchLifePreset(key, lifeCfg(key)));
       drawLifeCanvas(canvas);
     });
+    /* 进度曲线的「≡ 节点列表 N」也在这里兜一次（2026-12-05）：
+       加点 / 删点 / 拖点最终都会重画曲线，挂在这条公共出口上就不会漏
+       （onLifeDblClick 加点后走的是 syncAllLifePoints，那条只认
+       [data-life-pt]，管不到进度曲线）。 */
+    syncFollowCurve();
     /* 颜色没有曲线画布了（2026-11-03 第二十七轮）：改成重画那条渐变色条，
        再同步下面「选中色标」那一行。预设下拉在第二十八轮删掉了，所以这里
        不用再往回写下拉的选中项。 */
@@ -15688,6 +16299,10 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 把当前选中的点同步到那一行输入框里。正在输入的框不回写，免得打字被打断。
      没有选中的点时这一行不隐藏，改成置灰的「未选点」状态。 */
   function syncLifePoint(key) {
+    /* 进度曲线（发射器跟随）没有「时间 / 数值」两个输入框，只有节点数，
+       所以走它自己的同步函数 —— 否则 lifePointRow('follow') 找不到节点直接
+       早退，拖点 / 加点之后「≡ 节点列表 N」永远停在旧数字。（2026-12-05） */
+    if (key === 'follow') { syncFollowCurve(); return; }
     var row = lifePointRow(key);
     if (!row) return;
     var cfg = lifeCfg(key);
@@ -15738,6 +16353,10 @@ window.addEventListener('unhandledrejection', function (event) {
     Array.prototype.forEach.call(dom.right ? dom.right.querySelectorAll('[data-life-pt]') : [], function (row) {
       syncLifePoint(row.getAttribute('data-life-pt'));
     });
+    /* 进度曲线不在这批行里（它只有节点数），单独补一次 ——
+       onLifeDblClick 加点走的就是 selectLifePoint → syncAllLifePoints
+       这条路径，不补的话节点数会一直停在加之前的数字。（2026-12-05） */
+    syncFollowCurve();
   }
 
   function selectLifePoint(key, which, index) {
@@ -16736,7 +17355,22 @@ window.addEventListener('unhandledrejection', function (event) {
          改成和重力 / 风同一套「值 + ▾ 切固定随机」。 */
       fModeRow('强度', 'modifiers.noise.strengthMode', 'modifiers.noise.strengthMin', 'modifiers.noise.strengthMax', { step: 5, fixedPath: 'modifiers.noise.strength', when: 'modifiers.noise.enabled=true', ariaName: '噪波强度' }) +
       fNum('范围', 'modifiers.noise.scale', { step: 5, min: 1, when: 'modifiers.noise.enabled=true', ariaName: '噪波范围' }) +
-      fNum('流速', 'modifiers.noise.speed', { step: 0.1, when: 'modifiers.noise.enabled=true', ariaName: '噪波流速' });
+      fNum('流速', 'modifiers.noise.speed', { step: 0.1, when: 'modifiers.noise.enabled=true', ariaName: '噪波流速' }) +
+      /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
+         让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
+         而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
+      fCheck('发射器跟随（Emitter Follow）', 'modifiers.follow.enabled', null, null, { head: true }) +
+      fSeg('跟随模式', 'modifiers.follow.mode', [['track', '跟随轨道']], 'modifiers.follow.enabled=true') +
+      fTrackSelect('跟随轨道', 'modifiers.follow.trackId', 'modifiers.follow.enabled=true') +
+      fTrackManage('modifiers.follow.enabled=true') +
+      fSeg('发射器角度模式', 'modifiers.follow.angleMode', [['fixed', '固定角度'], ['tangent', '沿轨道切线']], 'modifiers.follow.enabled=true') +
+      /* 移动进度曲线：0→1 的映射，决定发射器「快慢节奏」。
+         复用生命曲线那套 canvas（单曲线，绿色），见 drawLifeCanvas 里 follow 那一支。 */
+      fFollowCurve() +
+      fNum('移动时长 (s)', 'modifiers.follow.duration', { step: 0.1, min: 0.01, when: 'modifiers.follow.enabled=true', ariaName: '移动时长' }) +
+      fCycle('跟随空间', 'modifiers.follow.space', [['world', '世界空间'], ['local', '局部空间']], 'modifiers.follow.enabled=true') +
+      fCycle('移动方向', 'modifiers.follow.direction', [[1, '正向（起点→终点）'], [-1, '反向（终点→起点）']], 'modifiers.follow.enabled=true') +
+      fNum('偏移起始点 (0-1)', 'modifiers.follow.startOffset', { step: 0.01, when: 'modifiers.follow.enabled=true', ariaName: '偏移起始点' });
 
     dom.panels.innerHTML =
       group('发射模式', emission) +
@@ -16751,6 +17385,15 @@ window.addEventListener('unhandledrejection', function (event) {
     imagesSig = null;
     var addImg = $('pt-add-img');
     if (addImg) addImg.addEventListener('click', function () { dom.imgInput.click(); });
+    /* 曲线 canvas 是**逐个直接绑**事件的（不是委托），面板整块重建之后
+       旧的监听跟着旧节点一起没了 —— 不重挂的话，切系统 / 导入工程 / 新建轨道
+       之后曲线就再也拖不动。buildPanels 在 init 里也走这条路，所以首次绑定
+       也由这里负责，init 里那一句保留只为兼容旧的调用顺序（重复挂同一个函数
+       不会重复触发，addEventListener 对相同引用自动去重）。 */
+    if (typeof bindLifeEditors === 'function') bindLifeEditors();
+    /* 折叠卡片的 toggle 监听同理：<details> 也是新节点，重建后不重挂的话
+       「展开时补画曲线」那一步就失效了。 */
+    if (typeof bindGroupFolds === 'function') bindGroupFolds();
   }
 
   /* ------------------------------------------------------------------ */
@@ -16805,6 +17448,8 @@ window.addEventListener('unhandledrejection', function (event) {
     updateVisibility();
     renderImages();
     drawLifeCanvases();
+    /* 跟随模块里的下拉值 / 节点数跟着刷新（2026-12-05） */
+    syncTrackUI();
     /* 导出设置里的「将导出的动画」：切系统、改发射方式、开关衔接动画、
        改动画名称都会走到这里，列表跟着刷新。 */
     refreshAnimPreview();
@@ -17049,6 +17694,11 @@ window.addEventListener('unhandledrejection', function (event) {
     else if (kind === 'num') {
       val = parseFloat(el.value);
       if (!isFinite(val)) return;
+    } else if (kind === 'numstr') {
+      /* 值存在 data-cycle-opts 里是字符串（如方向 "1" / "-1"），
+         但模型里要的是数字 —— 类别开关用它。 */
+      val = Number(el.value);
+      if (!isFinite(val)) return;
     } else val = el.value;
 
     if (/^life\.color\.(from|to)$/.test(path) && !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(val))) return;
@@ -17249,7 +17899,14 @@ window.addEventListener('unhandledrejection', function (event) {
     var cur = String(pathGet(sys(), path));
     var at = 0;
     for (var i = 0; i < opts.length; i++) if (opts[i][0] === cur) at = i;
-    pathSet(sys(), path, opts[(at + 1) % opts.length][0]);
+    var next = opts[(at + 1) % opts.length][0];
+    /* 选项值可能是纯数字（例如「移动方向」存 1 / -1）：这类字段要按数字写回，
+       否则模型里会变成字符串 "1"，导出时写进关键帧就成了引号包着的值。
+       判断依据是「这个选项字符串本身是合法数字，且模型当前值也是数字」。 */
+    if (typeof pathGet(sys(), path) === 'number' && next !== '' && isFinite(Number(next))) {
+      next = Number(next);
+    }
+    pathSet(sys(), path, next);
     enforceEmissionRules(path);
     syncControls();
     refreshTransport();
@@ -17656,6 +18313,16 @@ window.addEventListener('unhandledrejection', function (event) {
       spineVersion: (dom.spineVersion && dom.spineVersion.value) || '3.8',
       animNames: { born: animNames.born, idle: animNames.idle, die: animNames.die },
       current: current,
+      /* 轨道（2026-12-05）：全局表，跟工程一起走。节点都是纯数字，直接存。 */
+      tracks: tracks.map(function (t) {
+        return {
+          id: t.id,
+          name: t.name,
+          nodes: (t.nodes || []).map(function (n) {
+            return { x: n.x, y: n.y, inX: n.inX, inY: n.inY, outX: n.outX, outY: n.outY };
+          })
+        };
+      }),
       systems: list
     };
   }
@@ -17756,6 +18423,24 @@ window.addEventListener('unhandledrejection', function (event) {
     var ci = Number(data.current);
     if (isFinite(ci) && ci >= 0 && ci < systems.length) current = Math.floor(ci);
 
+    /* 轨道一起恢复（2026-12-05）。老工程没有 tracks 字段 → 给一条默认轨道，
+       跟随开着但没有轨道的系统仍然有个能用的路径，不会画成空白。
+       恢复后把「指向不存在的轨道」统一改指第一条。 */
+    var srcTracks = Array.isArray(data.tracks) ? data.tracks : [];
+    var builtTracks = [];
+    srcTracks.forEach(function (t) {
+      var clean = sanitizeTrack(t);
+      if (clean) builtTracks.push(clean);
+    });
+    tracks = builtTracks.length ? builtTracks : [newTrack(trackSeq++)];
+    trackSel = tracks[0].id;
+    trackNodeSel = -1;
+    trackEditOn = false;
+    systems.forEach(function (s) {
+      var f = s.modifiers && s.modifiers.follow;
+      if (f && (!f.trackId || !trackById(f.trackId))) f.trackId = tracks[0].id;
+    });
+
     if (data.animNames && typeof data.animNames === 'object') {
       ['born', 'idle', 'die'].forEach(function (k) {
         if (typeof data.animNames[k] === 'string' && data.animNames[k]) animNames[k] = data.animNames[k];
@@ -17779,6 +18464,11 @@ window.addEventListener('unhandledrejection', function (event) {
     syncSims();
     renderList();
     renderImages();
+    /* 轨道表的条目变了（导入的工程可能带来多条轨道），而「跟随轨道」下拉的
+       options 是 buildPanels 生成死的 —— 不重建面板，下拉里就只剩旧的那一项，
+       用户看到「轨道 1」，实际模型却指向别处。（2026-12-05 实测发现）
+       放在 syncControls 之前：先重建出正确的 options，再同步值。 */
+    buildPanels();
     syncControls();
     refreshAnimPreview();
     refreshTransport();
@@ -20318,6 +21008,66 @@ window.addEventListener('unhandledrejection', function (event) {
       if (rotHandle.r && Math.abs(dist - rotHandle.r) <= rotHandle.band) return 'rot';
       return '';
     }
+
+    /* ---- 轨道命中（2026-12-05）------------------------------------------
+       只在「绘制轨道」模式打开时生效，否则画布还是原来的平移 / 拖手柄。
+       命中优先级：控制柄 > 节点 > 空（空 = 平移视角）。
+       和手柄同一套坐标（画布设备像素），半径按 dpr 放大，缩放后点得准。
+       画布中心要和 renderScene 里一致：W/2 + panX（都是设备像素）。 */
+    function trackCanvasCenter() {
+      return {
+        cx: dom.canvas.width / 2 + view.panX,
+        cy: dom.canvas.height / 2 + view.panY
+      };
+    }
+
+    function trackHitAt(event) {
+      if (!trackEditOn) return null;
+      var m = canvasMetrics();
+      var tr = trackById(trackSel);
+      if (!tr || !m.zoom) return null;
+      var ctr = trackCanvasCenter();
+      var px = (event.clientX - m.rect.left) * m.dpr;
+      var py = (event.clientY - m.rect.top) * m.dpr;
+      var zoom = m.zoom;
+      var hitR = 7 * m.dpr;
+      var handleR = 6 * m.dpr;
+      for (var i = 0; i < tr.nodes.length; i++) {
+        var n = tr.nodes[i];
+        var p = { x: ctr.cx + n.x * zoom, y: ctr.cy - n.y * zoom };
+        if (n.inX || n.inY) {
+          var hx = p.x + n.inX * zoom, hy = p.y - n.inY * zoom;
+          if (Math.abs(px - hx) <= handleR && Math.abs(py - hy) <= handleR) {
+            return { kind: 'handle', index: i, side: 'in' };
+          }
+        }
+        if (n.outX || n.outY) {
+          var ox = p.x + n.outX * zoom, oy = p.y - n.outY * zoom;
+          if (Math.abs(px - ox) <= handleR && Math.abs(py - oy) <= handleR) {
+            return { kind: 'handle', index: i, side: 'out' };
+          }
+        }
+      }
+      for (var j = 0; j < tr.nodes.length; j++) {
+        var q = tr.nodes[j];
+        var sp = { x: ctr.cx + q.x * zoom, y: ctr.cy - q.y * zoom };
+        if (Math.abs(px - sp.x) <= hitR && Math.abs(py - sp.y) <= hitR) {
+          return { kind: 'node', index: j };
+        }
+      }
+      return null;
+    }
+
+    /* 屏幕坐标 → 世界坐标（拖节点时用）。zoom 为 0 时返回 null。 */
+    function screenToWorldPt(event) {
+      var m = canvasMetrics();
+      if (!m.zoom) return null;
+      var ctr = trackCanvasCenter();
+      var px = (event.clientX - m.rect.left) * m.dpr;
+      var py = (event.clientY - m.rect.top) * m.dpr;
+      return { x: (px - ctr.cx) / m.zoom, y: (ctr.cy - py) / m.zoom };
+    }
+
     function setHover(which) {
       posHandle.hover = which === 'pos';
       rotHandle.hover = which === 'rot';
@@ -20329,6 +21079,49 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 骨骼数徽标盖在画布左上角，按下去不该开始平移视角（它上面的点击只是看提示） */
       if (dom.hud && event.target === dom.hud) return;
       if (event.button !== 0 && event.button !== 1) return;
+      /* 绘制轨道模式：先看有没有点到节点 / 控制柄，有就拖它，
+         没有则落回平移视角（这样仍然可以边平移边画）。 */
+      if (event.button === 0 && trackEditOn) {
+        var th = trackHitAt(event);
+        if (th) {
+          var wp = screenToWorldPt(event);
+          if (wp) {
+            trackNodeSel = th.index;
+            trackDrag = {
+              pointerId: event.pointerId,
+              kind: th.kind,
+              index: th.index,
+              side: th.side || '',
+              grabDX: 0,
+              grabDY: 0
+            };
+            var tr0 = trackById(trackSel);
+            if (tr0 && tr0.nodes[th.index]) {
+              var n0 = tr0.nodes[th.index];
+              if (th.kind === 'handle') {
+                /* 拖控制柄：记下「抓点」与锚点的偏移，之后按增量改手柄，
+                   避免手柄跳一下再跟手。 */
+                var hx0 = th.side === 'in' ? n0.inX : n0.outX;
+                var hy0 = th.side === 'in' ? n0.inY : n0.outY;
+                trackDrag.grabDX = hx0 - (wp.x - n0.x);
+                trackDrag.grabDY = hy0 - (wp.y - n0.y);
+              } else {
+                trackDrag.grabDX = n0.x - wp.x;
+                trackDrag.grabDY = n0.y - wp.y;
+              }
+            }
+            /* 捕获指针，拖出画布也不会丢。包 try：合成出来的 PointerEvent
+               没有真实指针 id，setPointerCapture 会抛 NotFoundError；
+               真实鼠标不会，但没必要让一个辅助操作把整个 pointerdown 打断。 */
+            try { stage.setPointerCapture(event.pointerId); } catch (e) { }
+            stage.classList.remove('panning');
+            setHover('');
+            if (dom.stage) dom.stage.classList.add('track-editing');
+            draw();
+            return;
+          }
+        }
+      }
       if (event.button === 0 && handleAt(event) === 'pos') {
         posHandle.drag = {
           pointerId: event.pointerId,
@@ -20374,6 +21167,25 @@ window.addEventListener('unhandledrejection', function (event) {
     });
     stage.addEventListener('pointermove', function (event) {
       var m = canvasMetrics();
+      /* 轨道拖拽优先：拖节点改坐标，拖控制柄改曲率。 */
+      if (trackDrag && trackDrag.pointerId === event.pointerId) {
+        var tr = trackById(trackSel);
+        var wp = screenToWorldPt(event);
+        if (tr && wp && tr.nodes[trackDrag.index]) {
+          var nd = tr.nodes[trackDrag.index];
+          if (trackDrag.kind === 'node') {
+            nd.x = Math.round((wp.x + trackDrag.grabDX) * 10) / 10;
+            nd.y = Math.round((wp.y + trackDrag.grabDY) * 10) / 10;
+          } else {
+            nd[trackDrag.side === 'in' ? 'inX' : 'outX'] =
+              Math.round((wp.x - nd.x + trackDrag.grabDX) * 10) / 10;
+            nd[trackDrag.side === 'in' ? 'inY' : 'outY'] =
+              Math.round((wp.y - nd.y + trackDrag.grabDY) * 10) / 10;
+          }
+          draw();
+        }
+        return;
+      }
       if (posHandle.drag && posHandle.drag.pointerId === event.pointerId) {
         var d = posHandle.drag;
         /* 屏幕位移换算回世界单位：画布上 1 世界单位 = 屏幕缩放那么多像素。
@@ -20423,6 +21235,15 @@ window.addEventListener('unhandledrejection', function (event) {
       applyView();
     });
     function endDrag(event) {
+      if (trackDrag && trackDrag.pointerId === event.pointerId) {
+        if (stage.hasPointerCapture && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+        trackDrag = null;
+        if (dom.stage) dom.stage.classList.remove('track-editing');
+        /* 拖完才记一次历史：拖动过程中每帧都记会把撤销栈塞满 */
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        draw();
+        return;
+      }
       if (posHandle.drag && posHandle.drag.pointerId === event.pointerId) {
         if (stage.hasPointerCapture && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
         posHandle.drag = null;
@@ -20445,6 +21266,33 @@ window.addEventListener('unhandledrejection', function (event) {
     stage.addEventListener('pointerup', endDrag);
     stage.addEventListener('pointercancel', endDrag);
     stage.addEventListener('dblclick', function (event) {
+      /* 绘制轨道模式：双击「节点」= 删掉它，双击空白 = 在那一段上插一个节点。
+         用双击而不是单击加点，是因为单击还要留着拖节点和选中。 */
+      if (trackEditOn) {
+        var tr = trackById(trackSel);
+        var th = trackHitAt(event);
+        if (tr && th && th.kind === 'node' && tr.nodes.length > 2) {
+          event.preventDefault();
+          tr.nodes.splice(th.index, 1);
+          trackNodeSel = -1;
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+          scheduleResim();
+          draw();
+          syncTrackUI();
+          return;
+        }
+        if (tr && !th) {
+          var wp = screenToWorldPt(event);
+          if (wp) {
+            event.preventDefault();
+            insertTrackNode(tr, wp.x, wp.y);
+            scheduleResim();
+            draw();
+            syncTrackUI();
+            return;
+          }
+        }
+      }
       event.preventDefault();
       resetView();
     });
@@ -20616,6 +21464,13 @@ window.addEventListener('unhandledrejection', function (event) {
         setImagesCollapsed(!imagesCollapsed);
         return;
       }
+      /* 发射器跟随：进度曲线加点 / 删点 + 轨道管理（2026-12-05） */
+      if (event.target.closest && event.target.closest('[data-follow-add]')) { addFollowPoint(); return; }
+      if (event.target.closest && event.target.closest('[data-follow-del]')) { delFollowPoint(); return; }
+      if (event.target.closest && event.target.closest('[data-track-add]')) { addTrack(); return; }
+      if (event.target.closest && event.target.closest('[data-track-rename]')) { renameTrack(); return; }
+      if (event.target.closest && event.target.closest('[data-track-del]')) { deleteTrack(); return; }
+      if (event.target.closest && event.target.closest('[data-track-draw]')) { toggleTrackEdit(); return; }
       var pres = event.target.closest('[data-pos-reset]');
       if (pres) {
         onPosReset();
@@ -20750,6 +21605,10 @@ window.addEventListener('unhandledrejection', function (event) {
   function init() {
     dom.view = $('particle-view');
     if (!dom.view) return;
+    /* 轨道表先备好（2026-12-05）：建一条默认轨道并选中它，
+       后面 buildPanels 里的「跟随轨道」下拉、画布上的轨道绘制都指着它。 */
+    ensureTracks();
+    trackSel = tracks[0].id;
     dom.list = $('pt-list');
     dom.props = $('pt-props');
     dom.right = $('pt-right');
@@ -20836,7 +21695,9 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 动画名（2026-11-12 起可双击改）也进撤销栈：改名不动粒子，
          但它是用户能看见的编辑动作，Ctrl+Z 该把它退回去。 */
       animNames: { born: animNames.born, idle: animNames.idle, die: animNames.die },
-      bg: { url: bgLayer.url, img: bgLayer.img, name: bgLayer.name, show: bgLayer.show }
+      bg: { url: bgLayer.url, img: bgLayer.img, name: bgLayer.name, show: bgLayer.show },
+      /* 轨道（2026-12-05）：拖节点 / 加点 / 删点都要能撤销 */
+      tracks: clone(tracks)
     };
   }
 
@@ -20854,7 +21715,15 @@ window.addEventListener('unhandledrejection', function (event) {
           return [im.id, im.name, im.weight, im.scale, im.pivotX, im.pivotY, im.url];
         })
       };
-    })) + '|' + current + '|' + (bgLayer.name || '') + (bgLayer.url || '') + (bgLayer.show ? '1' : '0') +
+    })) +
+      /* 轨道也进指纹（2026-12-05）：拖节点必须能撤销。
+         放在末尾单独一段，系统的部分保持原样。 */
+      '|TK:' + JSON.stringify(tracks.map(function (t) {
+        return [t.id, t.name, (t.nodes || []).map(function (n) {
+          return [n.x, n.y, n.inX, n.inY, n.outX, n.outY];
+        })];
+      })) +
+      '|' + current + '|' + (bgLayer.name || '') + (bgLayer.url || '') + (bgLayer.show ? '1' : '0') +
       '|an:' + animNames.born + ',' + animNames.idle + ',' + animNames.die;
   }
 
@@ -20873,6 +21742,17 @@ window.addEventListener('unhandledrejection', function (event) {
     };
     imagesSig = null;
     spriteCacheReset();
+    /* 轨道跟着快照一起回来（2026-12-05）。恢复后把失效的 trackId 归到第一条，
+       否则撤销一次就会留下一个指向「已经不存在」的轨道。 */
+    if (snap.tracks && snap.tracks.length) {
+      tracks = clone(snap.tracks);
+      if (!trackById(trackSel)) trackSel = tracks[0].id;
+      trackNodeSel = -1;
+      systems.forEach(function (s) {
+        var f = s.modifiers && s.modifiers.follow;
+        if (f && (!f.trackId || !trackById(f.trackId))) f.trackId = tracks[0].id;
+      });
+    }
     /* 动画名跟着快照一起回来（2026-11-12 起可双击改，要能 Ctrl+Z 撤销） */
     if (snap.animNames) {
       animNames = {
@@ -21330,7 +22210,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.24',
+    version: '1.25',
     enter: enter,
     leave: leave,
     getState: function () {
