@@ -2736,7 +2736,7 @@ body.particle-active .sidebar { display: none !important; }
   border-radius: 4px; flex: none;
 }
 .pt-img-side .pt-img-pct-num { width: 28px; }
-.pt-img-side .pt-img-pivot-num { width: 26px; }
+.pt-img-side .pt-img-pivot-num { width: 28px; }
 .pt-img-side .pt-num:disabled {
   opacity: .55; cursor: not-allowed;
 }
@@ -2763,25 +2763,37 @@ body.particle-active .sidebar { display: none !important; }
   background: var(--accent); border: 0;
 }
 .pt-img-side .pt-range:disabled { opacity: .45; cursor: not-allowed; }
-/* 标签文字（「占比」「轴心」）：用次要文字色，比数字暗但不至于看不清 */
+/* 一条参数行 = 标签 + 滑块 + 数字框 + 后缀。三行（占比 / 轴心 X / 轴心 Y）
+   必须逐列对齐（2026-12-05 按用户要求「把占比的输入框跟轴心的输入框对齐」）：
+   滑块是 flex:1，所以只要**前面那列和后面那列的宽度都统一**，
+   滑块宽度就自然一致，数字框的左、右边缘也就都落在同一条竖线上。
+   三处都要统一：
+     · 标签：固定宽度，且轴心 Y 那个空标签也必须占同样的宽（否则它的滑块
+       会整体左移一整格 —— 实测差了 19px）
+     · 数字框：占比和轴心用同一个宽度
+     · 后缀：`%` 和 `X` / `Y` 徽标各占同样宽度，且在框内居中
+   这样「[70] %」「[-60] X」「[40] Y」的方框严丝合缝地对齐。 */
 .pt-img-side .pt-img-cap {
-  font: 9.5px var(--sans); color: var(--text-2); flex: none; white-space: nowrap;
+  font: 9.5px var(--sans); color: var(--text-2);
+  flex: none; width: 22px; white-space: nowrap;
 }
+/* `%` 和轴心徽标占同样的宽度、同样居中（2026-12-05 对齐用）：
+   两者宽度一旦不同，它前面的数字框位置就会跟着飘 —— 实测差 6px。 */
 .pt-img-side .pt-img-unit {
   font: 9px var(--mono); color: var(--dim); flex: none;
+  display: inline-block; width: 14px; text-align: center;
 }
 /* 轴心的 X / Y（2026-12-05 按用户要求「明显点」）：
    原来只是 9px 的暗灰字母，和数字挤在一起分不清哪个对应哪一轴。
-   现在做成小徽标：加粗、亮一档、带一点点底色和圆角，右侧留 1px 间隙
-   把两组分开（「0 X  0 Y」一眼能看出是两个轴）。 */
+   现在做成小徽标：加粗、亮一档、带一点点底色和圆角。 */
 .pt-img-side .pt-img-axis {
   font: 700 9.5px var(--mono);
   color: #e8e4f2;                 /* 比正文更亮，保证在深色徽标上够醒目 */
   flex: none; line-height: 1;
-  padding: 2px 4px; margin-right: 2px;
+  display: inline-block; width: 14px; text-align: center;
+  padding: 2px 0; box-sizing: border-box; margin-right: 0;
   border-radius: 3px; background: #2f3646;
 }
-.pt-img-side .pt-img-axis:last-child { margin-right: 0; }
 /* 贴图列表的折叠开关（2026-12-05）：贴图一多，整片卡片把右栏顶得很长。
    收起后只留这一行标题。做成一颗像按钮的整行色块 —— 用户反馈
    「展开关上的开关明显些」，所以给了底色、边框、更大的字号和三角。 */
@@ -2839,7 +2851,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.30</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.31</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2967,7 +2979,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.30</span>
+          <span class="version">v1.31</span>
         </div>
       </div>
     </aside>
@@ -22614,7 +22626,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.30',
+    version: '1.31',
     enter: enter,
     leave: leave,
     getState: function () {
