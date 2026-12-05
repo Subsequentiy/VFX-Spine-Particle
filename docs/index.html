@@ -2887,7 +2887,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.38</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.39</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3015,7 +3015,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.38</span>
+          <span class="version">v1.39</span>
         </div>
       </div>
     </aside>
@@ -12939,7 +12939,8 @@ window.addEventListener('unhandledrejection', function (event) {
         countCurve: [[0, 1], [1, 1]],
         countCurveMin: 0,
         countCurveMax: 1,
-        countCurveInterp: 'bezier',
+        /* 插值默认**线性**（2026-12-05 按用户要求），和进度曲线一致 */
+        countCurveInterp: 'linear',
         /* 首尾循环：导出时空出来，把「活过循环末尾」的粒子绕回开头，
            让第 0 帧和最后一帧完全重合，Spine 里接得上。
            衔接动画 / 结束衔接动画只能挂在首尾循环上，所以默认全关。 */
@@ -13114,10 +13115,12 @@ window.addEventListener('unhandledrejection', function (event) {
           angleMode: 'fixed',
           progressCurve: [[0, 0], [1, 1]],
           /* 曲线纵轴范围（2026-12-05 按用户要求补「范围」那一行）：
-             默认 0~1；调大能让进度「冲过头再回落」。 */
+             默认 0~1；调大能让进度「冲过头再回落」。
+             插值默认**线性**（按用户要求）：进度曲线的默认形状是一条直斜线，
+             线性插值和它的直觉一致；要用平滑曲线再点「贝塞尔」。 */
           curveMin: 0,
           curveMax: 1,
-          curveInterp: 'bezier',
+          curveInterp: 'linear',
           duration: 2,
           space: 'world',
           direction: 1,
@@ -14979,12 +14982,15 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
+  /* 数量曲线的预设（2026-12-05 按用户要求定稿）：
+     只留「自定义 / 中间减少 / 脉冲」——
+     「匀速」「缓入缓出」按用户要求删掉了（匀速那条就是恒 1 的平线，
+     而默认曲线本来就是平线，再挂一项是重复）。
+     两个形状的点位由用户给定，见 presetTable 里的 countMidDip / countPulse。 */
   function countPresetOptions() {
     return '<option value="custom">自定义</option>' +
-      '<option value="linear">匀速</option>' +
-      '<option value="easeInOut">缓入缓出</option>' +
-      '<option value="bell">中间爆发</option>' +
-      '<option value="wave1">脉冲</option>';
+      '<option value="countMidDip">中间减少</option>' +
+      '<option value="countPulse">脉冲</option>';
   }
 
   /* 移动进度曲线（发射器跟随）：一条映射曲线，决定发射器沿轨道走的快慢节奏。
@@ -16686,12 +16692,23 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function presetTable(lo, span) {
     /* 全部按 0~1 归一化存，套用时再按下限 / 跨度还原。
-       wave1 / wave2 是对称的双峰曲线（两端 0、中间各鼓一次），多用于一闪一闪的效果。 */
+       wave1 / wave2 是对称的双峰曲线（两端 0、中间各鼓一次），多用于一闪一闪的效果。
+
+       2026-12-05 新增两条给**数量曲线**用的形状（用户给了具体点位）：
+         · countPulse  脉冲：两端满、两次探底 → 「发一下、停一下、发一下」
+         · countMidDip 中间减少：两端满、正中间为零 → 「开头结尾各一波、中间停」
+       它们是「中间低」的形状，和 bell（中间高）正好相反。
+       加在这张通用表里不会影响别的通道 —— 那些通道的下拉里没有这两项，
+       applyLifePreset 只按传进来的 key 取，取不到就返回。 */
     var raw = {
       easeInOut: [[0, 1], [0.25, 0.844], [0.5, 0.5], [0.75, 0.156], [1, 0]],
       bell: [[0, 0], [0.5, 1], [1, 0]],
       wave1: [[0, 0], [0.25, 1], [0.5, 0.5], [0.75, 1], [1, 0]],
-      wave2: [[0, 0], [0.25, 1], [0.75, 1], [1, 0]]
+      wave2: [[0, 0], [0.25, 1], [0.75, 1], [1, 0]],
+      /* 用户给的点位：1点(0,1) 2点(0.25,0) 3点(0.5,0.5) 4点(0.75,0) 5点(1,1) */
+      countPulse: [[0, 1], [0.25, 0], [0.5, 0.5], [0.75, 0], [1, 1]],
+      /* 用户给的点位：1点(0,1) 2点(0.5,0) 3点(1,1) */
+      countMidDip: [[0, 1], [0.5, 0], [1, 1]]
     };
     var out = {};
     Object.keys(raw).forEach(function (name) {
@@ -17803,13 +17820,22 @@ window.addEventListener('unhandledrejection', function (event) {
          这两个字段模拟一直在读，只是界面上被藏了很久。 */
       /* 按帧填（2026-12-05 按用户要求「延迟发射输入的是帧不是秒」）。
          界面帧、模型秒，换算见 fNum 的 opts.unit。 */
-      /* 爆发 + 曲线模式时的「持续时间」要排在「延迟发射」**上面**
-         （2026-12-05 按用户要求）。这两个值一起定义发射窗口
-         `[延迟发射, 延迟发射 + 持续时间]`，先读窗口长度再读起点更顺。
-         持续模式那一行仍旧放在「每秒发射」后面（那一支下面另有一行）。 */
+      /* 「持续时间」在**两种模式下都排在「延迟发射」上面**（2026-12-05 按用户要求）。
+         这两个值一起定义发射窗口：
+             爆发 + 曲线 → [延迟发射, 延迟发射 + 持续时间]
+             持续        → [延迟发射, 延迟发射 + 持续时间]
+         先读窗口长度、再读起点，读起来才顺。
+         拆成两行是因为它们要落在同一个位置、而触发条件不同；两行 data-path
+         相同，syncControls 会一起同步，不会出现两个不一致的数。 */
       fNum('持续时间', 'emission.duration', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=burst;emission.countMode=curve' }) +
+      fNum('持续时间', 'emission.duration', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=stream' }) +
+      /* 延迟发射（2026-12-05）：
+         爆发模式对应 emission.time（第几秒炸），持续模式对应 emission.streamStart
+         （第几秒开始发）。两行**同名**、条件互斥 —— 同一时刻只看到一行。
+         原来是爆发叫「延迟发射」、持续叫「开始时间」，两个名字指的是同一件事
+         （从第几帧开始发），用户看到「开始时间」不知道是什么，所以统一成一个名字。 */
       fNum('延迟发射', 'emission.time', { step: 1, min: 0, unit: 'frames', title: '第几帧开始发射（模型内部按秒存）', when: 'emission.mode=burst', half: true }) +
-      fNum('开始时间', 'emission.streamStart', { step: 1, min: 0, unit: 'frames', title: '第几帧开始发射（模型内部按秒存）', when: 'emission.mode=stream' }) +
+      fNum('延迟发射', 'emission.streamStart', { step: 1, min: 0, unit: 'frames', title: '第几帧开始发射（模型内部按秒存）', when: 'emission.mode=stream' }) +
       /* 发射数量（2026-12-05 按用户要求）：
          · 固定 / 曲线两种模式，切换入口做成**输入框后面那颗 ▾ 箭头**
            （原来单独占一行「粒子数量 固定/曲线」，按用户要求收进输入框，
@@ -17833,10 +17859,8 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 标签里的单位（原来的「持续时间 (秒)」「锥形角度 (°)」这些）2026-10-31 按用户
          要求全部去掉：单位是固定的，写一次就够，挂在每个标签后面只是噪声。
          数值本身没变 —— 持续时间仍是秒，几个角度仍是度。
-         2026-12-05：这一行只管**持续发射**；爆发 + 曲线模式的那一份已经在
-         「延迟发射」上面单独排了一行（用户要求窗口长度放在起点之前），
-         所以这里不能再带 `countMode=curve`，否则爆发时会冒出两行重复的。 */
-      fNum('持续时间', 'emission.duration', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=stream' }) +
+         2026-12-05：「持续时间」那一行已经挪到「延迟发射」上面去了（两种模式各一行），
+         这里不再重复。 */
       /* 发射器形状并进「发射模式」：发射方式和发射器本来就一起决定
          「在什么时候、从哪里冒出来」，拆成两个折叠组要来回翻。
          2026-10-31 第五轮：「显示发射器形状」按用户要求跟着各自形状参数走 ——
@@ -23066,7 +23090,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.38',
+    version: '1.39',
     enter: enter,
     leave: leave,
     getState: function () {
