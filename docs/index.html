@@ -2782,7 +2782,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.23</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.24</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2910,7 +2910,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.23</span>
+          <span class="version">v1.24</span>
         </div>
       </div>
     </aside>
@@ -3263,8 +3263,8 @@ body.particle-active .sidebar { display: none !important; }
               <span class="pt-inline">
                 <select class="pt-select" id="pt-rec-loops" aria-label="录制循环次数"
                   title="整条时间轴录几遍。时间轴 90 帧、选 3 次，录出来就是 270 帧（30fps 共 9 秒）。只对「循环」动画有效">
-                  <option value="1" selected>1 次</option>
-                  <option value="2">2 次</option>
+                  <option value="1">1 次</option>
+                  <option value="2" selected>2 次</option>
                   <option value="3">3 次</option>
                   <option value="4">4 次</option>
                   <option value="5">5 次</option>
@@ -16503,7 +16503,17 @@ window.addEventListener('unhandledrejection', function (event) {
          单次播放的需求用「暂停 / 重播」就能满足，留一个关得掉的循环只会
          让人以为预览卡住了。
          首尾循环 / 衔接动画：只有「持续」发射才有周期可接，爆发模式不显示。
-         衔接动画和结束衔接动画是首尾循环的衍生物，没开首尾循环时整行变灰。 */
+
+         （2026-12-05 按用户要求改：两个衔接动画现在**只在首尾循环真正生效时出现**，
+          没开时整行隐藏 —— 它们是首尾循环的衍生物，一直摆在那里只会让人以为
+          「勾了没反应」。首尾循环这一行本身仍然常驻（爆发模式下也看得见），
+          点它会把发射方式自动切到「持续」并补上首尾循环，
+          于是两个衔接动画紧接着就冒出来了。
+          显示条件写成 `emission.mode=stream;emission.seamless=true`（AND），
+          而不是只看 seamless：切到「爆发」时 seamless 那个值不会被清掉，
+          只看它就会出现「开关都显示着、导出却只有 idle」的假象 ——
+          真正的判定是 seamlessLoop()（要求「持续 + 首尾循环」两个都成立），
+          这里跟它对齐，做到「看得见 = 真的会生效」。） */
       /* 2026-11-02 第十五轮：加一行「发射规律」，只有「持续」发射时出现，
          爆发没有发射窗口，谈不上循环。
          随机 = 一直以来的效果（每颗各自抽方向）；循环 = 按发射次序一颗一颗
@@ -16616,8 +16626,8 @@ window.addEventListener('unhandledrejection', function (event) {
          这两段衔接动画本来就只能挂在循环上，而循环只能挂在持续发射上。
          与其让用户去找前置条件，不如让点击本身就把条件补齐。 */
       fCheck('首尾循环', 'emission.seamless') +
-      fCheck('生成衔接动画', 'emission.intro') +
-      fCheck('生成结束衔接动画', 'emission.outro');
+      fCheck('生成衔接动画', 'emission.intro', 'emission.mode=stream;emission.seamless=true') +
+      fCheck('生成结束衔接动画', 'emission.outro', 'emission.mode=stream;emission.seamless=true');
 
     var base =
       /* 外观与资源并进「基础属性」：贴图和混合模式只影响粒子画出来长什么样，
@@ -20950,12 +20960,14 @@ window.addEventListener('unhandledrejection', function (event) {
 
   /* 录制循环几遍（第七十八轮）。只对「循环」(idle) 生效 —— 出生 / 死亡是
      过渡动画，重复播没有意义，选到那两段时界面置灰、这里也直接返回 1。
-     范围夹在 1…REC_LOOP_MAX，界面上只给 1…5 五个选项，非法值一律当 1。 */
+     范围夹在 1…REC_LOOP_MAX，界面上只给 1…5 五个选项。
+     缺省值 2（2026-12-05 按用户要求）：下拉没读到值时按 2 次算，
+     和界面上默认选中的一项保持一致；用户显式选 1 仍然只录一遍。 */
   function recLoopCount() {
     /* 出生 / 死亡：不管下拉停在几，都只录一遍 */
     if (previewAnim) return 1;
-    var v = dom.recLoops ? Number(dom.recLoops.value) : 1;
-    if (!(v >= 1)) v = 1;
+    var v = dom.recLoops ? Number(dom.recLoops.value) : 2;
+    if (!(v >= 1)) v = 2;
     v = Math.round(v);
     if (v > REC_LOOP_MAX) v = REC_LOOP_MAX;
     return v;
@@ -21318,7 +21330,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.23',
+    version: '1.24',
     enter: enter,
     leave: leave,
     getState: function () {
