@@ -13524,38 +13524,35 @@ window.addEventListener('unhandledrejection', function (event) {
       var sf = lifeValue(lifeCfg.speed, p.age / p.life);
       p.x += p.vx * dt * sf;
       p.y += p.vy * dt * sf;
-      /* 「面向运动」开着时，基准角度由速度方向决定；「初始角度」和
-         「生命周期内旋转」是**叠加**在它上面的两项（2026-12-05 按用户要求放开）。
-         以前这两个控件在面向运动开着时是灰的、这里也不读它们，理由是
-         「基准角度已经被接管，留着也改不了画面，等于骗人」。但实际需求是
-         「贴住速度方向，再统一掰一个角度 / 再让它自转」，而那两件事只能靠
-         「面向偏移」——一个全局常量、不能随机、也不能走曲线。所以现在：
-             角度 = 速度方向 + 面向偏移 + 初始角度 + 自转
-         两者的默认值都是 0（曲线默认关着），所以没动过这两项的工程画面完全不变。
-         速度接近 0 时保留上一帧的朝向，免得静止粒子因为 atan2(0,0) 突然翻到 0 度。 */
-      var spinRate = lifeSpin(lifeCfg.spin, p.age / p.life, p.spinRand);
+      /* 「面向运动」开着时，角度完全由速度方向决定：面板上「初始角度」和
+         「生命周期内旋转」两个控件是灰的、点不动，这里也就不再读它们 —— 否则
+         那些拨不动的曲线还在偷偷改画面，等于骗人。速度接近 0 时保留上一帧的
+         角度，免得静止粒子因为 atan2(0,0) 突然翻到 0 度。
+         （2026-12-05 曾改成「速度方向 + 初始角度 + 自转」的叠加，同日撤回，
+         恢复成这里原来的接管语义。） */
       if (faceMotionOn) {
+        p.spin = 0;
         var vm = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
         if (vm > 1e-4) p.faceAngle = deg(Math.atan2(p.vy, p.vx));
-        p.spin = (Number(p.spin) || 0) + spinRate * dt;
         var raw = p.faceAngle == null ? 0 : p.faceAngle;
         /* atan2 在 ±180° 处会跳变，直接把跳变写进关键帧，Spine 线性插值
            会让贴图在那一帧原地转一整圈。把角度展开到离上一帧最近的一圈，
            保证导出的是连续旋转。
-           展开必须在**加那些常量偏移之前**做：偏移是常量，加进去之后整条角度链
+           展开必须在**加面向偏移之前**做：偏移是个常量，加进去之后整条角度链
            整体挪了 offset 度，跨 ±180 边界的时刻跟着变，展开出来的绝对值就会
            整体多跳一个 360（画面等价，但导出的关键帧数值会莫名其妙差一圈）。
-           减掉旋转量再比，展开出来的链和无偏移时逐帧一致，最后再把它们加回去。 */
-        var baseOffset = faceOffset + (Number(p.rot0) || 0) + p.spin;
+           减掉 offset 再比，展开出来的链和无偏移时逐帧一致，最后再把 offset 加
+           回去 —— 于是「开了偏移」和「没开偏移」的导出只差这一常量。 */
         if (typeof p.rot === 'number' && isFinite(p.rot)) {
-          raw += Math.round(((p.rot - baseOffset) - raw) / 360) * 360;
+          raw += Math.round(((p.rot - faceOffset) - raw) / 360) * 360;
         }
-        p.rot = raw + baseOffset;
+        p.rot = raw + faceOffset;
       } else {
         /* 生命周期内旋转：角速度（度/秒）累加到 spin 里，再叠在初始角度上。
            曲线关着时 lifeSpin 返回 0，也就是不转 —— 和删掉的「旋转速度 = 0」
            完全一致。 */
-        p.spin = (Number(p.spin) || 0) + spinRate * dt;
+        p.spin = (Number(p.spin) || 0) +
+          lifeSpin(lifeCfg.spin, p.age / p.life, p.spinRand) * dt;
         p.rot = (Number(p.rot0) || 0) + p.spin;
       }
     }
@@ -16576,20 +16573,15 @@ window.addEventListener('unhandledrejection', function (event) {
       fModeRow('大小', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY!=true', labelToggle: { path: 'base.scaleXY', title: '点一下分离 X / Y 轴（宽高各用一条曲线），再点一下合并' } }) +
       fModeRow('大小 X', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY=true', labelToggle: { path: 'base.scaleXY', title: '点一下合并回一个「大小」（取消分离 X / Y）' } }) +
       fModeRow('大小 Y', 'base.scaleYMode', 'base.scaleYMin', 'base.scaleYMax', { step: 0.1, min: 0.01, fixedPath: 'base.scaleY', when: 'base.scaleXY=true', labelToggle: { path: 'base.scaleXY', title: '点一下合并回一个「大小」（取消分离 X / Y）' } }) +
-      /* 初始角度（2026-12-05 按用户要求改成「面向运动」开着也能用）。
-         以前 faceMotion 一开这一行整行变灰，理由是「基准角度已经由速度方向接管」。
-         但用户实际想要的是「贴着速度方向，再统一掰一个角度」—— 那种需求以前
-         只能用「面向偏移」，而面向偏移是全局一个常量、不能随机、也不能按曲线走。
-         现在改成叠加关系：
-             面向运动开 → 角度 = 速度方向 + 面向偏移 + 初始角度 + 生命周期内旋转
-         也就是初始角度退化成「额外的一个角度基准」。它默认是 0，所以没动过这个值
-         的工程画面完全不变。
-         「生命周期内旋转」同理放开（见下面 fLifeCurve 那行）—— 否则
-         「一边贴速度方向一边自转」这种最常见的需求还是做不到。
-         「旋转速度」那一行 2026-10-31 第四轮删掉，换成了生命期那一段里的
+      /* 初始角度在「面向运动」开着时整行变灰、控件连同那颗「固定 / 随机」
+         切换按钮一起按不动：基准角度已经由速度方向接管，再让人能拨这个值，
+         改完看不到变化，只会以为是坏了。
+         （2026-12-05 一度按用户要求放开成「速度方向 + 初始角度」的叠加关系，
+         同日用户又要求撤回，恢复成原来的接管语义。）
+         「旋转速度」那一行 2026-10-31 第四轮删掉，换成了下面生命期那一段里的
          「生命周期内旋转」双曲线 —— 匀速转满足不了「停下来 / 慢慢加速」，
          而曲线本来就有编辑器、预设和上下限，不必再留一个常量入口。 */
-      fModeRow('初始角度', 'base.rotMode', 'base.rotMin', 'base.rotMax', { step: 1 }) +
+      fModeRow('初始角度', 'base.rotMode', 'base.rotMin', 'base.rotMax', { step: 1, offWhen: 'base.faceMotion=false' }) +
       fSeed('随机种子', 'base.seed') +
       /* 面向运动：贴图长边跟着速度方向转（同 AE Particular 的「面向运动」）。
          原来它夹在「初始角度」和「旋转速度」中间，这一行也挪到「随机种子」下面
@@ -16618,10 +16610,10 @@ window.addEventListener('unhandledrejection', function (event) {
          offWhen，自动关掉那一半在 enforceEmissionRules 里（API 和预设也吃）。 */
       fLifeCurve('speed', '生命周期内速度', 0.1, { offWhen: 'modifiers.drag.enabled=false' }) +
       fLifeCurve('scale', '生命周期内缩放', 0.1) +
-      /* 生命周期内旋转也跟着放开（2026-12-05）：面向运动只接管「基准朝向」，
-         自转是叠上去的 —— 「一边贴着速度方向、一边自己转」是最常见的用法。
-         两条曲线默认都关着（曲线关 = 不转），所以老工程画面不变。 */
-      fLifeCurve('spin', '生命周期内旋转', 1) +
+      /* 生命周期内旋转也跟着恢复置灰（2026-12-05 撤回）：面向运动接管角度时
+         自转一并停用，和「初始角度」保持同一套语义 —— 只放开其中一个会让
+         「能自转、却不能设基准角」变得难以解释。 */
+      fLifeCurve('spin', '生命周期内旋转', 1, { offWhen: 'base.faceMotion=false' }) +
       fLifeCurve('opacity', '生命周期内透明度', 0.05) +
       fLifeColor();
 
