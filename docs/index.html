@@ -2427,8 +2427,8 @@ body.particle-active .sidebar { display: none !important; }
    和手柄位置看得更清楚（用户反馈过「啥也不显示」，实际是太矮看不出来）。 */
 .pt-follow-curve .pt-life-head { display: block; text-align: left; }
 .pt-follow-curve .pt-curve { height: 104px; }
-/* 数量曲线（2026-12-05）同样左对齐标题 + 加高画布 */
-.pt-count-curve .pt-life-head { display: block; text-align: left; }
+/* 数量曲线（2026-12-05）：标题行已按用户要求删除，只留范围 / 预设 / 曲线 / 选点行。
+   画布加高到 104px，和移动进度曲线一致（矮了看不清斜线走向）。 */
 .pt-count-curve .pt-curve { height: 104px; }
 /* 画布进入绘制轨道模式时的光标提示 */
 .pt-stage.track-mode { cursor: crosshair; }
@@ -2887,7 +2887,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.37</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.38</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3015,7 +3015,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.37</span>
+          <span class="version">v1.38</span>
         </div>
       </div>
     </aside>
@@ -14956,8 +14956,10 @@ window.addEventListener('unhandledrejection', function (event) {
      所以两种模式共用一条曲线、同一套控件，只是时间基准不同。 */
   function fCountCurve() {
     var key = 'count';
+    /* 标题那一行「数量曲线」按用户要求删掉了（2026-12-05）：
+       这一块紧跟在「粒子数量」下面、由那颗 ▾ 点亮才会出现，上下文已经说明
+       它是什么，再顶一行标题纯属占地方。范围 / 预设 / 曲线 / 选点行都保留。 */
     return '<div class="pt-life pt-count-curve" data-when="emission.countMode=curve">' +
-      '<div class="pt-life-head"><span class="pt-life-name">数量曲线</span></div>' +
       '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
         '<input class="pt-num" type="number" step="0.05" data-path="emission.countCurveMin" data-kind="num" title="范围下限" aria-label="数量曲线范围下限">' +
         '<span class="pt-life-dash">-</span>' +
@@ -17801,6 +17803,11 @@ window.addEventListener('unhandledrejection', function (event) {
          这两个字段模拟一直在读，只是界面上被藏了很久。 */
       /* 按帧填（2026-12-05 按用户要求「延迟发射输入的是帧不是秒」）。
          界面帧、模型秒，换算见 fNum 的 opts.unit。 */
+      /* 爆发 + 曲线模式时的「持续时间」要排在「延迟发射」**上面**
+         （2026-12-05 按用户要求）。这两个值一起定义发射窗口
+         `[延迟发射, 延迟发射 + 持续时间]`，先读窗口长度再读起点更顺。
+         持续模式那一行仍旧放在「每秒发射」后面（那一支下面另有一行）。 */
+      fNum('持续时间', 'emission.duration', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=burst;emission.countMode=curve' }) +
       fNum('延迟发射', 'emission.time', { step: 1, min: 0, unit: 'frames', title: '第几帧开始发射（模型内部按秒存）', when: 'emission.mode=burst', half: true }) +
       fNum('开始时间', 'emission.streamStart', { step: 1, min: 0, unit: 'frames', title: '第几帧开始发射（模型内部按秒存）', when: 'emission.mode=stream' }) +
       /* 发射数量（2026-12-05 按用户要求）：
@@ -17826,9 +17833,10 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 标签里的单位（原来的「持续时间 (秒)」「锥形角度 (°)」这些）2026-10-31 按用户
          要求全部去掉：单位是固定的，写一次就够，挂在每个标签后面只是噪声。
          数值本身没变 —— 持续时间仍是秒，几个角度仍是度。
-         2026-12-05：爆发 + 曲线模式时也要显示这一行 —— 那时它就是这个窗口的长度。
-         条件写法 `,` 是「或」：持续模式（任何数量模式）或曲线模式（任何发射方式）。 */
-      fNum('持续时间', 'emission.duration', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=stream,emission.countMode=curve' }) +
+         2026-12-05：这一行只管**持续发射**；爆发 + 曲线模式的那一份已经在
+         「延迟发射」上面单独排了一行（用户要求窗口长度放在起点之前），
+         所以这里不能再带 `countMode=curve`，否则爆发时会冒出两行重复的。 */
+      fNum('持续时间', 'emission.duration', { step: 0.1, min: 0, max: TIMELINE_MAX, when: 'emission.mode=stream' }) +
       /* 发射器形状并进「发射模式」：发射方式和发射器本来就一起决定
          「在什么时候、从哪里冒出来」，拆成两个折叠组要来回翻。
          2026-10-31 第五轮：「显示发射器形状」按用户要求跟着各自形状参数走 ——
@@ -23058,7 +23066,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.37',
+    version: '1.38',
     enter: enter,
     leave: leave,
     getState: function () {
