@@ -2782,7 +2782,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.22</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.23</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2910,7 +2910,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.22</span>
+          <span class="version">v1.23</span>
         </div>
       </div>
     </aside>
@@ -12669,9 +12669,12 @@ window.addEventListener('unhandledrejection', function (event) {
         gravity: {
           enabled: false,
           strengthMode: 'fixed',
+          /* 2026-12-05 按用户要求调默认：随机 250 ~ 500（固定仍是 500）。
+             随机区间以前是 500~800，两头发力都太猛，切到随机动不动就把粒子
+             甩出画面。 */
           strength: 500,
-          strengthMin: 500,
-          strengthMax: 800,
+          strengthMin: 250,
+          strengthMax: 500,
           angle: -90
         },
         /* 阻力（2026-11-03 第二十四轮，用户要求「增加阻力功能」）：
@@ -12679,8 +12682,10 @@ window.addEventListener('unhandledrejection', function (event) {
            用指数而不是 v -= k·v·dt，是为了让结果只跟总时长有关 ——
            播放（定步长 STEP）、拖动定位（吸到网格）、导出烘焙（自己按周期录）
            三条路的子步不一样，只有「一次性衰减」才能保证同一个时刻算出来一样。
-           k = 1 时 1 秒后速度剩 37%，k = 3 时剩 5%。 */
-        drag: { enabled: false, strength: 1 },
+           k = 1 时 1 秒后速度剩 37%，k = 2 时剩 13%，k = 3 时剩 5%。
+           2026-12-05 按用户要求把默认值从 1 调到 2：默认 1 衰减太慢，
+           勾上「阻力」几乎看不出变化，像没生效。 */
+        drag: { enabled: false, strength: 2 },
         /* 风（2026-11-03 第二十四轮，用户要求「增加风功能」）：
            和重力同一种力（加速度，px/s²），只是单独一条，方便一条当重力、
            一条当横向的风。角度 0 = 往右吹，-90 = 往下，和「重力方向」同一套约定。
@@ -12689,9 +12694,12 @@ window.addEventListener('unhandledrejection', function (event) {
         wind: {
           enabled: false,
           strengthMode: 'fixed',
+          /* 2026-12-05 按用户要求调默认：随机 150 ~ 300（固定仍是 300）。
+             和重力同一个理由 —— 原来 200~500 的下限比现在高、上限也高，
+             随机一开风力过大。 */
           strength: 300,
-          strengthMin: 200,
-          strengthMax: 500,
+          strengthMin: 150,
+          strengthMax: 300,
           angle: 0
         },
         /* 噪波（2026-11-14 第五十二轮，用户要求「噪波强度支持随机」）：
@@ -12701,12 +12709,12 @@ window.addEventListener('unhandledrejection', function (event) {
         noise: {
           enabled: false,
           strengthMode: 'fixed',
-          /* 2026-12-01 按用户要求调默认：固定 20，随机 20~40。
-             以前是固定 30 / 随机 20~80，随机范围拉开太猛，
-             一开就容易把粒子吹散。 */
-          strength: 20,
-          strengthMin: 20,
-          strengthMax: 40,
+          /* 2026-12-05 按用户要求再调默认：固定 30，随机 15~30。
+             上一版（2026-12-01）是固定 20 / 随机 20~40 —— 固定 20 偏弱、
+             随机区间整体偏高，所以这次固定往上提到 30、随机区间下移到 15~30。 */
+          strength: 30,
+          strengthMin: 15,
+          strengthMax: 30,
           scale: 100,
           speed: 1
         }
@@ -21310,7 +21318,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.22',
+    version: '1.23',
     enter: enter,
     leave: leave,
     getState: function () {
