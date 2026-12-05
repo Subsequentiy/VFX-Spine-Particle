@@ -2405,6 +2405,11 @@ body.particle-active .sidebar { display: none !important; }
 }
 /* 跟随轨道下拉：占满整格 */
 .pt-track-select { width: 100%; }
+/* 轨道卡片：空状态提示 + 节点数 */
+.pt-track-empty {
+  font-size: 10px; color: var(--dim); line-height: 1.5; margin-bottom: 7px;
+}
+.pt-track-meta { font-size: 9.5px; color: var(--dim); margin-top: 2px; }
 /* 画布进入绘制轨道模式时的光标提示 */
 .pt-stage.track-mode { cursor: crosshair; }
 .pt-stage.track-mode.track-editing { cursor: grabbing; }
@@ -2804,7 +2809,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.25</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.26</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2932,7 +2937,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.25</span>
+          <span class="version">v1.26</span>
         </div>
       </div>
     </aside>
@@ -3230,6 +3235,22 @@ body.particle-active .sidebar { display: none !important; }
               title="把全部粒子系统的参数存成一个 .vfxproj.json 文件。不含贴图像素，只记文件名；下次导入后把同名图片拖回来即可还原">导出数据</button>
           </div>
         </div>
+      </div>
+      <!-- 轨道（2026-12-05 按用户要求新增，放在「对象属性」上面）。
+           它管的是「画布上那条路径」——和具体某个粒子系统无关（多条系统可以
+           共用一条轨道），所以不属于「对象属性」（那只管当前系统），
+           也不属于「影响器」（那是逐帧加在粒子上的力）。
+           单独一张卡片，默认展开：没有轨道时这一块就是入口，
+           收起来用户找不到「新建」。 -->
+      <div class="pt-card" id="pt-track-card">
+        <details class="pt-group" id="pt-track-group" open>
+          <summary class="pt-group-head">
+            <span class="pt-group-title">轨道</span>
+          </summary>
+          <div class="pt-fold-body">
+            <div class="pt-fields" id="pt-track-fields"></div>
+          </div>
+        </details>
       </div>
       <!-- 「对象属性」固定在右栏最上面，和下面的折叠组一起滚动。
            2026-11-03 第二十六轮：外壳换成 <details>、标题行换成 <summary>，
@@ -12599,14 +12620,15 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   /* 全局轨道表。放在系统之外 —— 多条系统可以跟同一条轨道（参考图的下拉就是
-     这个意思），这也是把轨道写进工程文件顶层而不是每个系统各存一份的原因。 */
+     这个意思），这也是把轨道写进工程文件顶层而不是每个系统各存一份的原因。
+     默认**一条都没有**（2026-12-05 按用户要求）：轨道是用户自己画出来的东西，
+     凭空塞一条「轨道 1」既占地方又让人以为已经建好了。要画先点「新建轨道」。 */
   var tracks = [];
   var trackSeq = 0;
 
-  function ensureTracks() {
-    if (!tracks.length) tracks = [newTrack(trackSeq++)];
-    return tracks;
-  }
+  /* 以前这里有个 ensureTracks()，会在「一条都没有」时自动补一条默认轨道。
+     现在默认就是空的，这个函数没有存在的意义了 —— 但它被 init 调用过，
+     留着会让「默认空」立刻失效，所以整段删掉。 */
 
   function trackById(id) {
     for (var i = 0; i < tracks.length; i++) if (tracks[i].id === id) return tracks[i];
@@ -12916,7 +12938,7 @@ window.addEventListener('unhandledrejection', function (event) {
            粒子带都靠它。字段与参考图一一对应：
              mode            跟随模式（目前只有「跟随轨道」，留字段便于以后扩）
              trackId         跟哪条轨道（空 = 第一条）
-             angleMode       发射器角度模式：fixed 固定角度 / tangent 沿轨道切线
+             angleMode       发射器角度模式：fixed 固定角度 / tangent 跟随移动方向
              progressCurve   移动进度曲线（0→1 的映射，决定快慢节奏）
              duration        移动时长（秒，走完一圈的时间）
              space           world 世界空间 / local 局部空间
@@ -13204,7 +13226,14 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   /* 时间轴至少要多长：发射结束时刻 + 最长生命，保证粒子能在时长内全部消失。
-     首尾循环时不用管「消失」——活过周期末尾的粒子会绕回开头，所以时长就是周期。 */
+     首尾循环时不用管「消失」——活过周期末尾的粒子会绕回开头，所以时长就是周期。
+
+     发射器跟随（2026-12-05 按用户要求）：发射器沿轨道走完一趟要「移动时长」，
+     最晚出生的那颗粒子在那一刻才出现，再活 maxLife 才消失 ——
+     所以时间轴必须盖住 `移动时长 + 最长生命`，否则轨道后半段根本播不到
+     （时间轴到点就绕回或停住，粒子在轨道中段就没了）。
+     取 `max(发射结束时刻, 移动时长)`：爆发模式发射结束时刻通常很小，
+     这时时长由「移动时长」接手；持续发射如果比移动时长还长，就用发射的那个。 */
   function naturalDuration(s) {
     s = s || sys();
     if (s.emission.mode === 'stream' && s.emission.seamless) return loopPeriod(s);
@@ -13212,6 +13241,13 @@ window.addEventListener('unhandledrejection', function (event) {
     var end = e.mode === 'burst'
       ? Math.max(0, Number(e.time) || 0)
       : Math.max(0, Number(e.streamStart) || 0) + Math.max(0, Number(e.duration) || 0);
+    /* 只在跟随真的生效时才算（有轨道 + 已开启）：
+       没轨道时跟随是空转，不该因为它把时间轴拉长。 */
+    var f = s.modifiers && s.modifiers.follow;
+    if (f && followActive(s.modifiers)) {
+      var fd = Number(f.duration);
+      if (isFinite(fd) && fd > 0) end = Math.max(end, fd);
+    }
     return Math.max(TIMELINE_MIN, Math.min(timelineCap(), Math.ceil((end + maxLife(s)) * 10 - 1e-9) / 10));
   }
 
@@ -13580,16 +13616,29 @@ window.addEventListener('unhandledrejection', function (event) {
     return { x: lx, y: ly, ang: pt.ang };
   }
 
-  /* 跟随开了「沿轨道切线」时的发射方向：轨道那一点的切向角。
+  /* 跟随开了「跟随移动方向」时的发射方向：轨道那一点的切向角。
      注意切线是世界坐标下的方向，系统旋转时要一起转，否则系统一转、
      粒子飞的方向就和轨道对不上。 */
+  /* 跟随开了「跟随移动方向」时的发射方向。
+     含义（2026-12-05 按用户要求改，原来叫「沿轨道切线」）：
+     发射器**往哪个方向继续走**，粒子就往哪个方向飞。所以它是轨道在那一点的
+     切向角，再叠两层：
+       · 系统旋转 —— 轨道用世界坐标，系统一转，世界里的「前进方向」在系统
+         局部坐标里也要跟着转；
+       · 移动方向反向时再翻 180° —— 反向走的时候「前进」是反着来的，
+         不翻的话粒子会朝发射器屁股后面飞。
+     固定角度模式返回 null，调用方就用原来那条发射方向。 */
   function followAngleAt(t) {
     var s = sys();
     var f = s.modifiers ? s.modifiers.follow : null;
     var pt = followPointAt(t);
     if (!pt || !f) return null;
     if (String(f.angleMode || 'fixed') !== 'tangent') return null;
-    return pt.ang + (Number(s.rotation) || 0);
+    var ang = pt.ang + (Number(s.rotation) || 0);
+    /* 进度曲线的斜率可能为负（往回走的那一段），方向只在「整体走向」上取反，
+       不跟着局部斜率翻转 —— 否则曲线一回头，粒子就突然掉头 180°。 */
+    if (Number(f.direction) === -1) ang += 180;
+    return ang;
   }
 
   function pickImage(rng) {
@@ -13676,7 +13725,7 @@ window.addEventListener('unhandledrejection', function (event) {
        形状采样出来的那点偏移（圆环/矩形/锥形）照旧叠加上去，所以一个
        沿轨道移动的环形发射器也能用。emitter.x / y 此时不参与定位 ——
        那是「没有轨道时的固定位置」，两套互不混用，免得数字互相干扰。
-       角度模式为「沿轨道切线」时，发射方向也跟着轨道走向。 */
+       角度模式为「跟随移动方向」时，发射方向也跟着轨道走向。 */
     var fo = followPointAt(sim.t);
     var emitX = fo ? fo.x : em.x;
     var emitY = fo ? fo.y : em.y;
@@ -14484,16 +14533,48 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
-  /* 轨道管理条：新建 / 重命名 / 删除 / 绘制开关。放在下拉下面一整行 ——
-     「跟随轨道」只能选已有的，造轨道得先能画，入口就摆在一起。 */
-  function fTrackManage(when) {
-    return '<div class="pt-track-bar"' + (when ? ' data-when="' + when + '"' : '') + '>' +
+  /* 轨道管理条：新建 / 重命名 / 删除 / 绘制开关。
+     2026-12-05 按用户要求从「影响器 → 发射器跟随」里**分离出来**，
+     独立成右栏最上面那张「轨道」卡片 —— 轨道属于画布场景，不属于某个系统。 */
+  function fTrackBar() {
+    return '<div class="pt-track-bar">' +
       '<button class="pt-track-btn" type="button" data-track-add="1" title="新建一条轨道">＋ 新建</button>' +
       '<button class="pt-track-btn" type="button" data-track-rename="1" title="给当前轨道改名">改名</button>' +
       '<button class="pt-track-btn" type="button" data-track-del="1" title="删除当前轨道">删除</button>' +
+      '</div>' +
+      '<div class="pt-track-bar">' +
       '<button class="pt-track-btn pt-track-draw" type="button" data-track-draw="1"' +
         ' title="在画布上绘制 / 编辑当前轨道：拖节点移动，双击空白加点，双击节点删除，拖蓝色小点改曲率">绘制轨道</button>' +
       '</div>';
+  }
+
+  /* 轨道卡片的内容：没有轨道时只有一行提示 + 新建按钮；
+     有轨道时是「当前轨道」下拉 + 管理条 + 节点数。 */
+  function renderTrackPanel() {
+    var box = $('pt-track-fields');
+    if (!box) return;
+    if (!tracks.length) {
+      /* 空状态：只留「新建」（改名 / 删除 / 绘制都无从谈起），外加一句提示 */
+      box.innerHTML = '<div class="pt-track-empty">还没有轨道。点「＋ 新建」画一条，' +
+        '再到「影响器 → 发射器跟随」里选它。</div>' +
+        '<div class="pt-track-bar">' +
+          '<button class="pt-track-btn" type="button" data-track-add="1" title="新建一条轨道">＋ 新建</button>' +
+        '</div>';
+      return;
+    }
+    var tr = trackById(trackSel) || tracks[0];
+    trackSel = tr.id;
+    var opts = tracks.map(function (t) {
+      return '<option value="' + t.id + '"' + (t.id === tr.id ? ' selected' : '') + '>' +
+        escapeHtml(t.name) + '</option>';
+    }).join('');
+    box.innerHTML =
+      '<div class="pt-field">' +
+        '<span class="pt-label">当前轨道</span>' +
+        '<select class="pt-select pt-track-select" data-track-pick aria-label="当前轨道">' + opts + '</select>' +
+      '</div>' +
+      fTrackBar() +
+      '<div class="pt-track-meta">' + (tr.nodes || []).length + ' 个节点</div>';
   }
 
   /* 移动进度曲线（发射器跟随）：一条 0→1 的映射曲线。
@@ -14612,15 +14693,15 @@ window.addEventListener('unhandledrejection', function (event) {
   function deleteTrack() {
     var t = trackById(trackSel) || tracks[0];
     if (!t) return;
-    /* 至少留一条：跟随功能、以及「新建」之后的默认指向都依赖它存在 */
-    if (tracks.length <= 1) { status('至少要留一条轨道', 2000, true); return; }
+    /* 允许删到一条不剩（2026-12-05 按用户要求「默认就应该一条也没有」）：
+       删空之后画布上没有轨道、跟随自动失效，要画再去「新建」。 */
     var idx = tracks.indexOf(t);
     tracks.splice(idx, 1);
-    trackSel = tracks[Math.min(idx, tracks.length - 1)].id;
-    /* 所有指向它 / 指向空白的系统都改成指向剩下的第一条 */
+    trackSel = tracks.length ? tracks[Math.min(idx, tracks.length - 1)].id : '';
+    /* 所有指向它的系统都清空 —— 留一个指向不存在轨道的 id 没有意义 */
     systems.forEach(function (s) {
       var f = s.modifiers && s.modifiers.follow;
-      if (f && (!f.trackId || !trackById(f.trackId))) f.trackId = tracks[0].id;
+      if (f && f.trackId === t.id) f.trackId = '';
     });
     buildPanels();
     syncControls();
@@ -14651,11 +14732,17 @@ window.addEventListener('unhandledrejection', function (event) {
     var f = sys().modifiers && sys().modifiers.follow;
     /* 跟随轨道下拉：条目跟着 tracks 变，重建面板时已生成好；
        这里只负责把值对齐（撤销 / 删轨道之后可能指向不存在的 id）。 */
-    var sel = dom.right.querySelector('.pt-track-select');
+    var sel = dom.right.querySelector('.pt-track-select[data-path]');
     if (sel && f) {
       var want = f.trackId && trackById(f.trackId) ? f.trackId : (tracks[0] ? tracks[0].id : '');
       if (want && sel.value !== want) sel.value = want;
     }
+    /* 轨道卡片里的「当前轨道」下拉 + 节点数 */
+    var pick = dom.right.querySelector('[data-track-pick]');
+    if (pick && trackSel) pick.value = trackSel;
+    var meta = dom.right.querySelector('.pt-track-meta');
+    var tr = trackById(trackSel);
+    if (meta && tr) meta.textContent = (tr.nodes || []).length + ' 个节点';
     var btn = dom.right.querySelector('[data-track-draw]');
     if (btn) btn.classList.toggle('is-on', trackEditOn);
     syncFollowCurve();
@@ -17359,11 +17446,13 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
          而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
-      fCheck('发射器跟随（Emitter Follow）', 'modifiers.follow.enabled', null, null, { head: true }) +
+      fCheck('发射器跟随', 'modifiers.follow.enabled', null, null, { head: true }) +
       fSeg('跟随模式', 'modifiers.follow.mode', [['track', '跟随轨道']], 'modifiers.follow.enabled=true') +
       fTrackSelect('跟随轨道', 'modifiers.follow.trackId', 'modifiers.follow.enabled=true') +
-      fTrackManage('modifiers.follow.enabled=true') +
-      fSeg('发射器角度模式', 'modifiers.follow.angleMode', [['fixed', '固定角度'], ['tangent', '沿轨道切线']], 'modifiers.follow.enabled=true') +
+      /* 轨道的「新建 / 改名 / 删除 / 绘制」不在这里 —— 2026-12-05 按用户要求
+         独立成右栏最上面的「轨道」卡片（见 renderTrackPanel / HTML 里的
+         #pt-track-card）。这一块只说「跟哪条」。 */
+      fSeg('发射器角度模式', 'modifiers.follow.angleMode', [['fixed', '固定角度'], ['tangent', '跟随移动方向']], 'modifiers.follow.enabled=true') +
       /* 移动进度曲线：0→1 的映射，决定发射器「快慢节奏」。
          复用生命曲线那套 canvas（单曲线，绿色），见 drawLifeCanvas 里 follow 那一支。 */
       fFollowCurve() +
@@ -17385,6 +17474,8 @@ window.addEventListener('unhandledrejection', function (event) {
     imagesSig = null;
     var addImg = $('pt-add-img');
     if (addImg) addImg.addEventListener('click', function () { dom.imgInput.click(); });
+    /* 轨道卡片是独立的一块（不在 dom.panels 里），单独渲染 */
+    renderTrackPanel();
     /* 曲线 canvas 是**逐个直接绑**事件的（不是委托），面板整块重建之后
        旧的监听跟着旧节点一起没了 —— 不重挂的话，切系统 / 导入工程 / 新建轨道
        之后曲线就再也拖不动。buildPanels 在 init 里也走这条路，所以首次绑定
@@ -18423,22 +18514,21 @@ window.addEventListener('unhandledrejection', function (event) {
     var ci = Number(data.current);
     if (isFinite(ci) && ci >= 0 && ci < systems.length) current = Math.floor(ci);
 
-    /* 轨道一起恢复（2026-12-05）。老工程没有 tracks 字段 → 给一条默认轨道，
-       跟随开着但没有轨道的系统仍然有个能用的路径，不会画成空白。
-       恢复后把「指向不存在的轨道」统一改指第一条。 */
+    /* 轨道一起恢复（2026-12-05）。老工程没有 tracks 字段 → 保持空表，
+       不凭空造一条：没有轨道时「跟随」自然不生效，界面上提示去新建。 */
     var srcTracks = Array.isArray(data.tracks) ? data.tracks : [];
     var builtTracks = [];
     srcTracks.forEach(function (t) {
       var clean = sanitizeTrack(t);
       if (clean) builtTracks.push(clean);
     });
-    tracks = builtTracks.length ? builtTracks : [newTrack(trackSeq++)];
-    trackSel = tracks[0].id;
+    tracks = builtTracks;
+    trackSel = tracks.length ? tracks[0].id : '';
     trackNodeSel = -1;
     trackEditOn = false;
     systems.forEach(function (s) {
       var f = s.modifiers && s.modifiers.follow;
-      if (f && (!f.trackId || !trackById(f.trackId))) f.trackId = tracks[0].id;
+      if (f && f.trackId && !trackById(f.trackId)) f.trackId = '';
     });
 
     if (data.animNames && typeof data.animNames === 'object') {
@@ -21526,6 +21616,16 @@ window.addEventListener('unhandledrejection', function (event) {
       onSegClick(event);
     });
     dom.right.addEventListener('change', onLifePresetChange);
+    /* 「当前轨道」下拉（轨道卡片里）：切换正在编辑 / 绘制的轨道。
+       它只改 trackSel（纯视图状态），不写模型、不进历史。 */
+    dom.right.addEventListener('change', function (event) {
+      var el = event.target;
+      if (!el || !el.closest || !el.closest('[data-track-pick]')) return;
+      trackSel = el.value;
+      trackNodeSel = -1;
+      syncTrackUI();
+      draw();
+    });
     /* 贴图折叠标题行带 role="button" tabindex="0"，键盘也要能开合 */
     dom.right.addEventListener('keydown', function (event) {
       if (!event.target.closest || !event.target.closest('#pt-imgs-head')) return;
@@ -21605,10 +21705,8 @@ window.addEventListener('unhandledrejection', function (event) {
   function init() {
     dom.view = $('particle-view');
     if (!dom.view) return;
-    /* 轨道表先备好（2026-12-05）：建一条默认轨道并选中它，
-       后面 buildPanels 里的「跟随轨道」下拉、画布上的轨道绘制都指着它。 */
-    ensureTracks();
-    trackSel = tracks[0].id;
+    /* 轨道默认一条也没有（2026-12-05 按用户要求）：不预建、trackSel 留空，
+       用户在「轨道」面板里点「＋新建」才出现第一条。 */
     dom.list = $('pt-list');
     dom.props = $('pt-props');
     dom.right = $('pt-right');
@@ -21742,15 +21840,15 @@ window.addEventListener('unhandledrejection', function (event) {
     };
     imagesSig = null;
     spriteCacheReset();
-    /* 轨道跟着快照一起回来（2026-12-05）。恢复后把失效的 trackId 归到第一条，
-       否则撤销一次就会留下一个指向「已经不存在」的轨道。 */
-    if (snap.tracks && snap.tracks.length) {
+    /* 轨道跟着快照一起回来（2026-12-05）。允许恢复成空表 —— 用户可能是
+       先删光了轨道才做别的操作，撤销回去就该是空的。 */
+    if (snap.tracks) {
       tracks = clone(snap.tracks);
-      if (!trackById(trackSel)) trackSel = tracks[0].id;
+      if (trackSel && !trackById(trackSel)) trackSel = tracks.length ? tracks[0].id : '';
       trackNodeSel = -1;
       systems.forEach(function (s) {
         var f = s.modifiers && s.modifiers.follow;
-        if (f && (!f.trackId || !trackById(f.trackId))) f.trackId = tracks[0].id;
+        if (f && f.trackId && !trackById(f.trackId)) f.trackId = '';
       });
     }
     /* 动画名跟着快照一起回来（2026-11-12 起可双击改，要能 Ctrl+Z 撤销） */
@@ -22210,7 +22308,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.25',
+    version: '1.26',
     enter: enter,
     leave: leave,
     getState: function () {
