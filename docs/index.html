@@ -2421,13 +2421,12 @@ body.particle-active .sidebar { display: none !important; }
 #pt-right .pt-field.pt-mode-field > .pt-seg { width: 100%; }
 /* 轨道卡片：空状态提示 + 节点数（「N 个节点」那一行 2026-12-05 已按用户要求删除，
    相关样式保留一小段给将来可能的补充信息用，实际已无引用）。 */
-/* 移动进度曲线的标题（2026-12-05 按用户要求改成常驻展开 + 文字靠左）：
-   不再是可点折叠的开关 —— 文字单独一行、左对齐，下面是曲线本体。
-   原来那套 `.pt-follow-caret` / `.is-open` / canvas 默认 display:none 的
-   折叠样式一并删掉，曲线直接显示。 */
-.pt-follow-curve .pt-follow-curve-head {
-  display: block; text-align: left;
-}
+/* 移动进度曲线（2026-12-05 按用户要求补齐成和「生命周期内缩放」一样的完整控件）：
+   标题左对齐；下面是「范围 / 预设+插值+复制粘贴 / 曲线 / 选点行」。
+   曲线画布比生命曲线那几条更高一点 —— 它单独占一块，加高后斜线的走向
+   和手柄位置看得更清楚（用户反馈过「啥也不显示」，实际是太矮看不出来）。 */
+.pt-follow-curve .pt-life-head { display: block; text-align: left; }
+.pt-follow-curve .pt-curve { height: 104px; }
 /* 画布进入绘制轨道模式时的光标提示 */
 .pt-stage.track-mode { cursor: crosshair; }
 .pt-stage.track-mode.track-editing { cursor: grabbing; }
@@ -2885,7 +2884,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.34</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.35</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3013,7 +3012,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.34</span>
+          <span class="version">v1.35</span>
         </div>
       </div>
     </aside>
@@ -12877,8 +12876,10 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 跟随的进度：0→1。按「移动时长」走一圈，时间轴比时长长就自动重来
      （取小数部分是循环），而不是走到终点就停在那里。
      顺序：线性时间 → 加「偏移起始点」→ 按「移动方向」可能取反 →
-     过一遍「移动进度曲线」（0→1 的映射，决定快慢节奏）。
-     参考图里那条默认斜线就是恒等映射，接上曲线之前行为是匀速。 */
+     过一遍「移动进度曲线」。
+     曲线上的点是**绝对数值**（纵轴刻度由「范围」决定），所以这里要按
+     范围归一化回 0~1 再夹住 —— 和生命曲线那套 lifeValue + 范围的做法一致。
+     插值方式跟着 curveInterp（线性 / 贝塞尔）。 */
   function followProgress(f, t) {
     var dur = Number(f.duration);
     if (!isFinite(dur) || dur <= 0) dur = 2;
@@ -12888,7 +12889,14 @@ window.addEventListener('unhandledrejection', function (event) {
     u = u - Math.floor(u);                       /* 取小数部分 = 自动循环 */
     if (Number(f.direction) === -1) u = 1 - u;   /* 反向（终点 → 起点） */
     if (f.progressCurve && f.progressCurve.length >= 2) {
-      u = clamp(curveAt(f.progressCurve, u, 'bezier'), 0, 1);
+      var lo = Number(f.curveMin), hi = Number(f.curveMax);
+      if (!isFinite(lo)) lo = 0;
+      if (!isFinite(hi)) hi = 1;
+      if (hi === lo) hi = lo + 1;                 /* 退化范围别除零 */
+      if (hi < lo) { var tmp = lo; lo = hi; hi = tmp; }
+      var mode = f.curveInterp === 'linear' ? 'linear' : 'bezier';
+      var v = curveAt(f.progressCurve, u, mode);
+      u = clamp((v - lo) / (hi - lo), 0, 1);
     }
     return u;
   }
@@ -13084,6 +13092,11 @@ window.addEventListener('unhandledrejection', function (event) {
           trackId: '',
           angleMode: 'fixed',
           progressCurve: [[0, 0], [1, 1]],
+          /* 曲线纵轴范围（2026-12-05 按用户要求补「范围」那一行）：
+             默认 0~1；调大能让进度「冲过头再回落」。 */
+          curveMin: 0,
+          curveMax: 1,
+          curveInterp: 'bezier',
           duration: 2,
           space: 'world',
           direction: 1,
@@ -14355,6 +14368,21 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function curveInterp(cfg) { return cfg && cfg.interp === 'bezier' ? 'bezier' : 'linear'; }
 
+  /* 进度曲线的包装对象是**每次现做**的（见 lifeCfg('follow')），所以对它的
+     写入（interp / curve / min / max）不会自动回到模型。共享的那几个处理器
+     （插值切换 / 套预设 / 粘贴 / 重置）改完都调一次这里，把改动落回
+     modifiers.follow。其它通道走的是模型里的真对象，这里是空操作。
+     （2026-12-05 加「移动进度曲线的完整控件」时补） */
+  function commitCurveCfg(key, cfg) {
+    if (key !== 'follow' || !cfg) return;
+    var f = sys().modifiers && sys().modifiers.follow;
+    if (!f) return;
+    if (Array.isArray(cfg.curve)) f.progressCurve = cfg.curve;
+    f.curveInterp = curveInterp(cfg);
+    if (isFinite(Number(cfg.min))) f.curveMin = Number(cfg.min);
+    if (isFinite(Number(cfg.max))) f.curveMax = Number(cfg.max);
+  }
+
   /* 取某一块生命期配置里某条曲线的值。插值方式是这块配置自己的
      （model: life.<key>.interp，界面就是那颗「线性 / 贝塞尔」）。 */
   function lifeCurveAt(cfg, field, u) {
@@ -14738,9 +14766,19 @@ window.addEventListener('unhandledrejection', function (event) {
     var opts = tracks.map(function (t) {
       return '<option value="' + t.id + '">' + escapeHtml(t.name) + '</option>';
     }).join('');
+    /* 一条轨道都没有时这个下拉**不可选**（2026-12-05 按用户要求）：
+       没有轨道可跟，下拉里空着只会让人以为能点开挑一个。
+       同时给提示说清楚先去上面「轨道」卡片新建。 */
+    var empty = !tracks.length;
+    if (empty) {
+      opts = '<option value="">（还没有轨道）</option>';
+    }
     return '<div class="pt-field pt-val-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
-      '<span class="pt-inline"><select class="pt-select pt-track-select" data-path="' + path + '" data-kind="str" aria-label="' + label + '">' +
+      '<span class="pt-inline"><select class="pt-select pt-track-select" data-path="' + path + '" data-kind="str"' +
+      (empty ? ' disabled' : '') +
+      ' aria-label="' + label + '"' +
+      (empty ? ' title="还没有轨道：先在「轨道」卡片里点「＋ 新建」画一条"' : '') + '>' +
       opts + '</select></span>' +
       '</div>';
   }
@@ -14807,25 +14845,52 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
-  /* 移动进度曲线（发射器跟随）：一条 0→1 的映射曲线。
-     和生命曲线共用 canvas 那套绘制 / 拖拽（`data-curve` 上多一个 key `follow`），
-     但数据存在 modifiers.follow.progressCurve，值域固定 0~1（不显示「范围」行），
-     因为进度本来就是归一化的。
-
-     2026-12-05 按用户要求：
-     · 标题文案去掉括号里的「（0→1）」
-     · **曲线常驻展开**，没有折叠开关了（原来那套「点标题展开 / 收起」已删）
-     · 标题文字**靠左**对齐（`.pt-life-head` 默认是 space-between，
-       文字会被推到最右边 —— 这一块没有右侧控件，看着很怪） */
+  /* 移动进度曲线（发射器跟随）：一条映射曲线，决定发射器沿轨道走的快慢节奏。
+     2026-12-05 按用户要求「参考生命周期内缩放的曲线」补齐了整行控件：
+       · 范围（下限 / 上限）+ 重置
+       · 预设下拉 + 线性 / 贝塞尔 + 复制 / 粘贴
+       · 曲线画布
+       · 选点行（选中后可以手填位置 / 数值）
+     数据仍存在 `modifiers.follow.progressCurve`，默认值域 0~1；
+     「范围」让它能超出 1（比如做出「冲过头再回落」的进度）。
+     复用生命曲线那一整套机制：`lifeCfg('follow')` 把它包装成曲线认识的形状。 */
   function fFollowCurve() {
+    var key = 'follow';
     return '<div class="pt-life pt-follow-curve" data-when="modifiers.follow.enabled=true">' +
-      '<div class="pt-follow-curve-head">' +
-        '<span class="pt-life-name">移动进度曲线</span>' +
-      '</div>' +
+      '<div class="pt-life-head"><span class="pt-life-name">移动进度曲线</span></div>' +
+      /* 范围行：和生命曲线同一套（下限 / 上限 / 重置） */
+      '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
+        '<input class="pt-num" type="number" step="0.05" data-path="modifiers.follow.curveMin" data-kind="num" title="范围下限" aria-label="进度曲线范围下限">' +
+        '<span class="pt-life-dash">-</span>' +
+        '<input class="pt-num" type="number" step="0.05" data-path="modifiers.follow.curveMax" data-kind="num" title="范围上限" aria-label="进度曲线范围上限">' +
+        /* 这颗按钮同时带 data-life-reset：click 委托是按 [data-life-reset]
+           分流到 onLifeReset 的，只写 data-follow-range-reset 的话
+           压根走不到那个函数（实测「点了没反应」）。进了 onLifeReset 之后
+           第一支就按 data-follow-range-reset 把它和「重置整条曲线」区分开。 */
+        '<button class="pt-life-reset" type="button" data-life-reset="follow" data-follow-range-reset="1" title="范围恢复 0 ~ 1">&#8635;</button></div>' +
+      /* 预设 + 线性/贝塞尔 + 复制/粘贴 */
+      '<div class="pt-life-preset-row"><span class="pt-life-range-label">预设</span>' +
+        '<span class="pt-life-preset-main">' +
+        '<select class="pt-select pt-life-preset" data-follow-preset aria-label="进度曲线预设">' +
+          followPresetOptions() + '</select>' +
+        fInterp(key) +
+        fLifeTools(key) +
+        '</span></div>' +
       '<canvas class="pt-curve" data-curve="follow"' +
         ' title="决定发射器沿轨道走的快慢节奏：左下 = 起点、右上 = 终点。' +
         '拖动点改位置；双击空白处加点；选中一个点后拖动它两侧的蓝色小圆点改切线角度"></canvas>' +
+      fLifePoint(key) +
       '</div>';
+  }
+
+  /* 进度曲线的预设：和生命曲线共用同一张归一化表（见 presetTable），
+     只是按进度语义起名。 */
+  function followPresetOptions() {
+    return '<option value="custom">自定义</option>' +
+      '<option value="linear">匀速</option>' +
+      '<option value="easeInOut">缓入缓出</option>' +
+      '<option value="bell">钟形</option>' +
+      '<option value="wave1">波纹</option>';
   }
 
   /* 进度曲线的工具行：照参考图做成「节点数 + ＋节点」。
@@ -16047,7 +16112,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function syncInterpButtons() {
-    ['speed', 'scale', 'spin', 'opacity'].forEach(syncInterp);
+    ['speed', 'scale', 'spin', 'opacity', 'follow'].forEach(syncInterp);
   }
 
   /* 选中曲线上的点之后出现的一行：可以直接手填时间和数值。
@@ -16126,7 +16191,9 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function lifeCfg(key) {
     /* 进度曲线（发射器跟随）借用同一套 canvas 机制：把它的数据包装成
-       生命曲线那边认识的形状（curve + min/max + on）。值域固定 0~1，
+       生命曲线那边认识的形状（curve + min/max + on + interp）。
+       值域从 modifiers.follow.curveMin / curveMax 读（默认 0~1），
+       所以「范围」那一行改了之后，画布纵轴刻度会跟着变（和生命曲线一致）。
        永远 on —— 它没有开关，关掉这门功能时整块面板都被藏起来了。 */
     if (key === 'follow') {
       var f = sys().modifiers && sys().modifiers.follow;
@@ -16134,11 +16201,14 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!Array.isArray(f.progressCurve) || f.progressCurve.length < 2) {
         f.progressCurve = [[0, 0], [1, 1]];
       }
+      var lo = Number(f.curveMin), hi = Number(f.curveMax);
+      if (!isFinite(lo)) lo = 0;
+      if (!isFinite(hi)) hi = 1;
       return {
         on: true,
-        min: 0,
-        max: 1,
-        interp: 'bezier',
+        min: lo,
+        max: hi,
+        interp: f.curveInterp === 'linear' ? 'linear' : 'bezier',
         curve: f.progressCurve,
         __follow: true
       };
@@ -16160,7 +16230,12 @@ window.addEventListener('unhandledrejection', function (event) {
   function lifeCanvasSize(canvas) {
     var cw = Math.round(canvas.clientWidth || 0);
     if (cw < 40) return null;
-    var ch = 88;
+    /* 高度以 CSS 为准（2026-12-05）：以前写死 88，而进度曲线那块按用户要求
+       加高到 104px 了 —— 写死的话 CSS 改了也白搭，画布还是 88 高、
+       上下留白，看着像没画满。这里读实际高度，非进度曲线仍是 88（CSS 里那条
+       规则没动），行为不变。 */
+    var ch = Math.round(canvas.clientHeight || 0);
+    if (ch < 40) ch = 88;
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     var bw = Math.round(cw * dpr);
     var bh = Math.round(ch * dpr);
@@ -16426,6 +16501,14 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function setLifePreset(key, value) {
+    /* 进度曲线用的是自己的下拉（data-follow-preset），选择项也只有
+       custom / linear / easeInOut / bell / wave1 这几项，
+       映射不到的就落回「自定义」。 */
+    if (key === 'follow') {
+      var fsel = dom.right.querySelector('select[data-follow-preset]');
+      if (fsel) fsel.value = fsel.querySelector('option[value="' + value + '"]') ? value : 'custom';
+      return;
+    }
     var sel = dom.right.querySelector('select[data-life-preset="' + key + '"]');
     if (sel) sel.value = value;
   }
@@ -16561,6 +16644,7 @@ window.addEventListener('unhandledrejection', function (event) {
     curveFields(key).forEach(function (f) {
       cfg[f] = src.map(function (p) { return [p[0], p[1]]; });
     });
+    commitCurveCfg(key, cfg);
     setLifePreset(key, preset);
     drawLifeCanvases();
     scheduleResim();
@@ -16802,6 +16886,7 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 插值方式一起搬过来：贝塞尔贴到「线性」通道上如果不改插值，点是对的、
          线还是折线（见 onCurveCopy）。 */
     cfg.interp = curveClip.interp === 'bezier' ? 'bezier' : 'linear';
+    commitCurveCfg(key, cfg);
     clearLifeSel(key);
     setLifePreset(key, matchLifePreset(key, cfg));
     syncInterp(key);
@@ -16976,6 +17061,7 @@ window.addEventListener('unhandledrejection', function (event) {
     var mode = btn.getAttribute('data-interp-val') === 'bezier' ? 'bezier' : 'linear';
     if (curveInterp(cfg) === mode) return;
     cfg.interp = mode;
+    commitCurveCfg(key, cfg);
     setLifePreset(key, matchLifePreset(key, cfg));
     syncInterp(key);
     drawLifeCanvases();
@@ -16987,6 +17073,18 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function onLifePresetChange(event) {
+    /* 进度曲线用自己的下拉（data-follow-preset），其余通道用 data-life-preset */
+    var fsel = event.target.closest ? event.target.closest('[data-follow-preset]') : null;
+    if (fsel) {
+      var fpreset = fsel.value;
+      if (fpreset === 'custom') {
+        setLifePreset('follow', matchLifePreset('follow', lifeCfg('follow')));
+        return;
+      }
+      applyLifePreset('follow', fpreset);
+      if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      return;
+    }
     var sel = event.target.closest ? event.target.closest('[data-life-preset]') : null;
     if (!sel) return;
     var key = sel.getAttribute('data-life-preset');
@@ -17001,6 +17099,21 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function onLifeReset(event) {
+    /* 进度曲线的「范围重置」（2026-12-05）：把 curveMin / curveMax 拨回 0~1。
+       它和下面那些「重置整条曲线」的按钮不是一回事，所以单独一支早点返回。 */
+    var rbtn = event.target.closest ? event.target.closest('[data-follow-range-reset]') : null;
+    if (rbtn) {
+      var fg = sys().modifiers && sys().modifiers.follow;
+      if (!fg) return;
+      fg.curveMin = 0;
+      fg.curveMax = 1;
+      syncControls();
+      drawLifeCanvases();
+      scheduleResim();
+      draw();
+      if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      return;
+    }
     var btn = event.target.closest ? event.target.closest('[data-life-reset]') : null;
     if (!btn) return;
     var key = btn.getAttribute('data-life-reset');
@@ -17025,6 +17138,7 @@ window.addEventListener('unhandledrejection', function (event) {
       return;
     }
     curveFields(key).forEach(function (f) { cfg[f] = [[0, 1], [1, 1]]; });
+    commitCurveCfg(key, cfg);
     setLifePreset(key, 'custom');
     drawLifeCanvases();
     scheduleResim();
@@ -22681,7 +22795,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.34',
+    version: '1.35',
     enter: enter,
     leave: leave,
     getState: function () {
