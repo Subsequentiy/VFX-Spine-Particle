@@ -2636,15 +2636,18 @@ body.particle-active .sidebar { display: none !important; }
    摊满整行，看起来和原来那张整行卡一样，不会出现「一张图只占半行」的怪样子。 */
 .pt-imgs {
   display: grid; gap: 5px; margin-bottom: 7px;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(196px, 1fr));
 }
 /* 贴图卡片（2026-12-05 改两行布局）：第一行缩略图 + 文件名 + 移除，
    第二行放「占比」和「轴心 X / Y」。原来是一行 flex，加不下轴心。 */
+/* 贴图卡片（2026-12-05 第三次调版）：文件名在左、控件块在右，控件块内
+   「占用比」在上、「轴心」在下两行 —— 用户要求把这两组挪到卡片右侧那块
+   空白里，并按上下排。缩略图和文件名都竖向居中，和右侧两行对齐。 */
 .pt-img {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) 18px;
+  grid-template-columns: 26px minmax(0, 1fr) auto 16px;
   grid-template-rows: auto auto;
-  gap: 3px 5px;
+  gap: 2px 5px;
   align-items: center;
   min-width: 0;
   padding: 4px 5px;
@@ -2659,8 +2662,7 @@ body.particle-active .sidebar { display: none !important; }
   width: 100%; height: 100%; object-fit: contain;
   background: #000; border-radius: 4px; display: block;
 }
-/* 轴心小点：叠在缩略图上，标出「贴图哪个位置对齐粒子坐标」。
-   居中时（默认）就压在正中，非居中时跟着 left/top 走。 */
+/* 轴心小点：叠在缩略图上，标出「贴图哪个位置对齐粒子坐标」。 */
 .pt-img-pivot-dot {
   position: absolute; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px;
   border-radius: 50%; background: #8b6cff;
@@ -2668,42 +2670,45 @@ body.particle-active .sidebar { display: none !important; }
   pointer-events: none;
 }
 .pt-img-name {
-  grid-column: 2; grid-row: 1;
+  grid-column: 2; grid-row: 1 / span 2;
   min-width: 0; font-size: 9.5px; color: var(--text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pt-img-x {
-  grid-column: 3; grid-row: 1;
-  width: 18px; height: 18px; padding: 0;
+  grid-column: 4; grid-row: 1;
+  align-self: start;
+  width: 16px; height: 16px; padding: 0;
   border: 0; border-radius: 4px; background: transparent;
   color: var(--dim); font-size: 11px; cursor: pointer;
 }
 .pt-img-x:hover { background: rgba(242, 139, 130, .16); color:color-mix(in srgb, #ffb4ae calc(var(--ui-accent-inv) * 100%), #000); }
-/* 第二行的控件条：占用比 + 轴心 X/Y。带文字标签，
-   几个输入框加起来比卡片宽，所以允许换行 —— 窄卡片上「轴心 10X / 10Y」
-   会整体折到下一行，不会把数字框挤变形。 */
-.pt-img-ctrl {
-  grid-column: 2 / span 2; grid-row: 2;
-  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; min-width: 0;
+/* 右侧控件块：两行，占用比在上、轴心在下 */
+.pt-img-side {
+  grid-column: 3; grid-row: 1 / span 2;
+  display: flex; flex-direction: column; gap: 1px; min-width: 0;
 }
-.pt-img-ctrl .pt-num {
-  height: 18px; padding: 0 2px; font-size: 9.5px; text-align: right;
-  border-radius: 4px;
+.pt-img-side .pt-img-row {
+  display: flex; align-items: center; gap: 2px; justify-content: flex-end;
+  white-space: nowrap;
 }
-.pt-img-ctrl .pt-img-pct-num { width: 30px; }
-.pt-img-ctrl .pt-img-pivot-num { width: 26px; }
-/* 标签文字（「占用比」「轴心」）：用次要文字色，比数字暗但不至于看不清 ——
-   用户加这两个词就是为了「一眼知道数字是什么」，所以不能太弱。 */
-.pt-img-ctrl .pt-img-cap {
-  font: 9.5px var(--sans); color: var(--text-2); flex: none; white-space: nowrap;
+.pt-img-side .pt-num {
+  height: 16px; padding: 0 1px; font-size: 9px; text-align: right;
+  border-radius: 3px;
 }
-.pt-img-ctrl .pt-img-cap-pct { margin-right: -2px; }
-.pt-img-ctrl .pt-img-cap-pivot { margin-left: 2px; margin-right: -2px; }
-.pt-img-ctrl .pt-img-unit {
-  font: 9px var(--mono); color: var(--dim); flex: none;
+.pt-img-side .pt-img-pct-num { width: 24px; }
+.pt-img-side .pt-img-pivot-num { width: 22px; }
+.pt-img-side .pt-num:disabled {
+  opacity: .55; cursor: not-allowed;
 }
-.pt-img-ctrl .pt-img-axis {
-  font: 9px var(--mono); color: var(--dim); flex: none; margin: 0 2px 0 0;
+/* 标签文字（「占用比」「轴心」）：用次要文字色，比数字暗但不至于看不清 */
+.pt-img-side .pt-img-cap {
+  font: 9px var(--sans); color: var(--text-2); flex: none; white-space: nowrap;
+}
+.pt-img-side .pt-img-unit {
+  font: 8.5px var(--mono); color: var(--dim); flex: none;
+}
+.pt-img-side .pt-img-axis {
+  font: 8.5px var(--mono); color: var(--dim); flex: none;
 }
 /* 贴图列表的折叠开关（2026-12-05）：贴图一多，整片卡片把右栏顶得很长。
    收起后只留这一行标题，显示「贴图（N 张）」。 */
@@ -2754,7 +2759,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.18</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.19</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2882,7 +2887,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.18</span>
+          <span class="version">v1.19</span>
         </div>
       </div>
     </aside>
@@ -17785,13 +17790,11 @@ window.addEventListener('unhandledrejection', function (event) {
          模型里存的是 weight（加权抽样的份数），这里显示的是归一化后的百分比：
          pickImage 用的就是 weight/sum，所以百分比==实际抽中概率。
          单张贴图时不给框（100% 没有意义）。 */
-      /* 一张贴图 = 两行卡片：
-         第一行  缩略图 + 文件名 + ✕
-         第二行  「占用比 15 %」+「轴心 10 X  10 Y」—— 都带文字标签
-                （2026-12-05 按用户要求：只给数字框，光看 15/10 不知道是什么）
-         占用比只在多张时出现（单张恒为 100%）；轴心始终显示。
-         轴心单位是「贴图宽/高的百分比」，正值往右/往上 —— 和 Spine 的
-         attachment 坐标方向一致（见 buildOneSystem 里写 region 的地方）。 */
+      /* 卡片布局（2026-12-05 按用户要求调版）：
+           左  缩略图（跨两行） + 文件名（跨两行、竖向居中）
+           右  控件块，两行：占用比在上、轴心在下
+           右上角  移除 ✕
+         占用比单张时也显示，但置灰只读（只有一张时恒为 100%，能拨也没意义）。 */
       var pv = imagePivotOf(im);
       var pivotTitle = '轴心：贴图上「哪个点」对齐粒子的坐标，单位是贴图宽/高的百分比，' +
         '正值往右 / 往上（0,0 = 贴图正中）。改完粒子会绕这个点旋转。';
@@ -17803,23 +17806,28 @@ window.addEventListener('unhandledrejection', function (event) {
         '</span>' +
         '<span class="pt-img-name" title="' + escapeHtml(im.name) + '">' + escapeHtml(im.name) + '</span>' +
         '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
-        '<span class="pt-img-ctrl">' +
-          (multi
-            ? '<span class="pt-img-cap pt-img-cap-pct">占用比</span>' +
-              '<input class="pt-num pt-img-pct-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
-              ' data-img-pct="' + i + '" aria-label="贴图占用比"' +
-              ' title="这张贴图占所有粒子的百分比。改这一项时，其余几张会按它们原来的比例自动调整，合计始终 100%（0% = 这张不再出现）">' +
-              '<span class="pt-img-unit">%</span>'
-            : '') +
-          '<span class="pt-img-cap pt-img-cap-pivot">轴心</span>' +
-          '<input class="pt-num pt-img-pivot-num" type="number" min="-500" max="500" step="1" value="' + pv.x + '"' +
-            ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
-            ' title="' + pivotTitle + '">' +
-          '<span class="pt-img-axis">X</span>' +
-          '<input class="pt-num pt-img-pivot-num" type="number" min="-500" max="500" step="1" value="' + pv.y + '"' +
-            ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
-            ' title="' + pivotTitle + '">' +
-          '<span class="pt-img-axis">Y</span>' +
+        '<span class="pt-img-side">' +
+          '<span class="pt-img-row">' +
+            '<span class="pt-img-cap">占用比</span>' +
+            '<input class="pt-num pt-img-pct-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
+              ' data-img-pct="' + i + '"' + (multi ? '' : ' disabled') +
+              ' aria-label="贴图占用比"' +
+              ' title="' + (multi
+                ? '这张贴图占所有粒子的百分比。改这一项时，其余几张会按它们原来的比例自动调整，合计始终 100%（0% = 这张不再出现）'
+                : '只有一张贴图时占用比恒为 100%，放第二张之后才能调') + '">' +
+            '<span class="pt-img-unit">%</span>' +
+          '</span>' +
+          '<span class="pt-img-row">' +
+            '<span class="pt-img-cap">轴心</span>' +
+            '<input class="pt-num pt-img-pivot-num" type="number" min="-500" max="500" step="1" value="' + pv.x + '"' +
+              ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
+              ' title="' + pivotTitle + '">' +
+            '<span class="pt-img-axis">X</span>' +
+            '<input class="pt-num pt-img-pivot-num" type="number" min="-500" max="500" step="1" value="' + pv.y + '"' +
+              ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
+              ' title="' + pivotTitle + '">' +
+            '<span class="pt-img-axis">Y</span>' +
+          '</span>' +
         '</span>' +
         '</div>';
     });
@@ -21261,7 +21269,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.18',
+    version: '1.19',
     enter: enter,
     leave: leave,
     getState: function () {
