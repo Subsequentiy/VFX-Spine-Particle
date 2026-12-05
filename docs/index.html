@@ -2679,10 +2679,12 @@ body.particle-active .sidebar { display: none !important; }
   color: var(--dim); font-size: 11px; cursor: pointer;
 }
 .pt-img-x:hover { background: rgba(242, 139, 130, .16); color:color-mix(in srgb, #ffb4ae calc(var(--ui-accent-inv) * 100%), #000); }
-/* 第二行的控件条：占比 + 轴心 X/Y */
+/* 第二行的控件条：占用比 + 轴心 X/Y。带文字标签，
+   几个输入框加起来比卡片宽，所以允许换行 —— 窄卡片上「轴心 10X / 10Y」
+   会整体折到下一行，不会把数字框挤变形。 */
 .pt-img-ctrl {
   grid-column: 2 / span 2; grid-row: 2;
-  display: flex; align-items: center; gap: 3px; min-width: 0;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; min-width: 0;
 }
 .pt-img-ctrl .pt-num {
   height: 18px; padding: 0 2px; font-size: 9.5px; text-align: right;
@@ -2690,12 +2692,38 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-img-ctrl .pt-img-pct-num { width: 30px; }
 .pt-img-ctrl .pt-img-pivot-num { width: 26px; }
+/* 标签文字（「占用比」「轴心」）：用次要文字色，比数字暗但不至于看不清 ——
+   用户加这两个词就是为了「一眼知道数字是什么」，所以不能太弱。 */
+.pt-img-ctrl .pt-img-cap {
+  font: 9.5px var(--sans); color: var(--text-2); flex: none; white-space: nowrap;
+}
+.pt-img-ctrl .pt-img-cap-pct { margin-right: -2px; }
+.pt-img-ctrl .pt-img-cap-pivot { margin-left: 2px; margin-right: -2px; }
 .pt-img-ctrl .pt-img-unit {
   font: 9px var(--mono); color: var(--dim); flex: none;
 }
 .pt-img-ctrl .pt-img-axis {
-  font: 9px var(--mono); color: var(--dim); flex: none; margin-left: 2px;
+  font: 9px var(--mono); color: var(--dim); flex: none; margin: 0 2px 0 0;
 }
+/* 贴图列表的折叠开关（2026-12-05）：贴图一多，整片卡片把右栏顶得很长。
+   收起后只留这一行标题，显示「贴图（N 张）」。 */
+.pt-imgs-head {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 5px; cursor: pointer;
+  font-size: 10px; color: var(--text-2); user-select: none;
+}
+.pt-imgs-head:hover { color: var(--text); }
+.pt-imgs-head .pt-imgs-caret {
+  font: 9px var(--mono); color: var(--dim);
+  transition: transform .12s ease;
+  display: inline-block; width: 9px;
+}
+.pt-imgs-head.is-collapsed .pt-imgs-caret { transform: rotate(-90deg); }
+.pt-imgs-head .pt-imgs-count { color: var(--dim); font-size: 9.5px; }
+.pt-imgs-head .pt-imgs-sum { color: var(--dim); font-size: 9.5px; margin-left: auto; }
+/* 收起状态：列表与「添加贴图」按钮都隐藏，只剩标题行 */
+.pt-imgs.is-collapsed { display: none; }
+.pt-add-img.is-collapsed { display: none; }
 .pt-add-img {
   width: 100%; height: 25px;
   border: 1px dashed #3a3f4d; border-radius: 6px;
@@ -2726,7 +2754,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.17</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.18</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2854,7 +2882,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.17</span>
+          <span class="version">v1.18</span>
         </div>
       </div>
     </aside>
@@ -16555,6 +16583,16 @@ window.addEventListener('unhandledrejection', function (event) {
     var base =
       /* 外观与资源并进「基础属性」：贴图和混合模式只影响粒子画出来长什么样，
          和上面那些数值是同一类东西，单独占一个折叠组只多一次展开。 */
+      /* 贴图区加一行可点的折叠标题（2026-12-05）：贴图一多，整片卡片把右栏
+         顶得很长，找下面的参数要一直往下滚。收起之后只剩这一行，
+         标题上写明有几张、以及占比合计（合计正常恒为 100%，显示出来是给
+         「是不是漏了一张 / 权重被改乱了」一个即时反馈）。 */
+      '<div class="pt-imgs-head" id="pt-imgs-head" role="button" tabindex="0" aria-expanded="true">' +
+        '<span class="pt-imgs-caret">▾</span>' +
+        '<span>粒子贴图</span>' +
+        '<span class="pt-imgs-count" id="pt-imgs-count"></span>' +
+        '<span class="pt-imgs-sum" id="pt-imgs-sum"></span>' +
+      '</div>' +
       '<div class="pt-imgs" id="pt-images"></div>' +
       '<button class="pt-add-img" id="pt-add-img" type="button">＋ 添加粒子贴图（可多选）</button>' +
       /* 混合模式只有「正常 / 相加」两个值，2026-10-31 第三轮从下拉换成
@@ -17730,6 +17768,9 @@ window.addEventListener('unhandledrejection', function (event) {
   function renderImages() {
     if (!dom.images) return;
     var imgs = sys().appearance.images;
+    /* 标题行（张数 / 占用比合计 / 折叠态）必须先更新，而且**不能**受下面
+       那段「内容没变就不重建」的影响 —— 改权重、删贴图都会改张数和合计。 */
+    syncImagesHead();
     /* syncControls 每次改参数都会走到这里。内容没变就别重建 innerHTML ——
        重建会把每个 <img> 的 src 重新赋一遍，浏览器要重新解码 + 重绘缩略图，
        面板看着会闪一下，纯属白干。 */
@@ -17746,7 +17787,9 @@ window.addEventListener('unhandledrejection', function (event) {
          单张贴图时不给框（100% 没有意义）。 */
       /* 一张贴图 = 两行卡片：
          第一行  缩略图 + 文件名 + ✕
-         第二行  占比（多张时才显示）+ 轴心 X / Y（2026-12-05 新增）
+         第二行  「占用比 15 %」+「轴心 10 X  10 Y」—— 都带文字标签
+                （2026-12-05 按用户要求：只给数字框，光看 15/10 不知道是什么）
+         占用比只在多张时出现（单张恒为 100%）；轴心始终显示。
          轴心单位是「贴图宽/高的百分比」，正值往右/往上 —— 和 Spine 的
          attachment 坐标方向一致（见 buildOneSystem 里写 region 的地方）。 */
       var pv = imagePivotOf(im);
@@ -17762,11 +17805,13 @@ window.addEventListener('unhandledrejection', function (event) {
         '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
         '<span class="pt-img-ctrl">' +
           (multi
-            ? '<input class="pt-num pt-img-pct-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
-              ' data-img-pct="' + i + '" aria-label="贴图占比"' +
+            ? '<span class="pt-img-cap pt-img-cap-pct">占用比</span>' +
+              '<input class="pt-num pt-img-pct-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
+              ' data-img-pct="' + i + '" aria-label="贴图占用比"' +
               ' title="这张贴图占所有粒子的百分比。改这一项时，其余几张会按它们原来的比例自动调整，合计始终 100%（0% = 这张不再出现）">' +
               '<span class="pt-img-unit">%</span>'
             : '') +
+          '<span class="pt-img-cap pt-img-cap-pivot">轴心</span>' +
           '<input class="pt-num pt-img-pivot-num" type="number" min="-500" max="500" step="1" value="' + pv.x + '"' +
             ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
             ' title="' + pivotTitle + '">' +
@@ -17786,6 +17831,45 @@ window.addEventListener('unhandledrejection', function (event) {
     syncImagePercentInputs();
     syncImagePivotInputs();
     syncImagePivotDots();
+  }
+
+  /* 贴图列表的折叠状态（2026-12-05）。纯视图状态：不进工程、不进历史，
+     切系统也保持 —— 用户收起来是为了「少滚一点」，不该被别的操作又弹回来。 */
+  var imagesCollapsed = false;
+
+  /* 标题行：张数、占用比合计、折叠箭头。没贴图时强制展开，
+     否则「添加贴图」按钮会被一起收起、用户找不到入口。 */
+  function syncImagesHead() {
+    var head = document.getElementById('pt-imgs-head');
+    if (!head) return;
+    var imgs = sys().appearance.images;
+    var n = imgs.length;
+    var cnt = document.getElementById('pt-imgs-count');
+    var sum = document.getElementById('pt-imgs-sum');
+    var addBtn = document.getElementById('pt-add-img');
+
+    if (cnt) cnt.textContent = n ? '（' + n + ' 张）' : '';
+    if (sum) {
+      if (n > 1) {
+        /* 合计恒为 100%：各卡片的百分比是分别四舍五入的（三张等分就是
+           33+33+33=99），逐张相加会显示成 99%，看着像权重错了。
+           这里按权重直接算总数，不拿显示值去加。 */
+        sum.textContent = '占用比 100%';
+      }
+      else sum.textContent = n ? '占用比 100%' : '';
+    }
+
+    var collapsed = imagesCollapsed && n > 0;
+    head.classList.toggle('is-collapsed', collapsed);
+    head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    head.title = collapsed ? '展开贴图列表' : '收起贴图列表';
+    if (dom.images) dom.images.classList.toggle('is-collapsed', collapsed);
+    if (addBtn) addBtn.classList.toggle('is-collapsed', collapsed);
+  }
+
+  function setImagesCollapsed(on) {
+    imagesCollapsed = !!on;
+    syncImagesHead();
   }
 
   /* 轴心输入框的值 ← 模型（撤销 / 切系统之后要跟上），跳过正在编辑的那个。 */
@@ -20460,6 +20544,11 @@ window.addEventListener('unhandledrejection', function (event) {
        不再单独挂监听 —— buildProps 会在 bind 之前重建这一行，直接存元素引用
        会拿到被换掉的旧节点。 */
     dom.right.addEventListener('click', function (event) {
+      /* 贴图列表折叠（2026-12-05）：点标题行切换展开 / 收起 */
+      if (event.target.closest && event.target.closest('#pt-imgs-head')) {
+        setImagesCollapsed(!imagesCollapsed);
+        return;
+      }
       var pres = event.target.closest('[data-pos-reset]');
       if (pres) {
         onPosReset();
@@ -20515,6 +20604,14 @@ window.addEventListener('unhandledrejection', function (event) {
       onSegClick(event);
     });
     dom.right.addEventListener('change', onLifePresetChange);
+    /* 贴图折叠标题行带 role="button" tabindex="0"，键盘也要能开合 */
+    dom.right.addEventListener('keydown', function (event) {
+      if (!event.target.closest || !event.target.closest('#pt-imgs-head')) return;
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+        event.preventDefault();
+        setImagesCollapsed(!imagesCollapsed);
+      }
+    });
     /* 曲线上的点 / 渐变色标：手填时间和数值。这些输入框没有 data-path
        （见 fLifePoint / fLifeColor），onFieldInput 会直接返回，所以只能在这里
        分派。挂在同一层、按 target 分流，比再挂一对 input/change 更清楚，
@@ -21164,7 +21261,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.17',
+    version: '1.18',
     enter: enter,
     leave: leave,
     getState: function () {
