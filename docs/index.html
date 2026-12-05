@@ -2641,7 +2641,7 @@ body.particle-active .sidebar { display: none !important; }
 /* 贴图卡片（2026-12-05 改两行布局）：第一行缩略图 + 文件名 + 移除，
    第二行放「占比」和「轴心 X / Y」。原来是一行 flex，加不下轴心。 */
 /* 贴图卡片（2026-12-05 第三次调版）：文件名在左、控件块在右，控件块内
-   「占用比」在上、「轴心」在下两行 —— 用户要求把这两组挪到卡片右侧那块
+   「占比」在上、「轴心」在下两行 —— 用户要求把这两组挪到卡片右侧那块
    空白里，并按上下排。缩略图和文件名都竖向居中，和右侧两行对齐。 */
 .pt-img {
   display: grid;
@@ -2686,7 +2686,7 @@ body.particle-active .sidebar { display: none !important; }
   color: var(--dim); font-size: 11px; cursor: pointer;
 }
 .pt-img-x:hover { background: rgba(242, 139, 130, .16); color:color-mix(in srgb, #ffb4ae calc(var(--ui-accent-inv) * 100%), #000); }
-/* 右侧控件块：两行，占用比在上、轴心在下。
+/* 右侧控件块：两行，占比在上、轴心在下。
    靠左对齐（不是 flex-end）—— 用户反馈「很挤」，之前是被推到最右边、
    和文件名的间隙只有几个像素；现在跟文件名之间留 7px，输入框也放大了一点。 */
 .pt-img-side {
@@ -2706,16 +2706,25 @@ body.particle-active .sidebar { display: none !important; }
 .pt-img-side .pt-num:disabled {
   opacity: .55; cursor: not-allowed;
 }
-/* 标签文字（「占用比」「轴心」）：用次要文字色，比数字暗但不至于看不清 */
+/* 标签文字（「占比」「轴心」）：用次要文字色，比数字暗但不至于看不清 */
 .pt-img-side .pt-img-cap {
   font: 9.5px var(--sans); color: var(--text-2); flex: none; white-space: nowrap;
 }
 .pt-img-side .pt-img-unit {
   font: 9px var(--mono); color: var(--dim); flex: none;
 }
+/* 轴心的 X / Y（2026-12-05 按用户要求「明显点」）：
+   原来只是 9px 的暗灰字母，和数字挤在一起分不清哪个对应哪一轴。
+   现在做成小徽标：加粗、亮一档、带一点点底色和圆角，右侧留 1px 间隙
+   把两组分开（「0 X  0 Y」一眼能看出是两个轴）。 */
 .pt-img-side .pt-img-axis {
-  font: 9px var(--mono); color: var(--dim); flex: none;
+  font: 700 9.5px var(--mono);
+  color: #e8e4f2;                 /* 比正文更亮，保证在深色徽标上够醒目 */
+  flex: none; line-height: 1;
+  padding: 2px 4px; margin-right: 2px;
+  border-radius: 3px; background: #2f3646;
 }
+.pt-img-side .pt-img-axis:last-child { margin-right: 0; }
 /* 贴图列表的折叠开关（2026-12-05）：贴图一多，整片卡片把右栏顶得很长。
    收起后只留这一行标题。做成一颗像按钮的整行色块 —— 用户反馈
    「展开关上的开关明显些」，所以给了底色、边框、更大的字号和三角。 */
@@ -2773,7 +2782,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.20</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.21</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2901,7 +2910,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.20</span>
+          <span class="version">v1.21</span>
         </div>
       </div>
     </aside>
@@ -17787,7 +17796,7 @@ window.addEventListener('unhandledrejection', function (event) {
   function renderImages() {
     if (!dom.images) return;
     var imgs = sys().appearance.images;
-    /* 标题行（张数 / 占用比合计 / 折叠态）必须先更新，而且**不能**受下面
+    /* 标题行（张数 / 占比合计 / 折叠态）必须先更新，而且**不能**受下面
        那段「内容没变就不重建」的影响 —— 改权重、删贴图都会改张数和合计。 */
     syncImagesHead();
     /* syncControls 每次改参数都会走到这里。内容没变就别重建 innerHTML ——
@@ -17806,9 +17815,9 @@ window.addEventListener('unhandledrejection', function (event) {
          单张贴图时不给框（100% 没有意义）。 */
       /* 卡片布局（2026-12-05 按用户要求调版）：
            左  缩略图（跨两行） + 文件名（跨两行、竖向居中）
-           右  控件块，两行：占用比在上、轴心在下
+           右  控件块，两行：占比在上、轴心在下
            右上角  移除 ✕
-         占用比单张时也显示，但置灰只读（只有一张时恒为 100%，能拨也没意义）。 */
+         占比单张时也显示，但置灰只读（只有一张时恒为 100%，能拨也没意义）。 */
       var pv = imagePivotOf(im);
       var pivotTitle = '轴心：贴图上「哪个点」对齐粒子的坐标，单位是贴图宽/高的百分比，' +
         '正值往右 / 往上（0,0 = 贴图正中）。改完粒子会绕这个点旋转。';
@@ -17822,13 +17831,13 @@ window.addEventListener('unhandledrejection', function (event) {
         '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
         '<span class="pt-img-side">' +
           '<span class="pt-img-row">' +
-            '<span class="pt-img-cap">占用比</span>' +
+            '<span class="pt-img-cap">占比</span>' +
             '<input class="pt-num pt-img-pct-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
               ' data-img-pct="' + i + '"' + (multi ? '' : ' disabled') +
-              ' aria-label="贴图占用比"' +
+              ' aria-label="贴图占比"' +
               ' title="' + (multi
                 ? '这张贴图占所有粒子的百分比。改这一项时，其余几张会按它们原来的比例自动调整，合计始终 100%（0% = 这张不再出现）'
-                : '只有一张贴图时占用比恒为 100%，放第二张之后才能调') + '">' +
+                : '只有一张贴图时占比恒为 100%，放第二张之后才能调') + '">' +
             '<span class="pt-img-unit">%</span>' +
           '</span>' +
           '<span class="pt-img-row">' +
@@ -17859,7 +17868,7 @@ window.addEventListener('unhandledrejection', function (event) {
      切系统也保持 —— 用户收起来是为了「少滚一点」，不该被别的操作又弹回来。 */
   var imagesCollapsed = false;
 
-  /* 标题行：张数、占用比合计、折叠箭头。没贴图时强制展开，
+  /* 标题行：张数、占比合计、折叠箭头。没贴图时强制展开，
      否则「添加贴图」按钮会被一起收起、用户找不到入口。 */
   function syncImagesHead() {
     var head = document.getElementById('pt-imgs-head');
@@ -17876,9 +17885,9 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 合计恒为 100%：各卡片的百分比是分别四舍五入的（三张等分就是
            33+33+33=99），逐张相加会显示成 99%，看着像权重错了。
            这里按权重直接算总数，不拿显示值去加。 */
-        sum.textContent = '占用比 100%';
+        sum.textContent = '占比 100%';
       }
-      else sum.textContent = n ? '占用比 100%' : '';
+      else sum.textContent = n ? '占比 100%' : '';
     }
 
     var collapsed = imagesCollapsed && n > 0;
@@ -21283,7 +21292,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.20',
+    version: '1.21',
     enter: enter,
     leave: leave,
     getState: function () {
