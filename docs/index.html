@@ -2782,7 +2782,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.21</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.22</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2910,7 +2910,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.21</span>
+          <span class="version">v1.22</span>
         </div>
       </div>
     </aside>
@@ -14367,11 +14367,14 @@ window.addEventListener('unhandledrejection', function (event) {
          轴心是**贴图的属性**，所以每一帧都从当前贴图实时读，而不是在出生时
          把它拷进粒子 —— 这样改完轴心立刻生效（draw() 就够，不用重算时间轴），
          也和导出侧（读 textureInfo().pivotX）保持同一份数据。
-         存的是 0-1 比例（0.5 居中），画布 y 轴朝下所以 y 取反。 */
+         取值范围 [-1, 1]，**±1 = 贴图边缘对齐粒子**，所以偏移量是
+         `pvX * dw / 2`（半个贴图宽）而不是 `pvX * dw`：后者 ±1 会把贴图整个
+         甩出去一个身位，轴心点跑到贴图外面，就没法说「不超出图片自身范围」了。
+         画布 y 轴朝下，所以 y 取反。 */
       var attIm = p.img >= 0 ? s.appearance.images[p.img] : null;
-      var pvX = attIm ? (Number(attIm.pivotX) || 0) : 0;
-      var pvY = attIm ? (Number(attIm.pivotY) || 0) : 0;
-      ctx.drawImage(spr, -dw / 2 - pvX * dw, -dh / 2 + pvY * dh, dw, dh);
+      var pvX = attIm ? clamp(Number(attIm.pivotX) || 0, -1, 1) : 0;
+      var pvY = attIm ? clamp(Number(attIm.pivotY) || 0, -1, 1) : 0;
+      ctx.drawImage(spr, -dw / 2 - pvX * dw / 2, -dh / 2 + pvY * dh / 2, dw, dh);
       ctx.restore();
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -17820,12 +17823,14 @@ window.addEventListener('unhandledrejection', function (event) {
          占比单张时也显示，但置灰只读（只有一张时恒为 100%，能拨也没意义）。 */
       var pv = imagePivotOf(im);
       var pivotTitle = '轴心：贴图上「哪个点」对齐粒子的坐标，单位是贴图宽/高的百分比，' +
-        '正值往右 / 往上（0,0 = 贴图正中）。改完粒子会绕这个点旋转。';
+        '正值往右 / 往上（0 = 贴图正中）。' +
+        '范围 −100% ~ 100%：±100% 正好是贴图边缘对齐粒子（再往外就超出贴图范围了）。' +
+        '改完粒子会绕这个点旋转。';
       html += '<div class="pt-img" data-img="' + i + '">' +
         '<span class="pt-img-thumb">' +
           '<img src="' + im.url + '" alt="">' +
           '<i class="pt-img-pivot-dot" data-pivot-dot="' + i + '"' +
-            ' style="left:' + (50 - pv.x * 50) + '%;top:' + (50 + pv.y * 50) + '%"></i>' +
+            ' style="left:' + (50 + pv.x * 50) + '%;top:' + (50 - pv.y * 50) + '%"></i>' +
         '</span>' +
         '<span class="pt-img-name" title="' + escapeHtml(im.name) + '">' + escapeHtml(im.name) + '</span>' +
         '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
@@ -17842,11 +17847,11 @@ window.addEventListener('unhandledrejection', function (event) {
           '</span>' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap">轴心</span>' +
-            '<input class="pt-num pt-img-pivot-num" type="number" min="-500" max="500" step="1" value="' + pv.x + '"' +
+            '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.x + '"' +
               ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
               ' title="' + pivotTitle + '">' +
             '<span class="pt-img-axis">X</span>' +
-            '<input class="pt-num pt-img-pivot-num" type="number" min="-500" max="500" step="1" value="' + pv.y + '"' +
+            '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.y + '"' +
               ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
               ' title="' + pivotTitle + '">' +
             '<span class="pt-img-axis">Y</span>' +
@@ -17916,13 +17921,17 @@ window.addEventListener('unhandledrejection', function (event) {
     }
   }
 
-  /* 一张贴图的轴心（0-1 比例，0.5 = 正中）。老工程没有这两个字段 → 默认居中。 */
+  /* 一张贴图的轴心，单位是「贴图宽度 / 高度的比例」，0 = 正中。
+     取值范围夹在 [-1, 1]（2026-12-05 按用户要求）：±1 就是整整半个贴图宽，
+     即贴图边缘对齐粒子；再往外轴心点就跑到贴图外面去了 —— 那种状态下
+     「绕轴心旋转」会变成绕一个空点甩，画面里贴图整个甩出粒子位置，
+     用户也很难理解。老工程里的越界值读出来会被夹回 [-1, 1]。 */
   function imagePivotOf(im) {
     var px = Number(im && im.pivotX);
     var py = Number(im && im.pivotY);
     if (!isFinite(px)) px = 0;
     if (!isFinite(py)) py = 0;
-    return { x: clamp(px, -5, 5), y: clamp(py, -5, 5) };
+    return { x: clamp(px, -1, 1), y: clamp(py, -1, 1) };
   }
 
   /* 轴心变化后刷新缩略图上的小点（百分比 → left/top）。 */
@@ -17934,8 +17943,12 @@ window.addEventListener('unhandledrejection', function (event) {
       var idx = parseInt(dots[i].getAttribute('data-pivot-dot'), 10);
       if (!(idx >= 0) || idx >= imgs.length) continue;
       var pv = imagePivotOf(imgs[idx]);
-      dots[i].style.left = (50 - pv.x * 50) + '%';
-      dots[i].style.top = (50 + pv.y * 50) + '%';
+      /* 缩略图上的小点 = 「轴心点在贴图上的位置」：
+         pivotX/pivotY 是「相对中心的偏移比例」，±1 = 贴图边缘。
+         换算成贴图内的归一化位置 u = 0.5 + pv/2，即 left = 50 + pv.x*50。
+         Y 要反号：轴心「正值往上」，而缩略图的 top 是向下增大的。 */
+      dots[i].style.left = (50 + pv.x * 50) + '%';
+      dots[i].style.top = (50 - pv.y * 50) + '%';
     }
   }
 
@@ -17952,7 +17965,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var im = imgs[idx];
     var v = Number(el.value);
     if (!isFinite(v)) v = 0;
-    v = clamp(v, -500, 500) / 100;      /* 输入是百分比，存 0-1 比例 */
+    /* 输入是百分比（±100），存成 [-1, 1] 的比例。超界就地夹回来并回写输入框，
+       让用户立刻看到「最多只能到 ±100%」。 */
+    v = clamp(Math.round(v), -100, 100) / 100;
     if (ax) im.pivotX = v; else im.pivotY = v;
     el.value = String(Math.round(v * 100));
     /* 轴心影响的是「贴图怎么摆」，出生时算好的粒子不用重算，
@@ -19840,9 +19855,9 @@ window.addEventListener('unhandledrejection', function (event) {
         var attH = spineR4(info.tex.base * ((info.tex.h || texMax) / texMax));
         /* 贴图轴心（2026-12-05）：Spine 的 region 以附件自身中心为原点，
            要让「轴心点」落在骨骼原点上，就得把附件整体平移一个偏移量。
-           画布那边是 drawImage(-w/2 - pivotX*w, -h/2 + pivotY*h, w, h)，
-           即贴图中心相对骨骼原点的位移是 (-pivotX*w, +pivotY*h)，y 轴朝下；
-           Spine 里 y 轴朝上，所以 y 取反 —— 两边正好一致。
+           轴心范围 [-1, 1]、**±1 = 贴图边缘对齐粒子**，所以偏移取半个宽高
+           （和画布那边 `-dw/2 - pvX*dw/2` 一一对应；曾经写成整宽，±1 时
+           附件会整个甩出去一个身位）。Spine 里 y 轴朝上，所以 y 取反。
            轴心为 0（默认、也是所有老工程的值）时**一个字段都不写**，
            这样默认导出的 json 和加这个功能之前逐字节相同。 */
         var att = {
@@ -19851,10 +19866,13 @@ window.addEventListener('unhandledrejection', function (event) {
           height: attH,
           path: info.att
         };
-        var attPivotX = Number(info.tex.pivotX) || 0;
-        var attPivotY = Number(info.tex.pivotY) || 0;
-        if (Math.abs(attPivotX) > 1e-6) att.x = spineR4(-attPivotX * attW);
-        if (Math.abs(attPivotY) > 1e-6) att.y = spineR4(attPivotY * attH);
+        var attPivotX = clamp(Number(info.tex.pivotX) || 0, -1, 1);
+        var attPivotY = clamp(Number(info.tex.pivotY) || 0, -1, 1);
+        if (Math.abs(attPivotX) > 1e-6) att.x = spineR4(-attPivotX * attW / 2);
+        /* y 要取反两次：轴心「正值往上」，而 Spine 的 region 偏移以附件中心
+           为基准、y 轴朝上 —— 轴心在上边缘（pivotY=+1）时，附件中心要落在
+           骨骼**下方** h/2 处，上边缘才贴住原点。所以是 −attPivotY（不是 +）。 */
+        if (Math.abs(attPivotY) > 1e-6) att.y = spineR4(-attPivotY * attH / 2);
         skinAtt[info.slot][info.att] = att;
       });
 
@@ -21292,7 +21310,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.21',
+    version: '1.22',
     enter: enter,
     leave: leave,
     getState: function () {
