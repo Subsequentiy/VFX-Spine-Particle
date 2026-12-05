@@ -2408,6 +2408,17 @@ body.particle-active .sidebar { display: none !important; }
    放进 .pt-val-field 的控件列里，和数字框一一对应 —— 所以宽度跟着那一列
    （半宽算式），右边缘和数字框落在同一条线上。 */
 #pt-right .pt-field.pt-val-field > .pt-inline .pt-track-select { width: 100%; }
+/* 轨道卡片里的「当前轨道」下拉：和「混合模式」那颗按钮同一个位置、同样宽度
+   （2026-12-05 按用户要求）。两者都是 `.pt-mode-field.pt-half-field`，
+   下拉填满半宽控件列（78px）即可。 */
+#pt-right .pt-field.pt-mode-field > .pt-track-select { width: 100%; }
+/* 段控件（跟随模式 / 发射器角度模式）按用户要求「跟移动方向选择框一样大小位置」：
+   移动方向那一行是**全宽**的 `.pt-field.pt-mode-field` 三列结构
+   （82px / 1fr / 18px），控件宽 161px、右边缘 1843。
+   原来 `.pt-seg` 固定 142px、左对齐，比它窄且位置偏。
+   让这一行的段控件填满控件列即对齐（`pt-half-field` 是混合模式那种半宽行，
+   段控件不要用它）。 */
+#pt-right .pt-field.pt-mode-field > .pt-seg { width: 100%; }
 /* 轨道卡片：空状态提示 + 节点数（「N 个节点」那一行 2026-12-05 已按用户要求删除，
    相关样式保留一小段给将来可能的补充信息用，实际已无引用）。 */
 /* 移动进度曲线的标题（2026-12-05 按用户要求改成常驻展开 + 文字靠左）：
@@ -2732,8 +2743,8 @@ body.particle-active .sidebar { display: none !important; }
   height: 18px; padding: 0 2px; font-size: 9.5px; text-align: right;
   border-radius: 4px; flex: none;
 }
-.pt-img-side .pt-img-pct-num { width: 28px; }
-.pt-img-side .pt-img-pivot-num { width: 28px; }
+.pt-img-side .pt-img-pct-num { width: 34px; }
+.pt-img-side .pt-img-pivot-num { width: 34px; }
 .pt-img-side .pt-num:disabled {
   opacity: .55; cursor: not-allowed;
 }
@@ -2762,16 +2773,19 @@ body.particle-active .sidebar { display: none !important; }
 .pt-img-side .pt-range:disabled { opacity: .45; cursor: not-allowed; }
 /* 每行末尾的重置按钮（2026-12-05 按用户要求加在输入框后面）：
    占比 → 恢复等分；轴心 → 归零（贴图正中）。
-   宽 16px 和「移除 ✕」同一档，三行都占这一列，输入框因此整体左移、
-   各列依然对齐。`.is-ghost` 是 Y 行那个纯占位（不可见、不可点），
-   只为把列宽撑住，免得 Y 的滑块比 X 长一截。 */
+   2026-12-05 又按用户要求做得**明显些**：给了底色 + 边框 + 更亮的字色，
+   悬停时变紫 —— 之前是纯透明底 + 暗灰字，小得几乎看不见。
+   三行都占这一列，输入框因此整体左移、各列依然对齐。 */
 .pt-img-side .pt-img-reset {
-  flex: none; width: 16px; height: 16px; padding: 0;
-  border: 0; border-radius: 4px; background: transparent;
-  color: var(--dim); font-size: 11px; line-height: 1; cursor: pointer;
+  flex: none; width: 18px; height: 18px; padding: 0;
+  border: 1px solid #333a47; border-radius: 4px;
+  background: #1a1f28;
+  color: var(--text-2); font-size: 12px; line-height: 1; cursor: pointer;
 }
-.pt-img-side .pt-img-reset:hover { background: rgba(167,139,250,.18); color: #ddd6fe; }
-.pt-img-side .pt-img-reset:disabled { opacity: .35; cursor: not-allowed; background: transparent; }
+.pt-img-side .pt-img-reset:hover {
+  background: rgba(167,139,250,.22); border-color: rgba(167,139,250,.55); color: #ede9fe;
+}
+.pt-img-side .pt-img-reset:disabled { opacity: .4; cursor: not-allowed; background: #14171d; }
 .pt-img-side .pt-img-reset.is-ghost { visibility: hidden; }
 /* 一条参数行 = 标签 + 滑块 + 数字框 + 后缀。三行（占比 / 轴心 X / 轴心 Y）
    必须逐列对齐（2026-12-05 按用户要求「把占比的输入框跟轴心的输入框对齐」）：
@@ -2788,10 +2802,12 @@ body.particle-active .sidebar { display: none !important; }
   flex: none; width: 22px; white-space: nowrap;
 }
 /* `%` 和轴心徽标占同样的宽度、同样居中（2026-12-05 对齐用）：
-   两者宽度一旦不同，它前面的数字框位置就会跟着飘 —— 实测差 6px。 */
+   两者宽度一旦不同，它前面的数字框位置就会跟着飘 —— 实测差 6px。
+   2026-12-05 又按用户要求把 `%` 做得**明显些**：字号提到 10.5px、
+   颜色从暗灰提到正文色，一眼能看出这一格是百分比。 */
 .pt-img-side .pt-img-unit {
-  font: 9px var(--mono); color: var(--dim); flex: none;
-  display: inline-block; width: 14px; text-align: center;
+  font: 10.5px var(--mono); color: var(--text-2); flex: none;
+  display: inline-block; width: 16px; text-align: center;
 }
 /* 轴心的 X / Y（2026-12-05 按用户要求「明显点」）：
    原来只是 9px 的暗灰字母，和数字挤在一起分不清哪个对应哪一轴。
@@ -2800,7 +2816,7 @@ body.particle-active .sidebar { display: none !important; }
   font: 700 9.5px var(--mono);
   color: #e8e4f2;                 /* 比正文更亮，保证在深色徽标上够醒目 */
   flex: none; line-height: 1;
-  display: inline-block; width: 14px; text-align: center;
+  display: inline-block; width: 16px; text-align: center;
   padding: 2px 0; box-sizing: border-box; margin-right: 0;
   border-radius: 3px; background: #2f3646;
 }
@@ -2820,6 +2836,14 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-imgs-head:hover { background: #1c212b; border-color: #4a5263; }
 .pt-imgs-head:focus-visible { outline: none; border-color: var(--accent); }
+/* 一张贴图都没有时（2026-12-05 按用户要求）：整行**不可选** ——
+   去掉手型光标、不再响应悬停高亮，字色压暗，箭头也灰掉。
+   JS 那边同时挡了点击（见 #pt-imgs-head 的 click 分支）。 */
+.pt-imgs-head.is-disabled,
+.pt-imgs-head.is-disabled:hover {
+  cursor: default; background: #14171d; border-color: #2a2f3a; color: var(--dim);
+}
+.pt-imgs-head.is-disabled .pt-imgs-caret { color: #3a404d; }
 .pt-imgs-head .pt-imgs-caret {
   font: 10px var(--mono); color: var(--text-2);
   display: inline-block; width: 10px; text-align: center;
@@ -2861,7 +2885,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.33</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.34</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2989,7 +3013,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.33</span>
+          <span class="version">v1.34</span>
         </div>
       </div>
     </aside>
@@ -14755,7 +14779,11 @@ window.addEventListener('unhandledrejection', function (event) {
     }).join('');
     var color = trackColor(tr);
     box.innerHTML =
-      '<div class="pt-field">' +
+      /* 2026-12-05 按用户要求：「当前轨道」下拉要和「混合模式」那颗按钮
+         对齐、大小一样。混合模式用的是 `.pt-field.pt-mode-field.pt-half-field`
+         （82px 标签 / 半宽控件列 / 18px 行尾位，实测 78px 宽、右边缘 1843），
+         所以这里两个类都带上 —— 少一个 `pt-half-field` 就会变成全宽 161px。 */
+      '<div class="pt-field pt-mode-field pt-half-field">' +
         /* 双击这一格直接改名（2026-12-05 按用户要求）：原来那颗「改名」按钮删掉了 */
         '<span class="pt-label">当前轨道</span>' +
         '<select class="pt-select pt-track-select" data-track-pick aria-label="当前轨道"' +
@@ -15943,7 +15971,12 @@ window.addEventListener('unhandledrejection', function (event) {
     var btns = options.map(function (o) {
       return '<button type="button" data-value="' + o[0] + '">' + o[1] + '</button>';
     }).join('');
-    return '<div class="pt-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
+    /* 2026-12-05 按用户要求把段控件对齐「移动方向」那颗选择框：
+       移动方向用的是**全宽**的 `.pt-field.pt-mode-field`（不带 pt-half-field），
+       控件列 1fr、实测 161px 宽、右边缘 1843。段控件以前固定 142px、左对齐，
+       比它窄、位置也偏。这里加成同一个类，配上 CSS 的 width:100% 就一致了。
+       注意**不要**带 pt-half-field：那是「混合模式」那种半宽行（78px）用的。 */
+    return '<div class="pt-field pt-mode-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
       '<span class="pt-seg" data-seg="' + path + '">' + btns + '</span>' +
       '</div>';
@@ -18839,8 +18872,8 @@ window.addEventListener('unhandledrejection', function (event) {
               ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
               ' title="' + pivotTitle + '">' +
             '<span class="pt-img-axis">X</span>' +
-            '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '"' +
-              ' title="把轴心归零（贴图正中，绕自身中心旋转）" aria-label="重置轴心">↺</button>' +
+            '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="x"' +
+              ' title="把轴心 X 归零" aria-label="重置轴心 X">↺</button>' +
           '</span>' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap"></span>' +
@@ -18850,10 +18883,8 @@ window.addEventListener('unhandledrejection', function (event) {
               ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
               ' title="' + pivotTitle + '">' +
             '<span class="pt-img-axis">Y</span>' +
-            /* Y 行放一颗**不可见的占位**（不是真按钮）：X 行已经有重置按钮了，
-               再放一颗功能重复；但这一列宽度必须留着，否则 Y 的滑块会比
-               X 长一截、输入框错位（这正是 1.31 修过的那类对齐问题）。 */
-            '<button class="pt-img-reset is-ghost" type="button" disabled aria-hidden="true">↺</button>' +
+            '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="y"' +
+              ' title="把轴心 Y 归零" aria-label="重置轴心 Y">↺</button>' +
           '</span>' +
         '</span>' +
         '</div>';
@@ -18895,9 +18926,19 @@ window.addEventListener('unhandledrejection', function (event) {
     }
 
     var collapsed = imagesCollapsed && n > 0;
+    /* 2026-12-05 按用户要求：一张贴图都没有时，这个标题行是**不可选状态**
+       （灰掉、点不动）。它本来就没有内容可展开 / 收起 —— 折叠一个空列表
+       除了让人误以为藏了东西，没有任何作用。这里同时：
+         · 加 `is-disabled` 类（样式见 CSS）
+         · `aria-disabled` 让读屏也知道
+         · 收起状态强制取消（空列表不能是收起的，否则「添加贴图」会被藏起来） */
+    var empty = n === 0;
+    if (empty) collapsed = false;
+    head.classList.toggle('is-disabled', empty);
+    head.setAttribute('aria-disabled', empty ? 'true' : 'false');
     head.classList.toggle('is-collapsed', collapsed);
     head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    head.title = collapsed ? '展开贴图列表' : '收起贴图列表';
+    head.title = empty ? '还没有添加粒子贴图' : (collapsed ? '展开贴图列表' : '收起贴图列表');
     if (dom.images) dom.images.classList.toggle('is-collapsed', collapsed);
     if (addBtn) addBtn.classList.toggle('is-collapsed', collapsed);
   }
@@ -19199,14 +19240,17 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       return;
     }
-    /* 轴心重置：归零 = 贴图正中（绕自身中心旋转） */
+    /* 轴心重置：按 data-pivot-axis 只清那一轴（X 行管 X、Y 行管 Y）。
+       2026-12-05 按用户要求 Y 行也加了按钮，两行各管各的比「点哪个都清两轴」
+       更符合「每行一个重置」的直觉。 */
     var xr = event.target.closest('[data-img-pivot-reset]');
     if (xr && !xr.disabled) {
       var idx = parseInt(xr.getAttribute('data-img-pivot-reset'), 10);
+      var axis = xr.getAttribute('data-pivot-axis') === 'y' ? 'y' : 'x';
       var imgsX = sys().appearance.images;
       if (idx >= 0 && idx < imgsX.length) {
-        imgsX[idx].pivotX = 0;
-        imgsX[idx].pivotY = 0;
+        if (axis === 'y') imgsX[idx].pivotY = 0;
+        else imgsX[idx].pivotX = 0;
         syncImagePivotInputs();
         syncImagePivotDots();
         spriteCacheReset();
@@ -21843,9 +21887,12 @@ window.addEventListener('unhandledrejection', function (event) {
        不再单独挂监听 —— buildProps 会在 bind 之前重建这一行，直接存元素引用
        会拿到被换掉的旧节点。 */
     dom.right.addEventListener('click', function (event) {
-      /* 贴图列表折叠（2026-12-05）：点标题行切换展开 / 收起 */
+      /* 贴图列表折叠（2026-12-05）：点标题行切换展开 / 收起。
+         一张贴图都没有时**不可点**（用户要求）：空列表没什么可折叠的，
+         而且那时标题行是灰的、`is-disabled`，点了也不该有反应。 */
       if (event.target.closest && event.target.closest('#pt-imgs-head')) {
-        setImagesCollapsed(!imagesCollapsed);
+        var ihead = event.target.closest('#pt-imgs-head');
+        if (!ihead.classList.contains('is-disabled')) setImagesCollapsed(!imagesCollapsed);
         return;
       }
       /* 发射器跟随：轨道管理（2026-12-05）。
@@ -21965,9 +22012,11 @@ window.addEventListener('unhandledrejection', function (event) {
       event.preventDefault();
       renameTrack();
     });
-    /* 贴图折叠标题行带 role="button" tabindex="0"，键盘也要能开合 */
+    /* 贴图折叠标题行带 role="button" tabindex="0"，键盘也要能开合。
+       空列表时这一行是 is-disabled（用户要求「不可选」），键盘同样不响应。 */
     dom.right.addEventListener('keydown', function (event) {
       if (!event.target.closest || !event.target.closest('#pt-imgs-head')) return;
+      if (event.target.closest('#pt-imgs-head').classList.contains('is-disabled')) return;
       if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
         event.preventDefault();
         setImagesCollapsed(!imagesCollapsed);
@@ -22632,7 +22681,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.33',
+    version: '1.34',
     enter: enter,
     leave: leave,
     getState: function () {
