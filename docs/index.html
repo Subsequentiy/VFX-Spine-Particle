@@ -2887,7 +2887,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.39</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.40</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3015,7 +3015,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.39</span>
+          <span class="version">v1.40</span>
         </div>
       </div>
     </aside>
@@ -14967,7 +14967,11 @@ window.addEventListener('unhandledrejection', function (event) {
         '<input class="pt-num" type="number" step="0.05" data-path="emission.countCurveMin" data-kind="num" title="范围下限" aria-label="数量曲线范围下限">' +
         '<span class="pt-life-dash">-</span>' +
         '<input class="pt-num" type="number" step="0.05" data-path="emission.countCurveMax" data-kind="num" title="范围上限" aria-label="数量曲线范围上限">' +
-        '<button class="pt-life-reset" type="button" data-life-reset="count" data-count-range-reset="1" title="范围恢复 0 ~ 1">&#8635;</button></div>' +
+        /* 这颗 ↺ **重置成默认的一条直线**（2026-12-05 按用户要求）：
+           原来是「范围恢复 0~1」，但用户点它想的是「把曲线改回默认形状」。
+           现在两件事一起做：曲线恢复直线 + 范围恢复默认。
+           数量曲线的默认直线是「恒 1」（两端都满 = 均匀发射）。 */
+        '<button class="pt-life-reset" type="button" data-life-reset="count" data-count-range-reset="1" title="重置曲线：恢复成默认直线（恒 1）并把范围恢复 0 ~ 1">&#8635;</button></div>' +
       '<div class="pt-life-preset-row"><span class="pt-life-range-label">预设</span>' +
         '<span class="pt-life-preset-main">' +
         '<select class="pt-select pt-life-preset" data-count-preset aria-label="数量曲线预设">' +
@@ -15016,7 +15020,11 @@ window.addEventListener('unhandledrejection', function (event) {
            分流到 onLifeReset 的，只写 data-follow-range-reset 的话
            压根走不到那个函数（实测「点了没反应」）。进了 onLifeReset 之后
            第一支就按 data-follow-range-reset 把它和「重置整条曲线」区分开。 */
-        '<button class="pt-life-reset" type="button" data-life-reset="follow" data-follow-range-reset="1" title="范围恢复 0 ~ 1">&#8635;</button></div>' +
+        /* 这颗 ↺ **重置成默认的一条直线**（2026-12-05 按用户要求）：
+           原来是「范围恢复 0~1」，用户点它想的是「把曲线改回默认形状」。
+           现在两件事一起做：曲线恢复直线 + 范围恢复默认。
+           进度曲线的默认直线是 (0,0) → (1,1)（匀速走完）。 */
+        '<button class="pt-life-reset" type="button" data-life-reset="follow" data-follow-range-reset="1" title="重置曲线：恢复成默认直线（0→1）并把范围恢复 0 ~ 1">&#8635;</button></div>' +
       /* 预设 + 线性/贝塞尔 + 复制/粘贴 */
       '<div class="pt-life-preset-row"><span class="pt-life-range-label">预设</span>' +
         '<span class="pt-life-preset-main">' +
@@ -16705,6 +16713,12 @@ window.addEventListener('unhandledrejection', function (event) {
       bell: [[0, 0], [0.5, 1], [1, 0]],
       wave1: [[0, 0], [0.25, 1], [0.5, 0.5], [0.75, 1], [1, 0]],
       wave2: [[0, 0], [0.25, 1], [0.75, 1], [1, 0]],
+      /* 「匀速」= 恒等映射 / 平线（2026-12-05 补）。
+         进度曲线的预设下拉里有「匀速」这一项，值就是 'linear'，
+         但表里一直缺这个 key —— applyLifePreset 取不到就直接返回，
+         于是选「匀速」**什么都不会发生**（静默失效）。这里补上。
+         按 lo + span*v 映射后：范围 0~1 时是 (0,0)→(1,1)，正好是默认那条直线。 */
+      linear: [[0, 0], [1, 1]],
       /* 用户给的点位：1点(0,1) 2点(0.25,0) 3点(0.5,0.5) 4点(0.75,0) 5点(1,1) */
       countPulse: [[0, 1], [0.25, 0], [0.5, 0.5], [0.75, 0], [1, 1]],
       /* 用户给的点位：1点(0,1) 2点(0.5,0) 3点(1,1) */
@@ -17298,33 +17312,45 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function onLifeReset(event) {
-    /* 进度曲线的「范围重置」（2026-12-05）：把 curveMin / curveMax 拨回 0~1。
-       它和下面那些「重置整条曲线」的按钮不是一回事，所以单独一支早点返回。 */
+    /* 进度曲线的重置（2026-12-05 按用户要求改成「重置成默认的一条直线」）：
+       以前只把范围拨回 0~1，曲线形状原样留着 —— 用户点「重置」想的是
+       「把曲线改回默认样子」，只改范围不符合直觉。
+       现在：曲线恢复 (0,0)→(1,1) 这条直线 + 范围回 0~1 + 插值回默认线性。
+       注意 interp 也得一起回默认，否则曲线虽然是直线、插值还停在贝塞尔。 */
     var rbtn = event.target.closest ? event.target.closest('[data-follow-range-reset]') : null;
     if (rbtn) {
       var fg = sys().modifiers && sys().modifiers.follow;
       if (!fg) return;
+      fg.progressCurve = [[0, 0], [1, 1]];
       fg.curveMin = 0;
       fg.curveMax = 1;
+      fg.curveInterp = 'linear';
       syncControls();
       drawLifeCanvases();
+      syncAllLifePoints();
       scheduleResim();
       draw();
       if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      status('移动进度曲线已重置为默认直线', 2000);
       return;
     }
-    /* 数量曲线的范围重置（2026-12-05）：同理，单独一支早点返回 */
+    /* 数量曲线的重置：同理，曲线恢复默认直线（恒 1）+ 范围 0~1 + 线性插值。
+       数量曲线的默认直线是「恒 1」= 均匀发射，和平坦的速率包络一致。 */
     var cbtn = event.target.closest ? event.target.closest('[data-count-range-reset]') : null;
     if (cbtn) {
       var emC = sys().emission;
       if (!emC) return;
+      emC.countCurve = [[0, 1], [1, 1]];
       emC.countCurveMin = 0;
       emC.countCurveMax = 1;
+      emC.countCurveInterp = 'linear';
       syncControls();
       drawLifeCanvases();
+      syncAllLifePoints();
       scheduleResim();
       draw();
       if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      status('数量曲线已重置为默认直线', 2000);
       return;
     }
     var btn = event.target.closest ? event.target.closest('[data-life-reset]') : null;
@@ -17850,8 +17876,14 @@ window.addEventListener('unhandledrejection', function (event) {
         title: '爆发时一共发多少颗；点行尾 ▾ 可切换「曲线模式」把这一批摊到一段时间上',
         extra: countModeArrow()
       }) +
+      /* 每秒发射在两种数量模式下都要显示（2026-12-05 修）：
+         之前写了 `countMode=fixed`，一切到曲线模式这行就消失 ——
+         而 ▾ 箭头就挂在这一行上，于是**再也点不回固定模式**了，
+         而且曲线模式下 rate 仍然是必需的基础速率（速率 = rate × 曲线倍率）。
+         现在条件只留 `emission.mode=stream`，两种模式下都在。 */
       fNum('每秒发射', 'emission.rate', {
-        step: 1, min: 0, when: 'emission.mode=stream;emission.countMode=fixed',
+        step: 1, min: 0, when: 'emission.mode=stream',
+        title: '曲线模式下这是**基准速率**：实际速率 = 它 × 曲线倍率',
         extra: countModeArrow()
       }) +
       /* 数量曲线（持续 + 爆发都可用）：描述「发射窗口内每个时刻发多少」 */
@@ -23090,7 +23122,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.39',
+    version: '1.40',
     enter: enter,
     leave: leave,
     getState: function () {
