@@ -2822,7 +2822,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.28</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.29</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -2950,7 +2950,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.28</span>
+          <span class="version">v1.29</span>
         </div>
       </div>
     </aside>
@@ -13340,6 +13340,10 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 一个周期里的第几次发射：0、1、2…… 每周期从 0 重新数，
          两个周期里同序号的粒子参数完全一样，导出时靠它把两次发射认成同一根骨骼。 */
       emitSeq: 0,
+      /* 当前这批爆发发射的起始序号（2026-12-05）：爆发模式下「发射器跟随」
+         要按「本批次第几颗」把粒子铺在轨道上，而 emitSeq 跨批次累加，
+         得减掉这个基准。持续发射用不到它。 */
+      burstBase: 0,
       /* 导出「结束衔接动画」时把发射关掉，让现存的粒子自然死光。 */
       mute: false,
       /* 「死亡」预览用的标记（2026-11-12）：这一份 sim 当前是不是处在
@@ -13645,13 +13649,35 @@ window.addEventListener('unhandledrejection', function (event) {
 
   /* 「发射器跟随」：算出 t 时刻发射器应该落在哪儿（**系统局部坐标**），
      连同轨道在那一点的切线角度。返回 null = 没开 / 轨道不可用，
-     调用方就照原样用 emitter.x / emitter.y。 */
-  function followPointAt(t) {
+     调用方就照原样用 emitter.x / emitter.y。
+
+     spread（0..1，可选）：**爆发模式**专用（2026-12-05 按用户要求）。
+     爆发是一次性发射，所有粒子共享同一个出生时刻，按时间算出来的跟随点
+     全都一样 —— 结果是一堆粒子叠在轨道同一点上，看起来「爆发模式不跟轨道走」。
+     所以爆发时改成按**粒子序号**把这一批铺在整条轨道上：
+     第 1 颗在起点、最后一颗在终点。传进来的 spread 直接当进度用，
+     不再看时间。持续模式照旧按时间走（那时每颗粒子出生时刻本来就不同）。 */
+  function followPointAt(t, spread) {
     var s = sys();
     var f = s.modifiers ? s.modifiers.follow : null;
     var track = followActive(s.modifiers);
     if (!f || !track) return null;
-    var u = followProgress(f, t);
+    var u;
+    if (typeof spread === 'number' && isFinite(spread)) {
+      /* 爆发：按序号铺开。这里**不能取小数部分** —— spread 正好等于 1
+         （这一批的最后一颗）时，取小数会绕回 0、又跑回起点。
+         实测 3 颗时得到 [−300, 0, −300] 就是这个原因；改成直接 clamp。
+         起始偏移仍然生效（把整批往后挪），反向也照旧翻过来。 */
+      var sp = Number(f.startOffset);
+      if (!isFinite(sp)) sp = 0;
+      u = clamp(sp + spread, 0, 1);
+      if (Number(f.direction) === -1) u = 1 - u;
+      if (f.progressCurve && f.progressCurve.length >= 2) {
+        u = clamp(curveAt(f.progressCurve, u, 'bezier'), 0, 1);
+      }
+    } else {
+      u = followProgress(f, t);
+    }
     var pt = trackPointAt(track, u);
     var lx = pt.x, ly = pt.y;
     /* 轨道节点存的是世界坐标（画布上看到的位置），而发射器采样用的是系统
@@ -13686,10 +13712,10 @@ window.addEventListener('unhandledrejection', function (event) {
        · 移动方向反向时再翻 180° —— 反向走的时候「前进」是反着来的，
          不翻的话粒子会朝发射器屁股后面飞。
      固定角度模式返回 null，调用方就用原来那条发射方向。 */
-  function followAngleAt(t) {
+  function followAngleAt(t, spread) {
     var s = sys();
     var f = s.modifiers ? s.modifiers.follow : null;
-    var pt = followPointAt(t);
+    var pt = followPointAt(t, spread);
     if (!pt || !f) return null;
     if (String(f.angleMode || 'fixed') !== 'tangent') return null;
     var ang = pt.ang + (Number(s.rotation) || 0);
@@ -13783,13 +13809,31 @@ window.addEventListener('unhandledrejection', function (event) {
        形状采样出来的那点偏移（圆环/矩形/锥形）照旧叠加上去，所以一个
        沿轨道移动的环形发射器也能用。emitter.x / y 此时不参与定位 ——
        那是「没有轨道时的固定位置」，两套互不混用，免得数字互相干扰。
-       角度模式为「跟随移动方向」时，发射方向也跟着轨道走向。 */
-    var fo = followPointAt(sim.t);
+       角度模式为「跟随移动方向」时，发射方向也跟着轨道走向。
+
+       **爆发 vs 持续的区别**（2026-12-05 按用户反馈补）：
+       持续模式里每颗粒子的出生时刻都不同，按时间取跟随点就直接沿轨道铺开了。
+       但爆发是一次性发射，整批粒子的出生时刻是同一个 —— 按时间算出来的
+       位置全都一样，一堆粒子叠在轨道同一点，看着就像「爆发不跟轨道走」。
+       所以爆发改成**按序号铺开**：这一批 N 颗按 emitSeq 均匀分布在整条轨道上
+       （第 1 颗起点、最后一颗终点）。 */
+    var spread = null;
+    if (s.emission.mode === 'burst') {
+      var total = Math.max(1, Math.round(Number(s.emission.count) || 0));
+      /* 只用**本批次内**的序号。sim.emitSeq 是跨批次累加的（持续发射、
+         以及导出重放时都会一路涨），直接拿它取模或直接除会让后面的批次
+         落回起点 —— 实测 8 颗时第 8 颗跑回 −300 就是这个原因。
+         所以在 spawnBurst 里把本批次的起始序号记下来，这里减掉。 */
+      var inBatch = sim.emitSeq - (Number(sim.burstBase) || 0);
+      /* 只有 1 颗时没法「铺开」，直接放起点（spread = 0） */
+      spread = total > 1 ? (clamp(inBatch, 0, total - 1) / (total - 1)) : 0;
+    }
+    var fo = followPointAt(sim.t, spread);
     var emitX = fo ? fo.x : em.x;
     var emitY = fo ? fo.y : em.y;
     var emitAng = em.ang;
     if (fo) {
-      var fa = followAngleAt(sim.t);
+      var fa = followAngleAt(sim.t, spread);
       if (fa != null) emitAng = fa;
     }
 
@@ -13836,6 +13880,9 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function spawnBurst() {
     var n = Math.max(0, Math.min(MAX_PARTICLES, Math.round(Number(sys().emission.count) || 0)));
+    /* 记下这一批的起始发射序号：发射器跟随在爆发模式下要按「本批次第几颗」
+       把粒子铺在轨道上，而 emitSeq 是跨批次累加的（见 spawnOne 里的说明）。 */
+    sim.burstBase = sim.emitSeq;
     for (var i = 0; i < n; i++) spawnOne();
   }
 
@@ -22449,7 +22496,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.28',
+    version: '1.29',
     enter: enter,
     leave: leave,
     getState: function () {
