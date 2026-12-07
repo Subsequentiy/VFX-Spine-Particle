@@ -2453,12 +2453,14 @@ body.particle-active .sidebar { display: none !important; }
    用面板通用的 .pt-val-field 三列结构（这两个类定义见别处）。
    （原来自绘的 .pt-field-force-nums / -cell / -cap 已随改版删除。） */
 .pt-field-force { display: grid; gap: 6px; margin-top: 4px; }
-/* 拖放区 + 清除按钮并排（2026-12-07 按用户要求收小）：
-   贴图块只包住缩略图（36×36 + 6px 内边距），右边一颗「清除贴图」。 */
+/* 拖放区 + 清除按钮并排（2026-12-07 按用户要求收小、清除按钮移到右边）：
+   贴图块 = 48×48 的虚线外框，里面**居中**放 36×36 的实线缩略图槽；
+   右边是「清除贴图」，高度和贴图块对齐。 */
 .pt-field-pick-row { display: flex; align-items: center; gap: 8px; }
 .pt-field-drop {
-  display: grid; place-items: center;
-  padding: 6px; width: 48px; height: 48px;
+  display: grid; place-items: center;      /* 内框在格子里居中（修正内外框不齐） */
+  padding: 0; box-sizing: border-box;
+  width: 48px; height: 48px;
   border: 1px dashed #3c4351; border-radius: 7px;
   background: #0f1218; cursor: pointer; flex: none;
   transition: border-color .12s ease, background .12s ease;
@@ -2466,14 +2468,14 @@ body.particle-active .sidebar { display: none !important; }
 .pt-field-drop:hover { border-color: var(--accent); background: #141822; }
 .pt-field-thumb {
   width: 36px; height: 36px; border-radius: 5px;
-  display: grid; place-items: center;
+  display: grid; place-items: center;      /* ＋ 号也在槽里居中 */
   background: #171b23; border: 1px solid #2a3040;
   overflow: hidden;
 }
 .pt-field-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pt-field-plus { font-size: 15px; color: var(--dim); line-height: 1; }
 .pt-field-clear {
-  flex: none; height: 24px; padding: 0 10px;
+  flex: none; height: 26px; padding: 0 10px;
   border: 1px solid var(--line); border-radius: 6px;
   background: #14171d; color: var(--text-2);
   font-size: 10.5px; cursor: pointer;
@@ -2962,7 +2964,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.61</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.62</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3090,7 +3092,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.61</span>
+          <span class="version">v1.62</span>
         </div>
       </div>
     </aside>
@@ -13762,12 +13764,18 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function cloneParticle(p) {
+    /* 力场的两个速度状态也要一起克隆（2026-12-07 修「力场开+持续+首尾循环会跳」）：
+       fvx / fvy 是力场累积出来的速度。它们不在这个白名单里的话，
+       首尾循环预热出来的粒子会**丢掉力场速度**，第 0 帧那批粒子的运动状态
+       就和「继续往下跑」算出来的不一致 —— 接缝处抖一下。
+       力场关着时这两个字段是 undefined，克隆它们没有代价。 */
     return {
       x: p.x, y: p.y, vx: p.vx, vy: p.vy,
       age: p.age, life: p.life, scale: p.scale, sy: p.sy,
       rot: p.rot, rot0: p.rot0, spin: p.spin, faceAngle: p.faceAngle,
       spinRand: p.spinRand, gravRand: p.gravRand,
       nx: p.nx, ny: p.ny,
+      fvx: p.fvx, fvy: p.fvy,
       img: p.img, baseSize: p.baseSize, aw: p.aw, ah: p.ah, gid: p.gid
     };
   }
@@ -14467,7 +14475,7 @@ window.addEventListener('unhandledrejection', function (event) {
         var infiniteField = !isFinite(rawR) || rawR <= 0;
         var fRadius = infiniteField ? Infinity : Math.max(1, rawR);
         /* 强度：固定模式用 strength；随机模式每颗粒子出生时抽一个系数
-           （p.frnd），之后每帧用当前 min/max 重算 —— 这样改参数能立刻生效，
+           （p.gravRand），之后每帧用当前 min/max 重算 —— 这样改参数能立刻生效，
            而同一颗粒子的相对位置不变，不会闪。 */
         var fMin = Number(mForce.strengthMin);
         var fMax = Number(mForce.strengthMax);
@@ -14477,8 +14485,13 @@ window.addEventListener('unhandledrejection', function (event) {
         if (!isFinite(fFix)) fFix = fMin;
         var fStr;
         if (String(mForce.strengthMode || 'fixed') === 'random') {
-          if (p.frnd === undefined) p.frnd = rng();
-          fStr = fMin + p.frnd * Math.max(0, fMax - fMin);
+          /* 每颗粒子一个随机系数：**沿用 p.gravRand**，不额外抽随机数。
+             和噪波 / 重力 / 风那几处同一个做法（见 updateParticles 里噪波那段
+             的注释）—— 在这里现抽 rng() 会在「发射」和「更新」两条随机流之间
+             插队，预热与重放的序列就对不上了，首尾循环接缝会抖。
+             没有 gravRand 时退回 0.5（中间值）。 */
+          var fr = (p.gravRand == null) ? 0.5 : p.gravRand;
+          fStr = fMin + fr * Math.max(0, fMax - fMin);
         } else {
           fStr = fFix;
         }
@@ -18329,16 +18342,35 @@ window.addEventListener('unhandledrejection', function (event) {
   function bindGroupFolds() {
     Array.prototype.forEach.call(dom.right.querySelectorAll('details'), function (box) {
       box.addEventListener('toggle', function () {
+        /* 记住用户的展开 / 收起（2026-12-07）：buildPanels 重建右栏后按它恢复，
+           否则手动展开的「影响器」会被重新收回去（见 groupOpenMemo 的注释）。 */
+        var key = box.getAttribute('data-fold');
+        if (key) {
+          if (box.open) groupOpenMemo[key] = true;
+          else delete groupOpenMemo[key];
+        }
         if (box.open) drawLifeCanvases();
       });
     });
   }
+  /* 右栏折叠组的「已经手动展开过」记录（2026-12-07 修 bug）。
+     buildPanels() 会把整个右栏的 innerHTML 换掉，<details> 的 open 状态因此
+     回到 group() 的默认值 —— 默认收起的「影响器」会**又收回去**。
+     实测报案：给噪波加完贴图（走 setFieldImage → buildPanels）之后，
+     影响器那一整块立刻关上了，用户还得重新点开；清除贴图同理。
+     记住标题 → 是否被用户手动展开过，重建后按它恢复。
+     只记「展开」，因为默认收起的那组只有在用户点开之后才有记忆的必要；
+     默认展开的三组本来就该一直展开。 */
+  var groupOpenMemo = Object.create(null);
+
   /* 右栏的折叠组。前三组默认展开，「影响器」默认收起（2026-11-03 第二十六轮
      用户点名要求）：重力 / 风 / 阻力 / 噪波都是低频开关，开着的次数远少于上面
      那些数值行，收起来能让「基础属性」之后少占一整屏。 */
   function group(title, bodyHtml, opts) {
     var open = !(opts && opts.collapsed);
-    return '<details class="pt-fold"' + (open ? ' open' : '') + '>' +
+    /* 用户手动展开过就恢复展开 —— 否则重建面板会把「影响器」又收回去 */
+    if (groupOpenMemo[title]) open = true;
+    return '<details class="pt-fold" data-fold="' + escapeHtml(title) + '"' + (open ? ' open' : '') + '>' +
       '<summary>' + title + '</summary>' +
       '<div class="pt-fold-body">' + bodyHtml + '</div>' +
       '</details>';
@@ -20149,7 +20181,11 @@ window.addEventListener('unhandledrejection', function (event) {
     if (old && old.indexOf('blob:') === 0 && old !== url) {
       try { URL.revokeObjectURL(old); } catch (e) { /* ignore */ }
     }
-    buildPanels();
+    /* 只重画「力场」那一小块，不整块重建右栏（2026-12-07 修 bug）：
+       buildPanels() 会换掉整个 innerHTML，折叠组的展开状态、滚动位置、
+       正在编辑的输入框都会被打断 —— 用户实测「加完贴图影响器立刻关上」就是它。
+       refreshForceBlock() 只替换 .pt-force-block 的内容，其余一律不动。 */
+    refreshForceBlock();
     syncControls();
     scheduleResim();
     draw();
@@ -20167,11 +20203,23 @@ window.addEventListener('unhandledrejection', function (event) {
     if (old && old.indexOf('blob:') === 0) {
       try { URL.revokeObjectURL(old); } catch (e) { /* ignore */ }
     }
-    buildPanels();
+    /* 同 setFieldImage：只刷力场那一块，不整块重建右栏 */
+    refreshForceBlock();
     syncControls();
     scheduleResim();
     draw();
     if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
+  /* 只重建「噪波里的力场」那一小块（2026-12-07）。
+     加 / 清贴图只影响这一块的内容（缩略图、清除按钮的可用状态、文件名），
+     没必要为此重建整个右栏 —— 那会把折叠组的展开状态、滚动位置、
+     正在编辑的输入框全部打乱。 */
+  function refreshForceBlock() {
+    var box = dom.right && dom.right.querySelector('.pt-force-block');
+    if (!box) return false;
+    box.innerHTML = fFieldForce();
+    return true;
   }
 
   /* 贴图力场（2026-12-07 按用户要求新增）：UI 照用户给的参考图。
@@ -20186,16 +20234,19 @@ window.addEventListener('unhandledrejection', function (event) {
     var thumb = has
       ? '<img src="' + nz.fieldUrl + '" alt="">'
       : '<span class="pt-field-plus">＋</span>';
-    return '<div class="pt-field-force" data-when="modifiers.noise.enabled=true;modifiers.noise.fieldOn=true">' +
+    return '<div class="pt-field-force pt-force-block" data-when="modifiers.noise.enabled=true;modifiers.noise.fieldOn=true">' +
       /* ① 背景预览开关 */
       '<div class="pt-field">' +
         '<span class="pt-label">背景中预览</span>' +
         '<label class="pt-switch"><input type="checkbox" data-path="modifiers.noise.fieldPreview" data-kind="check"><i></i></label>' +
       '</div>' +
-      /* ② 贴图块 + 清除按钮（2026-12-07 按用户要求收小）
-            用户反馈「贴图整块占的面积太多了」，改成一个只包住缩略图的小方块
-            （36×36 + 内边距），右边跟一颗「清除」按钮。
-            整块仍可点：点了就换图（没图时是 ＋ 的选图入口）。 */
+      /* ② 贴图块 + 清除按钮（2026-12-07 按用户要求收小、并把清除按钮移到右侧）
+            贴图块：虚线外框里要**居中**放一个实线小方块（缩略图槽）。
+            之前内外两个框没对齐 —— 外框有 6px padding 但内框是固定 36px，
+            行高又被 flex 的 align-items:center 影响，看起来偏上偏左。
+            现在外框改成 `display:grid; place-items:center`（内框在格子正中），
+            内框不再参与行内排版，居中只由这一条决定。
+            清除按钮放到贴图块**右边**，和贴图块垂直居中对齐、高度对齐 48px。 */
       '<div class="pt-field-pick-row">' +
         '<div class="pt-field-drop" data-field-pick="1" aria-label="选择力场贴图">' +
           '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
@@ -24117,7 +24168,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.61',
+    version: '1.62',
     enter: enter,
     leave: leave,
     getState: function () {
