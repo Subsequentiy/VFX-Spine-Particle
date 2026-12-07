@@ -2928,7 +2928,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.46</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.47</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3056,7 +3056,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.46</span>
+          <span class="version">v1.47</span>
         </div>
       </div>
     </aside>
@@ -13528,23 +13528,17 @@ window.addEventListener('unhandledrejection', function (event) {
     var e = sys_.emission;
     var p = Math.max(0, Number(e.streamStart) || 0) + Math.max(0, Number(e.duration) || 0);
     p = Math.max(p, maxLife(sys_));
-    /* 发射器跟随的周期对齐（2026-12-07）：把周期吸到「移动时长」的**整数倍**上。
-       跟随进度是 `(t / 移动时长) mod 1`，所以只要 P 是移动时长的整数倍，
-       接缝处 u 就正好回到 0、发射器落回起点 —— 首末帧位置连续，循环不跳。
-       不这么做的话，P 落在两趟中间时，绕回开头那一刻发射器会从轨道某处
-       瞬移回起点，实测跳变可达 588 个世界单位，看着就是「循环时卡一下」。
-       为什么要「整数倍」而不是「至少等于移动时长」：后者只能保证最后一趟走完，
-       接缝处 u 仍不等于 0（比如 P=2、移动时长=1.5 → u=0.333），照样跳。
-       上限仍受 timelineCap 约束；跟随时长非法 / 未开启时不参与。 */
-    var f = sys_.modifiers && sys_.modifiers.follow;
-    if (f && followActive(sys_.modifiers)) {
-      var fd = Number(f.duration);
-      if (isFinite(fd) && fd > 0) {
-        var k = Math.ceil(p / fd - 1e-9);   /* 至少要一趟，向上取整到整数趟 */
-        if (k < 1) k = 1;
-        p = k * fd;
-      }
-    }
+    /* 关于「跟随 + 首尾循环会在接缝处跳一下」（2026-12-07 定论，别再"修"了）：
+       轨道是**开放**的（起点 ≠ 终点），发射器头部走完一趟必须从终点回到起点 ——
+       实测那一跳 590 个世界单位（轨道总长 600）。这是「开放路径 + 循环走」
+       本身的性质，不是周期算错，调整周期只会把这一跳挪个位置、不会消掉它。
+       真要零跳变，有三条正路（都由用户按需选，默认不做）：
+         ① 把轨道设为**闭合**（首尾相接）→ 终点即起点，位置天然连续，最干净；
+         ② 让跟随在循环时**往返走**（走到终点原路返回）→ 接缝连续，但轨迹是 yoyo；
+         ③ 让它**播一次**（走到终点就停，不循环）→ 不循环自然不跳。
+       用户 2026-12-07 明确选择「保持现状」，所以这里不做任何自动补偿 ——
+       曾经尝试过「把周期对齐到移动时长的整数倍」，那会让移动时长 5 秒这类配置
+       的周期被拉到 5 秒、尾部空出 1.5 秒（粒子早死光了），副作用比收益大，已撤。 */
     return Math.max(TIMELINE_MIN, Math.min(timelineCap(), Math.ceil(p * 10 - 1e-9) / 10));
   }
 
@@ -23491,7 +23485,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.46',
+    version: '1.47',
     enter: enter,
     leave: leave,
     getState: function () {
