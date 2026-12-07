@@ -2964,7 +2964,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.62</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.63</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3092,7 +3092,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.62</span>
+          <span class="version">v1.63</span>
         </div>
       </div>
     </aside>
@@ -13026,6 +13026,116 @@ window.addEventListener('unhandledrejection', function (event) {
     return { x: x, y: y, ang: ang };
   }
 
+  /* 在轨道围成的**区域**里按面积均匀取一个点（2026-12-07 轨道发射器的 in_area）。
+     做法和参考站一致：把轨道采样成多边形 → 耳切法三角剖分 → 按面积加权选三角形
+     → 三角形内用重心坐标均匀取点。
+
+     为什么不用「扇形剖分」：扇形只在凸多边形上成立，凹多边形的质心可能落在
+     区域外面，采着采着粒子就跑到轨道外面去了。
+     开放轨道（未闭合）也照样首尾相连成一个多边形（参考站也是这么处理的）。 */
+  function trackSampleArea(track, u, rnd) {
+    if (!track || !track.nodes || track.nodes.length < 2) return null;
+    var N = 64;
+    var poly = [];
+    for (var i = 0; i < N; i++) {
+      var p = trackPointAt(track, i / N);
+      poly.push({ x: p.x, y: p.y });
+    }
+    /* 去掉重合点，否则耳切法会卡住 */
+    var pts = [];
+    for (var j = 0; j < poly.length; j++) {
+      var prev = pts[pts.length - 1];
+      if (!prev || Math.abs(prev.x - poly[j].x) > 1e-9 || Math.abs(prev.y - poly[j].y) > 1e-9) pts.push(poly[j]);
+    }
+    if (pts.length < 3) return null;
+    var tris = earClip(pts);
+    if (!tris.length) {
+      /* 剖分不出来（轨道严重自交、或某几段几乎重合）→ 返回 null，
+         让调用方退回「沿轨道」采样。
+         早先这里返回顶点均值（质心），结果 300 颗粒子全堆在同一个点上，
+         看起来像「在区域内发射根本不工作」；沿轨道至少还是一串粒子。 */
+      return null;
+    }
+    var total = 0;
+    for (var m = 0; m < tris.length; m++) {
+      var t0 = tris[m];
+      t0.area = Math.abs(0.5 * ((t0.b.x - t0.a.x) * (t0.c.y - t0.a.y) - (t0.c.x - t0.a.x) * (t0.b.y - t0.a.y)));
+      total += t0.area;
+    }
+    if (total < 1e-9) return { x: tris[0].a.x, y: tris[0].a.y };
+    /* 按面积加权选三角形。注意：这里**不额外抽随机数** —— u 是外部传进来的
+       那一个随机数，跟在三角形内用重心坐标细分时再用它和一个派生量，
+       保证「发射」路径抽随机数的个数和别的形状一致（否则预热 / 重放会对不上）。 */
+    var target = u * total, acc = 0, sel = tris[0];
+    for (var q = 0; q < tris.length; q++) {
+      acc += tris[q].area;
+      if (target <= acc) { sel = tris[q]; break; }
+      sel = tris[q];
+    }
+    /* 三角形内用重心坐标均匀取点：两个独立随机数，r1+r2>1 时翻转（保持均匀）。
+       注意这里是**新抽两个**，不是从 u 派生 —— 派生出来的两个数在 u 上强相关，
+       会把采样压到三角面的一条对角线上，区域里就出现一道明显的斜纹。 */
+    var uu = rnd(), vv = rnd();
+    if (uu + vv > 1) { uu = 1 - uu; vv = 1 - vv; }
+    var ww = 1 - uu - vv;
+    return {
+      x: ww * sel.a.x + uu * sel.b.x + vv * sel.c.x,
+      y: ww * sel.a.y + uu * sel.b.y + vv * sel.c.y
+    };
+  }
+
+  /* 耳切法三角剖分（简单多边形，顶点顺序任意 —— 先按有符号面积统一定成逆时针）。 */
+  function earClip(poly) {
+    var n = poly.length;
+    var tris = [];
+    if (n < 3) return tris;
+    /* 有符号面积 < 0 就反向，保证是逆时针 */
+    var area2 = 0;
+    for (var i = 0; i < n; i++) {
+      var q = poly[(i + 1) % n];
+      area2 += poly[i].x * q.y - q.x * poly[i].y;
+    }
+    var v = poly.slice();
+    if (area2 < 0) v.reverse();
+    var guard = 0;
+    while (v.length > 3 && guard++ < 1000) {
+      var found = false;
+      for (var a = 0; a < v.length; a++) {
+        var b = (a + 1) % v.length, c = (a + 2) % v.length;
+        var A = v[a], B = v[b], C = v[c];
+        /* 凸点判定（逆时针时叉积 > 0） */
+        var cross = (B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x);
+        if (cross <= 1e-12) continue;
+        /* 耳朵里不能有别的顶点 */
+        var ok = true;
+        for (var t = 0; t < v.length; t++) {
+          if (t === a || t === b || t === c) continue;
+          if (pointInTri(v[t], A, B, C)) { ok = false; break; }
+        }
+        if (!ok) continue;
+        tris.push({ a: A, b: B, c: C });
+        v.splice(b, 1);
+        found = true;
+        break;
+      }
+      if (!found) break;      /* 自交等病态情况：剩下的丢掉，返回已剖出来的部分 */
+    }
+    if (v.length === 3) tris.push({ a: v[0], b: v[1], c: v[2] });
+    return tris;
+  }
+
+  function pointInTri(p, a, b, c) {
+    /* **严格**内部判定（2026-12-07）：落在边上的点**不算**内部。
+       这一点是耳切法能不能跑起来的关键 —— 轨道采样点非常密，
+       相邻顶点几乎就落在耳朵三角形的边上；如果把「在边上」也算作内部，
+       那么每剪一个耳朵都会被旁边的邻居否决，最后 tris 一个都出不来，
+       采样会全部退化到质心（实测就是这样：200 颗粒子全堆在同一个点）。 */
+    var d1 = (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y);
+    var d2 = (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y);
+    var d3 = (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y);
+    return d1 > 1e-9 && d2 > 1e-9 && d3 > 1e-9;
+  }
+
   /* 把轨道采样成一串点，供画布描边用（每段固定 24 步，够顺滑也不贵）。
      闭合轨道会多采一段，画出来首尾相接。 */
   function trackPolyline(track, steps) {
@@ -13165,7 +13275,23 @@ window.addEventListener('unhandledrejection', function (event) {
            看起来是一道旋转的弧（见 sampleEmitter 里的 cycleAngle）。
            2026-11-03 第二十一轮：矩形和锥形没有这一行，值一律钉成随机
            （见 enforceEmissionRules）。 */
-        angleOrder: 'random'
+        angleOrder: 'random',
+        /* 轨道发射器（2026-12-07 按用户要求，照参考站的「发射器形状 → 轨道」搬过来）：
+           粒子直接生在**一条已有轨道的曲线上**（或它围成的区域里），
+           而不是从某个形状的体积里冒出来。
+             trackId        用哪条轨道（项目级 tracks[]，和「发射器跟随」同一个池子）
+             trackEmitLoc   发射位置：on_path（沿轨道曲线）/ in_area（轨道围成的区域）
+             trackAngleMode 发射方向：outward（由区域中心朝外，默认）/ random（随机）/ fixed（固定角度）
+             trackEmitAngle 固定角度时用的角度
+             trackOriginX/Y 朝外发射时用的「中心」偏移；不填则用轨道节点的质心
+          世界 / 局部：轨道节点存的是世界坐标，和「发射器跟随」一样，
+           这里减去系统位置、按系统旋转逆变换回**局部**，粒子就和其它形状一样
+           以局部坐标存，导出时由 _GEN 承担整体位移。 */
+        trackId: '',
+        trackEmitLoc: 'on_path',
+        trackAngleMode: 'outward',
+        trackEmitAngle: 0,
+        trackOriginX: 0, trackOriginY: 0
       },
       base: {
         speedMode: 'fixed', speedMin: 150, speedMax: 300,
@@ -13996,6 +14122,58 @@ window.addEventListener('unhandledrejection', function (event) {
         ang = Math.atan2(y - (e.y || 0), x - (e.x || 0)) * 180 / Math.PI;
       } else {
         ang = e.emitAngle || 0;
+      }
+    } else if (e.type === 'track') {
+      /* 轨道发射器（2026-12-07）：粒子生在轨道曲线上 / 轨道围成的区域里。
+         参考站的做法是「先得世界坐标，再减去系统位置换成局部」——
+         我们也一样，但还多一步系统旋转的逆变换（我们的系统能转，参考站那版这里没处理）。
+         轨道点不在时退回发射器 x / y，不至于把粒子全丢到原点。 */
+      var trk = trackById(e.trackId);
+      var tp = null;
+      if (trk && trk.nodes && trk.nodes.length) {
+        if (String(e.trackEmitLoc || 'on_path') === 'in_area') {
+          tp = trackSampleArea(trk, rng(), rng);
+        }
+        if (!tp) tp = trackPointAt(trk, rng());
+      }
+      if (tp) {
+        /* 世界 → 局部：减系统位置，再逆转系统旋转 */
+        var tpPos = systemPosAt(sys());
+        var tdx = tp.x - tpPos.x, tdy = tp.y - tpPos.y;
+        var tra = rad(Number(sys().rotation) || 0);
+        if (tra) {
+          var tc = Math.cos(tra), ts = Math.sin(tra);
+          x = tdx * tc + tdy * ts;
+          y = -tdx * ts + tdy * tc;
+        } else {
+          x = tdx; y = tdy;
+        }
+        /* 发射方向 */
+        var tam = String(e.trackAngleMode || 'outward');
+        if (tam === 'fixed') {
+          ang = Number(e.trackEmitAngle) || 0;
+        } else if (tam === 'random') {
+          ang = rng() * 360;
+        } else {
+          /* 朝外：由「区域中心」指向粒子。中心默认取轨道节点的质心
+             （参考站也是质心），也可以用 trackOriginX/Y 自己指定。 */
+          var ox, oy;
+          var hasOrg = (Number(e.trackOriginX) || 0) !== 0 || (Number(e.trackOriginY) || 0) !== 0;
+          if (hasOrg) {
+            ox = (Number(e.trackOriginX) || 0); oy = (Number(e.trackOriginY) || 0);
+          } else {
+            var sx0 = 0, sy0 = 0;
+            for (var ni = 0; ni < trk.nodes.length; ni++) { sx0 += trk.nodes[ni].x; sy0 += trk.nodes[ni].y; }
+            sx0 /= trk.nodes.length; sy0 /= trk.nodes.length;
+            var odx = sx0 - tpPos.x, ody = sy0 - tpPos.y;
+            if (tra) {
+              var oc = Math.cos(tra), os = Math.sin(tra);
+              ox = odx * oc + ody * os; oy = -odx * os + ody * oc;
+            } else { ox = odx; oy = ody; }
+          }
+          var vx0 = x - ox, vy0 = y - oy;
+          ang = (Math.abs(vx0) < 1e-9 && Math.abs(vy0) < 1e-9) ? 90 : deg(Math.atan2(vy0, vx0));
+        }
       }
     } else if (e.type === 'cone') {
       /* 锥形没有「发射规律」（2026-11-03 第二十一轮删掉），「发射方向」也只有
@@ -15757,6 +15935,60 @@ window.addEventListener('unhandledrejection', function (event) {
   function drawEmitterGizmo(ctx, s, cx, cy, zoom) {
     var e = s.emitter;
     if (!e.show) return;
+    /* 轨道发射器（2026-12-07）：发射范围**不是** emitter.x / y 附近的一小块，
+       而是整条轨道，所以不能走下面那套「平移到发射点再画形状」的路子。
+       这里直接把所选轨道按世界坐标描一遍（高亮成发射器的颜色），
+       in_area 时再填一层淡色表示「区域」，并标出朝外发射用的中心（质心）。
+       画完就 return —— 轨道没有「点状图标」可言。 */
+    if (e.type === 'track') {
+      var trk = trackById(e.trackId);
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = EMITTER_GIZMO_COLOR;
+      ctx.fillStyle = EMITTER_GIZMO_COLOR;
+      ctx.lineWidth = 2;
+      if (trk && trk.nodes && trk.nodes.length >= 2) {
+        var pl = trackPolyline(trk, 24);
+        ctx.beginPath();
+        for (var pi = 0; pi < pl.length; pi++) {
+          var sx3 = cx + pl[pi].x * zoom, sy3 = cy - pl[pi].y * zoom;
+          if (pi === 0) ctx.moveTo(sx3, sy3); else ctx.lineTo(sx3, sy3);
+        }
+        if (String(e.trackEmitLoc || 'on_path') === 'in_area') {
+          ctx.closePath();
+          ctx.globalAlpha = .18;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+        ctx.stroke();
+        /* 中心（朝外发射的原点）：填了 X / Y 就用它，否则用节点质心 */
+        var ox = Number(e.trackOriginX) || 0, oy = Number(e.trackOriginY) || 0;
+        if (ox === 0 && oy === 0) {
+          var ax2 = 0, ay2 = 0;
+          for (var ni2 = 0; ni2 < trk.nodes.length; ni2++) { ax2 += trk.nodes[ni2].x; ay2 += trk.nodes[ni2].y; }
+          ox = ax2 / trk.nodes.length; oy = ay2 / trk.nodes.length;
+        }
+        if (String(e.trackAngleMode || 'outward') === 'outward') {
+          var osx = cx + ox * zoom, osy = cy - oy * zoom;
+          ctx.beginPath();
+          ctx.moveTo(osx - 6, osy); ctx.lineTo(osx + 6, osy);
+          ctx.moveTo(osx, osy - 6); ctx.lineTo(osx, osy + 6);
+          ctx.stroke();
+        }
+      } else {
+        /* 还没选轨道：在发射器位置上画个「轨道」提示，别让它看起来像没生效 */
+        var wpo = worldFromLocal(s, Number(e.x) || 0, Number(e.y) || 0, time);
+        var scx = cx + wpo[0] * zoom, scy = cy - wpo[1] * zoom;
+        ctx.beginPath();
+        ctx.arc(scx, scy, 14 * zoom, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(scx - 7 * zoom, scy + 7 * zoom); ctx.lineTo(scx + 7 * zoom, scy - 7 * zoom);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
     /* 发射器跟随（2026-12-05）：开启之后，图标要画在「轨道当前进度的位置」，
        而不是 emitter.x / y。以前这里固定读 emitter.x/y，于是粒子确实沿轨道
        出生了、画布上的发射器图标却钉在原地 —— 用户看到的就是
@@ -18443,7 +18675,7 @@ window.addEventListener('unhandledrejection', function (event) {
          冒出来」，是同一组问题，中间隔着别的行就得来回找。
          原来这里还有一行「发射器形状」小标题，已删掉 —— 折叠组本身就叫
          「发射模式」，小标题纯属重复。 */
-      fSeg('发射器类型', 'emitter.type', [['point', '点'], ['circle', '圆'], ['rect', '矩形'], ['cone', '锥形']]) +
+      fSeg('发射器类型', 'emitter.type', [['point', '点'], ['circle', '圆'], ['rect', '矩形'], ['cone', '锥形'], ['track', '轨道']]) +
       /* 2026-10-31 第四轮：整段按用户列出的顺序重排 ——
          发射方式 → 发射器类型 → 发射方向 → 每秒发射 → 持续时间 →
          显示发射器形状 → 首尾循环 → 生成衔接动画 → 生成结束衔接动画。
@@ -18616,6 +18848,16 @@ window.addEventListener('unhandledrejection', function (event) {
       fNum('锥形角度', 'emitter.coneAngle', { step: 1, min: 0, max: 360, when: 'emitter.type=cone' }) +
       fNum('锥形旋转', 'emitter.rotation', { step: 1, when: 'emitter.type=cone' }) +
       fCheck('显示发射器形状', 'emitter.show', 'emitter.type=cone') +
+      /* 轨道发射器（2026-12-07 按用户要求，照参考站的「发射器形状 → 轨道」搬过来）：
+         选一条已有轨道，粒子就生在这条曲线上（或它围成的区域里）。
+         「发射位置」= 沿轨道 / 在区域内；「发射方向」= 朝外（由质心指向粒子）/
+         随机 / 固定。朝外的「中心」可以用 X / Y 覆盖，都填 0 就用轨道质心。 */
+      fTrackSelect('轨道', 'emitter.trackId', 'emitter.type=track') +
+      fCycle('发射位置', 'emitter.trackEmitLoc', [['on_path', '沿轨道'], ['in_area', '在区域内']], 'emitter.type=track', true) +
+      fCycle('发射方向', 'emitter.trackAngleMode', [['outward', '朝外'], ['random', '随机'], ['fixed', '固定']], 'emitter.type=track', true) +
+      fNum('固定角度', 'emitter.trackEmitAngle', { step: 1, when: 'emitter.type=track;emitter.trackAngleMode=fixed' }) +
+      fNum('中心 X', 'emitter.trackOriginX', { step: 10, when: 'emitter.type=track;emitter.trackAngleMode=outward' }) +
+      fNum('中心 Y', 'emitter.trackOriginY', { step: 10, when: 'emitter.type=track;emitter.trackAngleMode=outward' }) +
       /* 首尾循环 / 两个衔接动画原来都带 `data-when="emission.mode=stream"`，
          爆发模式下整行隐藏 —— 用户报「开启后不生效」的真正原因就在这里：
          他的粒子是爆发发射，这三行压根没出现在界面上，自然无从开启。
@@ -19005,7 +19247,12 @@ window.addEventListener('unhandledrejection', function (event) {
     point: ['random'],
     circle: ['radial', 'fixed'],
     rect: ['radial', 'fixed'],
-    cone: ['radial']
+    cone: ['radial'],
+    /* 轨道（2026-12-07）：方向由它自己那一行「发射方向」控制
+       （朝外 / 随机 / 固定，见 sampleEmitter 的 track 分支），
+       所以这里只列一个占位值，避免 enforceEmissionRules 去改它的 angleMode
+       —— 那一行对轨道没有意义。 */
+    track: ['random']
   };
 
   function angleModesFor(type) {
@@ -19107,7 +19354,10 @@ window.addEventListener('unhandledrejection', function (event) {
        切过来会被收成径向，界面显示的和粒子实际跑的不会脱节。 */
     var modes = angleModesFor(s.emitter.type);
     if (modes.indexOf(String(s.emitter.angleMode)) < 0) s.emitter.angleMode = modes[0];
-    if (s.emitter.type === 'rect' || s.emitter.type === 'cone') s.emitter.angleOrder = 'random';
+    /* 「发射规律」只有点和圆用（界面上那一行也只对这两类显示）。
+       矩形 / 锥形 / 轨道一律钉成随机 —— 轨道的方向由它自己那一行
+       「发射方向」（朝外 / 随机 / 固定）控制，见 sampleEmitter 的 track 分支。 */
+    if (s.emitter.type === 'rect' || s.emitter.type === 'cone' || s.emitter.type === 'track') s.emitter.angleOrder = 'random';
     /* 时间轴时长是算出来的：改它没用，任何路径进来都重新算一遍。 */
     if (path === 'timeline.duration') {
       syncTimelineDuration();
@@ -24168,7 +24418,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.62',
+    version: '1.63',
     enter: enter,
     leave: leave,
     getState: function () {
