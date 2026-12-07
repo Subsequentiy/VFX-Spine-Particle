@@ -2430,6 +2430,47 @@ body.particle-active .sidebar { display: none !important; }
 /* 数量曲线（2026-12-05）：标题行已按用户要求删除，只留范围 / 预设 / 曲线 / 选点行。
    画布加高到 104px，和移动进度曲线一致（矮了看不清斜线走向）。 */
 .pt-count-curve .pt-curve { height: 104px; }
+/* 贴图力场（2026-12-07 按用户要求，UI 照参考图）：
+   上面是「在背景中预览贴图」开关，中间是虚线边框的拖放区，
+   下面两个数字框平分一行。 */
+.pt-field-force { display: grid; gap: 6px; margin-top: 4px; }
+.pt-field-drop {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 7px; border: 1px dashed #3c4351; border-radius: 7px;
+  background: #0f1218; cursor: pointer;
+  transition: border-color .12s ease, background .12s ease;
+}
+.pt-field-drop:hover { border-color: var(--accent); background: #141822; }
+.pt-field-thumb {
+  flex: none; width: 34px; height: 34px; border-radius: 5px;
+  display: grid; place-items: center;
+  background: #171b23; border: 1px solid #2a3040;
+  overflow: hidden;
+}
+.pt-field-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pt-field-plus { font-size: 15px; color: var(--dim); line-height: 1; }
+.pt-field-note {
+  flex: 1 1 0; min-width: 0;
+  font: 9.5px/1.55 var(--sans); color: var(--text-2);
+}
+.pt-field-force-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pt-field-force-cell { display: grid; gap: 3px; min-width: 0; }
+.pt-field-force-cap { font: 10px var(--sans); color: var(--muted); }
+.pt-field-force-cell .pt-num { width: 100%; height: 25px; }
+/* 已选文件名那一行：名字吃掉剩余宽度，✕ 固定宽度 */
+.pt-field-force-file {
+  display: flex; align-items: center; gap: 5px; min-width: 0;
+  font: 9.5px var(--mono); color: var(--dim);
+}
+.pt-field-force-name {
+  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pt-field-force-clear {
+  flex: none; width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent;
+  color: var(--dim); font-size: 11px; cursor: pointer;
+}
+.pt-field-force-clear:hover { background: rgba(242,139,130,.16); color: #ffb4ae; }
 /* 画布进入绘制轨道模式时的光标提示 */
 .pt-stage.track-mode { cursor: crosshair; }
 .pt-stage.track-mode.track-editing { cursor: grabbing; }
@@ -2887,7 +2928,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.41</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.42</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3015,7 +3056,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.41</span>
+          <span class="version">v1.42</span>
         </div>
       </div>
     </aside>
@@ -3445,6 +3486,9 @@ body.particle-active .sidebar { display: none !important; }
 
   <input type="file" id="pt-img-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" multiple hidden>
   <input type="file" id="pt-bg-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" hidden>
+  <!-- 噪波「贴图力场」专用（2026-12-07）：单独一个 input，绝不能和粒子贴图 /
+       背景图那两个混用，否则选来的灰度图会被当成一张粒子贴图参与抽样。 -->
+  <input type="file" id="pt-field-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" hidden>
   <input type="file" id="pt-project-input" accept=".json,application/json" hidden>
   <!-- 录制进度（2026-11-13）：录几十上百帧要几秒，没有进度条会以为卡死。
        和序列帧导出那个 overlay 分开，因为那个带「取消」，语义不一样。 -->
@@ -12616,6 +12660,87 @@ window.addEventListener('unhandledrejection', function (event) {
      乘这个系数把 0~100 这一档校准到「一眼看得出在乱窜」。 */
   var NOISE_GAIN = 3;
 
+  /* ---- 贴图力场（2026-12-07 按用户要求新增）----
+     一张灰度图当力场：白色=最大正向力，黑色=最大反向力，中灰=零力。
+     实现分两步，都是按 url 缓存，避免每帧重新读像素：
+       1) grayFieldFor(url)：把图解码到一张离屏 canvas，把 RGB 转成灰度、
+          存进一个 Float32Array（0~1）。换算一次，之后采样只是查表。
+       2) grayFieldSample(fld, u, v)：双线性插值取灰度 **和它的梯度**，
+          梯度就是力的方向（指向变亮的方向）。
+     图没加载完 / 加载失败时 grayFieldFor 返回 null，力场自动不生效
+     （不会抛错、不会让粒子乱飞）。 */
+  var grayFieldCache = Object.create(null);
+
+  function grayFieldFor(url) {
+    if (!url) return null;
+    var hit = grayFieldCache[url];
+    if (hit) return hit.ok ? hit : null;
+    /* 先占位，防止同一张图被反复发起加载 */
+    var rec = { ok: false, w: 0, h: 0, data: null };
+    grayFieldCache[url] = rec;
+    try {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          /* 力场不需要高精度：缩到 256 见方以内，采样更快、内存更小。
+             灰度图本身信息量低，缩了看不出差别。 */
+          var MAXF = 256;
+          var w = img.naturalWidth || img.width || 0;
+          var h = img.naturalHeight || img.height || 0;
+          if (!w || !h) return;
+          var k = Math.min(1, MAXF / Math.max(w, h));
+          var cw = Math.max(1, Math.round(w * k));
+          var chh = Math.max(1, Math.round(h * k));
+          var cv = document.createElement('canvas');
+          cv.width = cw; cv.height = chh;
+          var cx = cv.getContext('2d');
+          cx.drawImage(img, 0, 0, cw, chh);
+          var px = cx.getImageData(0, 0, cw, chh).data;
+          var out = new Float32Array(cw * chh);
+          for (var i = 0, n = cw * chh; i < n; i++) {
+            /* 亮度：人眼权重（和主流灰度公式一致）。带 alpha 的图按 alpha 预乘，
+               否则透明区域的黑色会被当成「最大反向力」。 */
+            var r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2], a = px[i * 4 + 3] / 255;
+            out[i] = ((0.299 * r + 0.587 * g + 0.114 * b) / 255) * a;
+          }
+          rec.w = cw; rec.h = chh; rec.data = out; rec.ok = true;
+          /* 图刚读完：重算一遍，否则要等下次改参数才看得到效果 */
+          scheduleResim();
+          draw();
+        } catch (err) { /* 跨域 / 解码失败就当没有力场 */ }
+      };
+      img.onerror = function () { rec.ok = false; };
+      img.src = url;
+    } catch (err) { rec.ok = false; }
+    return null;   /* 第一次调用时还没解码完，本轮不施力 */
+  }
+
+  /* 双线性采样：返回 { level, dx, dy }。
+     level 是 0~1 的灰度（中灰 0.5 = 零力），
+     dx / dy 是**归一化的梯度方向**（长度 1 左右），指向变亮的方向。 */
+  function grayFieldSample(fld, u, v) {
+    if (!fld || !fld.ok || !fld.data) return null;
+    var w = fld.w, h = fld.h, d = fld.data;
+    var fx = u * (w - 1), fy = (1 - v) * (h - 1);   /* v 向上为正，图是自上而下存的 */
+    var x0 = Math.floor(fx), y0 = Math.floor(fy);
+    if (x0 < 0) x0 = 0; if (x0 > w - 1) x0 = w - 1;
+    if (y0 < 0) y0 = 0; if (y0 > h - 1) y0 = h - 1;
+    var x1 = x0 + 1 > w - 1 ? w - 1 : x0 + 1;
+    var y1 = y0 + 1 > h - 1 ? h - 1 : y0 + 1;
+    var tx = fx - x0, ty = fy - y0;
+    function at(x, y) { return d[y * w + x]; }
+    var a = at(x0, y0), b = at(x1, y0), c = at(x0, y1), e = at(x1, y1);
+    var level = a * (1 - tx) * (1 - ty) + b * tx * (1 - ty) + c * (1 - tx) * ty + e * tx * ty;
+    /* 梯度（中心差分）：沿 x / y 的变化率。横竖方向按贴图宽高比校正，
+       否则非正方形的图会把力「拉斜」。 */
+    var gx = ((b - a) * (1 - ty) + (e - c) * ty) * w;
+    var gy = ((c - a) * (1 - tx) + (e - b) * tx) * h;
+    var len = Math.sqrt(gx * gx + gy * gy);
+    if (len < 1e-6) return { level: level, dx: 0, dy: 0 };
+    return { level: level, dx: gx / len, dy: -gy / len };   /* 图的 y 向下，翻成向上 */
+  }
+
+
   function pathGet(obj, path) {
     var parts = String(path).split('.');
     var cur = obj;
@@ -13102,7 +13227,19 @@ window.addEventListener('unhandledrejection', function (event) {
           strengthMin: 15,
           strengthMax: 30,
           scale: 100,
-          speed: 1
+          speed: 1,
+          /* 贴图力场（2026-12-07 按用户要求新增）：
+             用一张**灰度图**当力场驱动粒子偏移 ——
+             白色 = 最大正向力，黑色 = 最大反向力，中灰 = 零力。
+             实现上把灰度映射成 [-1, 1]（(灰 - 128) / 127），再用梯度方向当力的
+             方向（梯度 = 灰度变化最陡的方向，粒子会顺着亮度坡往外 / 往里走）。
+             这一套跟原有噪波**互不冲突**：两者都开就叠加。 */
+          fieldOn: false,
+          fieldUrl: '',
+          fieldName: '',
+          fieldPreview: false,  /* 「在背景中预览贴图」：把它铺在画布背景上对位 */
+          fieldScale: 0.01,     /* 缩放：世界坐标 → 贴图 UV 的倍率（参考图默认 0.01） */
+          fieldStrength: 100    /* 力场强度（参考图默认 100） */
         },
         /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
            让发射器沿一条轨道移动，出生位置随之改变 —— 拖尾、卷曲、绕圈的
@@ -13404,6 +13541,16 @@ window.addEventListener('unhandledrejection', function (event) {
     var e = sys_.emission;
     var p = Math.max(0, Number(e.streamStart) || 0) + Math.max(0, Number(e.duration) || 0);
     p = Math.max(p, maxLife(sys_));
+    /* 发射器跟随（2026-12-07 修）：周期里也要算上「移动时长」。
+       发射器走完一趟要移动时长，最晚出生的那颗粒子在那时才出现、再活 maxLife
+       才消失 —— 周期不盖住它，接缝处会缺掉轨道后半段。
+       以前这里没有这一段，于是「首尾循环开着时改移动时长，时间轴一动不动」
+       （用户报的第 2 条 bug）。 */
+    var f = sys_.modifiers && sys_.modifiers.follow;
+    if (f && followActive(sys_.modifiers)) {
+      var fd = Number(f.loop === false ? 0 : f.duration);
+      if (isFinite(fd) && fd > 0) p = Math.max(p, fd + maxLife(sys_));
+    }
     return Math.max(TIMELINE_MIN, Math.min(timelineCap(), Math.ceil(p * 10 - 1e-9) / 10));
   }
 
@@ -13418,8 +13565,8 @@ window.addEventListener('unhandledrejection', function (event) {
      这时时长由「移动时长」接手；持续发射如果比移动时长还长，就用发射的那个。 */
   function naturalDuration(s) {
     s = s || sys();
-    if (s.emission.mode === 'stream' && s.emission.seamless) return loopPeriod(s);
     var e = s.emission;
+    /* 先算出「发射窗口结束」时刻，下面几条分支都要用 */
     var end = e.mode === 'burst'
       ? Math.max(0, Number(e.time) || 0)
       : Math.max(0, Number(e.streamStart) || 0) + Math.max(0, Number(e.duration) || 0);
@@ -13428,13 +13575,30 @@ window.addEventListener('unhandledrejection', function (event) {
     if (e.mode === 'burst' && e.countMode === 'curve') {
       end = Math.max(end, (Number(e.time) || 0) + Math.max(0, Number(e.duration) || 0));
     }
-    /* 只在跟随真的生效时才算（有轨道 + 已开启）：
-       没轨道时跟随是空转，不该因为它把时间轴拉长。 */
+
+    /* 跟随是否真的生效（有轨道 + 已开启）：没轨道时是空转，不该拉长时间轴。 */
     var f = s.modifiers && s.modifiers.follow;
-    if (f && followActive(s.modifiers)) {
-      var fd = Number(f.duration);
-      if (isFinite(fd) && fd > 0) end = Math.max(end, fd);
+    var fActive = !!(f && followActive(s.modifiers));
+    var fd = fActive ? Number(f.duration) : 0;
+    var hasFd = isFinite(fd) && fd > 0;
+
+    /* ① 跟随「播一次」（2026-12-07 按用户要求）：
+       发射器走到终点就停，最晚出生的那颗粒子在「移动时长」处才出现、
+       再活最长生命才消失 —— 所以时间轴 = 移动时长 + 粒子死亡时间。
+       这种情况**不走首尾循环那条路**：发射器不绕回，接缝本来就不可能重合，
+       硬套周期只会把时长算短。 */
+    if (hasFd && f.loop === false) {
+      end = Math.max(end, fd);
+      return Math.max(TIMELINE_MIN, Math.min(timelineCap(),
+        Math.ceil((end + maxLife(s)) * 10 - 1e-9) / 10));
     }
+
+    /* ② 首尾循环：时长就是周期（周期里已算上跟随，见 loopPeriod） */
+    if (e.mode === 'stream' && e.seamless) return loopPeriod(s);
+
+    /* ③ 其余情况：发射结束时刻（或移动时长，取长的） + 最长生命。
+       跟随循环播放时发射器会反复走，时间轴只需盖住**一趟**。 */
+    if (hasFd) end = Math.max(end, fd);
     return Math.max(TIMELINE_MIN, Math.min(timelineCap(), Math.ceil((end + maxLife(s)) * 10 - 1e-9) / 10));
   }
 
@@ -14122,8 +14286,7 @@ window.addEventListener('unhandledrejection', function (event) {
 
       if (mNoise.enabled) {
         var ns = Math.max(1, Number(mNoise.scale) || 100);
-        var nsp = Number(mNoise.speed) || 1;
-        /* 噪波强度（2026-11-14 第五十二轮）：固定 / 随机两种模式，
+        var nsp = Number(mNoise.speed) || 1;        /* 噪波强度（2026-11-14 第五十二轮）：固定 / 随机两种模式，
            和重力、风一致。随机权重沿用 p.gravRand，不额外抽随机数、
            不改动已有的随机序列。每颗粒子各取一个强度，所以同一团里
            有的窜得猛、有的几乎不动，看着才像噪波而不是整体平移。 */
@@ -14145,6 +14308,42 @@ window.addEventListener('unhandledrejection', function (event) {
           : nFixed;
         ax += noise2(p.x / ns + npx + nt, p.y / ns + npy) * strg;
         ay += noise2(p.x / ns + npx + 37.7 + nt * 0.7, p.y / ns + npy + 53.1) * strg;
+      }
+
+      /* 贴图力场（2026-12-07 按用户要求新增）：
+         把一张灰度图当力场 —— 白 = 最大正向力、黑 = 最大反向力、中灰 = 零力。
+         做法是取灰度的**梯度**当力方向（梯度指向变亮的方向），
+         再乘以 (灰 - 中灰) 的符号与强度：
+           · 亮处（>128）力朝「更亮」的方向推（往外/往上坡）
+           · 暗处（<128）力朝「更暗」的方向推（方向被符号翻过来）
+           · 128 附近 = 0，粒子不动
+         这样一张灰度图就是一块「坡面」，粒子会沿坡滚 —— 白凸黑凹、中灰平台。
+         和原有噪波互不冲突，两个都开就叠加。 */
+      /* 力场挂在噪波模块里（UI 就在噪波下面），所以和噪波一起开关 ——
+         关掉噪波时这一块整体隐藏，力场也不该继续施力，否则「看不见的力」
+         会让人找不到原因。 */
+      if (mNoise.enabled && mNoise.fieldOn && mNoise.fieldUrl) {
+        var fld = grayFieldFor(mNoise.fieldUrl);
+        if (fld) {
+          var fs = Number(mNoise.fieldScale);
+          if (!isFinite(fs) || fs === 0) fs = 0.01;
+          var fstr = (Number(mNoise.fieldStrength) || 0) * NOISE_GAIN * 0.02;
+          /* 世界坐标 → 贴图 UV：缩放是「每世界单位占多少 UV」，所以乘上去。
+             0.01 表示 100 个世界单位铺满一整张图（参考图给的默认值）。 */
+          var u = p.x * fs + 0.5;
+          var v = p.y * fs + 0.5;
+          /* 图外不施力：没有贴图的地方就是「没有坡」，比凭空给个边值自然 */
+          if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+            var g = grayFieldSample(fld, u, v);
+            if (g) {
+              /* g.dx / g.dy 是归一化梯度（已按贴图宽高比校正过），
+                 g.level 是 0~1 的灰度。两者相乘 = 「坡的陡度 × 位置高低」。 */
+              var amp = (g.level - 0.5) * 2;   /* -1 .. 1 ，中灰 = 0 */
+              ax += g.dx * amp * fstr;
+              ay += g.dy * amp * fstr;
+            }
+          }
+        }
       }
 
       p.vx += ax * dt;
@@ -15421,6 +15620,49 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.restore();
   }
 
+  /* 力场贴图的「在背景中预览」（2026-12-07 按用户要求）：
+     把灰度图按**它实际施力的范围**铺在画布上，方便对位 ——
+     力场的换算在世界坐标里是 u = x * fieldScale + 0.5，
+     所以图铺满的区间是 x ∈ [−0.5/fs, +0.5/fs]，y 同理。
+     缩放 0.01 时就是原点四周 ±50 个世界单位。
+     半透明叠上去，免得把粒子盖住看不清。 */
+  function drawFieldPreview(ctx, cx, cy, zoom) {
+    var nz = sys().modifiers && sys().modifiers.noise;
+    if (!nz || !nz.fieldPreview || !nz.fieldUrl) return;
+    var img = fieldPreviewImg(nz.fieldUrl);
+    if (!img) return;
+    var fs = Number(nz.fieldScale);
+    if (!isFinite(fs) || fs === 0) fs = 0.01;
+    var halfW = (0.5 / Math.abs(fs)) * zoom;   /* 世界半宽 → 屏幕半宽 */
+    var halfH = halfW * ((img.naturalHeight || img.height) / (img.naturalWidth || img.width || 1));
+    ctx.save();
+    ctx.globalAlpha = 0.55;                     /* 压暗一点，别抢粒子 */
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(img, cx - halfW, cy - halfH, halfW * 2, halfH * 2);
+    ctx.restore();
+    /* 描一圈边框，让「力场覆盖到哪儿」看得清楚 */
+    ctx.save();
+    ctx.strokeStyle = 'rgba(167,139,250,.75)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(Math.round(cx - halfW) + 0.5, Math.round(cy - halfH) + 0.5, Math.round(halfW * 2), Math.round(halfH * 2));
+    ctx.restore();
+  }
+
+  /* 预览用的解码图（按 url 缓存，避免每帧 new Image） */
+  var fieldPreviewCache = Object.create(null);
+  function fieldPreviewImg(url) {
+    if (!url) return null;
+    var hit = fieldPreviewCache[url];
+    if (hit) return hit.ok ? hit.img : null;
+    var rec = { ok: false, img: null };
+    fieldPreviewCache[url] = rec;
+    var img = new Image();
+    img.onload = function () { rec.img = img; rec.ok = true; draw(); };
+    img.onerror = function () { rec.ok = false; };
+    img.src = url;
+    return null;
+  }
+
   /* 画一个系统的粒子。ctx 的合成模式跟着这个系统自己的「混合模式」走，
      所以每个系统各画各的，外面按层级顺序依次调用。 */
   function drawSystemParticles(ctx, idx, cx, cy, zoom) {
@@ -15527,6 +15769,9 @@ window.addEventListener('unhandledrejection', function (event) {
        粒子、发射器依旧在网格之上，所以背景永远在粒子下面。
        当前系统被隐藏时底图也照样显示：它属于场景，不属于某个系统。 */
     if (opts.background !== false) drawBackground(ctx, cx, cy, zoom);
+    /* 力场预览铺在底图之上、网格之下（2026-12-07）：它是「对位用的参考」，
+       和底图同一个层级，但要盖过底图才看得清。 */
+    if (opts.background !== false) drawFieldPreview(ctx, cx, cy, zoom);
 
     if (opts.grid !== false) drawGrid(ctx, W, H, cx, cy, zoom);
 
@@ -18057,6 +18302,10 @@ window.addEventListener('unhandledrejection', function (event) {
       fModeRow('强度', 'modifiers.noise.strengthMode', 'modifiers.noise.strengthMin', 'modifiers.noise.strengthMax', { step: 5, fixedPath: 'modifiers.noise.strength', when: 'modifiers.noise.enabled=true', ariaName: '噪波强度' }) +
       fNum('范围', 'modifiers.noise.scale', { step: 5, min: 1, when: 'modifiers.noise.enabled=true', ariaName: '噪波范围' }) +
       fNum('流速', 'modifiers.noise.speed', { step: 0.1, when: 'modifiers.noise.enabled=true', ariaName: '噪波流速' }) +
+      /* 贴图力场（2026-12-07 按用户要求新增，UI 照参考图）：
+         勾选框「在背景中预览贴图」→ 上传区 → 缩放 / 力场强度。
+         上传区在没有图时是一块虚线框 + 说明文字；有图之后显示缩略图。 */
+      fFieldForce() +
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
          而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
@@ -19393,6 +19642,89 @@ window.addEventListener('unhandledrejection', function (event) {
   function setImagesCollapsed(on) {
     imagesCollapsed = !!on;
     syncImagesHead();
+  }
+
+  /* 贴图力场的图片上传（2026-12-07）。
+     和粒子贴图那条路分开：这里只存一张 url + 文件名，不参与粒子抽取。
+     旧图如果是 blob url 就顺手释放，避免反复换图把内存吃满。 */
+  function setFieldImage(file) {
+    if (!file || !/^image\//.test(file.type)) return;
+    var nz = sys().modifiers.noise;
+    var old = nz.fieldUrl;
+    var url = URL.createObjectURL(file);
+    nz.fieldUrl = url;
+    nz.fieldName = file.name;
+    nz.fieldOn = true;
+    if (old && old.indexOf('blob:') === 0 && old !== url) {
+      try { URL.revokeObjectURL(old); } catch (e) { /* ignore */ }
+    }
+    buildPanels();
+    syncControls();
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    status('已载入力场贴图「' + file.name + '」', 2200);
+  }
+
+  function clearFieldImage() {
+    var nz = sys().modifiers.noise;
+    var old = nz.fieldUrl;
+    nz.fieldUrl = '';
+    nz.fieldName = '';
+    nz.fieldOn = false;
+    nz.fieldPreview = false;
+    if (old && old.indexOf('blob:') === 0) {
+      try { URL.revokeObjectURL(old); } catch (e) { /* ignore */ }
+    }
+    buildPanels();
+    syncControls();
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
+  /* 贴图力场（2026-12-07 按用户要求新增）：UI 照用户给的参考图。
+     结构（自上而下）：
+       ① 勾选框「在背景中预览贴图」—— 把这张灰度图铺在画布背景上对位
+       ② 上传区 —— 没图时是虚线框 + 三条说明；有图时显示缩略图 + 换图按钮
+       ③ 缩放 / 力场强度 两个数字框（同一行两列）
+     数据存在 modifiers.noise.field* 上，所以它跟着噪波模块一起显隐。 */
+  function fFieldForce() {
+    var nz = sys().modifiers.noise;
+    var has = !!(nz.fieldUrl);
+    var thumb = has
+      ? '<img src="' + nz.fieldUrl + '" alt="" title="' + escapeHtml(nz.fieldName || '力场贴图') + '">'
+      : '<span class="pt-field-plus">＋</span>';
+    return '<div class="pt-field-force" data-when="modifiers.noise.enabled=true">' +
+      /* ① 背景预览开关 */
+      '<div class="pt-field">' +
+        '<span class="pt-label" title="把这张灰度图铺在画布背景上，方便对位">在背景中预览贴图</span>' +
+        '<label class="pt-switch"><input type="checkbox" data-path="modifiers.noise.fieldPreview" data-kind="check"><i></i></label>' +
+      '</div>' +
+      /* ② 上传区（整块可点） */
+      '<div class="pt-field-drop" data-field-pick="1"' +
+        ' title="点这里选一张灰度图（也可以把图片直接拖进来）">' +
+        '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
+        '<span class="pt-field-note">上传一张灰度图。<br>' +
+          '白色=最大正向力，黑色=最大反向力，中灰=零力。贴图作为力场驱动粒子偏移。</span>' +
+      '</div>' +
+      /* ③ 缩放 / 力场强度 */
+      '<div class="pt-field-force-nums">' +
+        '<span class="pt-field-force-cell">' +
+          '<span class="pt-field-force-cap">缩放</span>' +
+          '<input class="pt-num" type="number" step="0.01" data-path="modifiers.noise.fieldScale" data-kind="num"' +
+            ' aria-label="力场缩放" title="每世界单位占多少张图：0.01 = 100 个世界单位铺满一整张图">' +
+        '</span>' +
+        '<span class="pt-field-force-cell">' +
+          '<span class="pt-field-force-cap">力场强度</span>' +
+          '<input class="pt-num" type="number" step="1" data-path="modifiers.noise.fieldStrength" data-kind="num"' +
+            ' aria-label="力场强度" title="力场推得有多猛；中灰区域在任何强度下都不受力">' +
+        '</span>' +
+      '</div>' +
+      (has ? '<div class="pt-field-force-file"><span class="pt-field-force-name" title="' +
+        escapeHtml(nz.fieldName || '') + '">' + escapeHtml(nz.fieldName || '') + '</span>' +
+        '<button class="pt-field-force-clear" type="button" data-field-clear="1" title="移除这张力场贴图">✕</button></div>' : '') +
+      '</div>';
   }
 
   /* 轴心输入框 / 滑块的値 ← 模型（撤销 / 切系统之后要跟上），跳过正在编辑的那个。 */
@@ -22347,6 +22679,15 @@ window.addEventListener('unhandledrejection', function (event) {
          增删点直接在曲线上双击。 */
       if (event.target.closest && event.target.closest('[data-track-add]')) { addTrack(); return; }
       if (event.target.closest && event.target.closest('[data-track-del]')) { deleteTrack(); return; }
+      /* 力场贴图：点虚线区选图 / 点 ✕ 移除（2026-12-07） */
+      if (event.target.closest && event.target.closest('[data-field-pick]')) {
+        if (dom.fieldInput) dom.fieldInput.click();
+        return;
+      }
+      if (event.target.closest && event.target.closest('[data-field-clear]')) {
+        clearFieldImage();
+        return;
+      }
       /* 数量模式的 ▾ 箭头（2026-12-05）：点一下在 固定 ↔ 曲线 之间切。
          位置在输入框行尾，和「速度」「生命」那些行的 ▾ 同一个交互。 */
       if (event.target.closest && event.target.closest('[data-count-mode-toggle]')) {
@@ -22519,6 +22860,14 @@ window.addEventListener('unhandledrejection', function (event) {
       dom.imgInput.value = '';
     });
 
+    /* 力场贴图的文件选择（2026-12-07）：单独一条通道 */
+    if (dom.fieldInput) {
+      dom.fieldInput.addEventListener('change', function () {
+        if (dom.fieldInput.files && dom.fieldInput.files.length) setFieldImage(dom.fieldInput.files[0]);
+        dom.fieldInput.value = '';
+      });
+    }
+
     /* 背景图层：单独的 file input，绝不能和粒子贴图那个混用，
        否则底图会被当成一张粒子贴图参与抽取。 */
     if (dom.bgPick) dom.bgPick.addEventListener('click', function () { dom.bgInput.click(); });
@@ -22589,7 +22938,7 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.bgToggle = $('pt-bg-toggle');
     dom.bgClear = $('pt-bg-clear');
     dom.bgInput = $('pt-bg-input');
-
+    dom.fieldInput = $('pt-field-input');
     buildProps();
     buildPanels();
     bindGroupFolds();
@@ -23145,7 +23494,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.41',
+    version: '1.42',
     enter: enter,
     leave: leave,
     getState: function () {
