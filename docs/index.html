@@ -2962,7 +2962,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.57</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.58</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3090,7 +3090,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.57</span>
+          <span class="version">v1.58</span>
         </div>
       </div>
     </aside>
@@ -15873,12 +15873,16 @@ window.addEventListener('unhandledrejection', function (event) {
       if (alpha <= 0.002) continue;
       var sf = lifeScale(life.scale, u);
       if (sf[0] <= 0.001 && sf[1] <= 0.001) continue;
-      /* 局部空间 + 跟随（方案 A）：粒子的出生时刻决定它当时跟着系统走到了哪儿。
-         p.age 是它活到现在多久，所以出生时刻 birth = 当前时刻 − age。
-         每个粒子用**自己出生那一刻**的系统位置，整块系统沿轨道移动时，
-         先前吐出来的粒子就留在它们出生的地方、形成一条拖尾。
-         世界空间 / 没开跟随时 systemPosAt 返回的就是静态 position，行为不变。 */
-      var wp = worldFromLocal(s, p.x, p.y, time - (Number(p.age) || 0));
+      /* 局部空间 + 跟随：整块系统**刚性平移**（2026-12-07 对齐参考站的语义）。
+         所有粒子都用**当前时刻**的系统位置换算 —— 于是它们作为一个整体
+         跟着轨道一起走，彼此之间的散布只来自各自的飞行速度，不会形成拖尾。
+
+         （这里曾按「每个粒子用自己出生时刻的系统位置」实现过一版，
+         效果是先前吐出来的粒子留在出生地、拖出一条沿轨道的带子。
+         参考站不是这样：它的 local 空间是「系统整体偏移」，
+         粒子只保留自己的局部坐标、每帧一起被平移。现按它的做法改。）
+         世界空间 / 没开跟随时 systemPosAt 返回静态 position，行为不变。 */
+      var wp = worldFromLocal(s, p.x, p.y, time);
       var sx = cx + wp[0] * zoom;
       var sy = cy - wp[1] * zoom;
       var spr = spriteFor(s, p, cs.c);
@@ -23814,7 +23818,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.57',
+    version: '1.58',
     enter: enter,
     leave: leave,
     getState: function () {
