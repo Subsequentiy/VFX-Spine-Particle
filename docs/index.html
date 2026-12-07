@@ -2215,9 +2215,13 @@ body.particle-active .sidebar { display: none !important; }
   width: 100%; height: 25px; padding: 0 8px;
   border: 1px solid var(--line); border-radius: 6px;
   background: #0c0e13; color: var(--text);
-  font-size: 11px; text-align: right; cursor: pointer;
+  font-size: 11px; text-align: right;
+  /* 纯显示：不给 pointer 光标，也不再随悬停变色（2026-12-07 按用户要求）——
+     切换只走行尾那颗 ▾，值格不该再暗示「这里能点」。 */
+  cursor: default;
+  display: flex; align-items: center; justify-content: flex-end;
+  user-select: text;
 }
-.pt-cycle-val:hover { border-color:color-mix(in srgb, rgba(167, 139, 250, 0.55) calc(var(--ui-accent-inv) * 100%), rgba(0, 0, 0, 0.55)); }
 /* 值那一格压在最上层（2026-12-07）：加了行尾 ▾ 之后，两者在窄行里挨得很近，
    给它一个明确的层叠顺序，保证「点框」永远点得到、不会被箭头盖住。 */
 .pt-cycle-field > .pt-cycle-val { position: relative; z-index: 1; }
@@ -2449,25 +2453,25 @@ body.particle-active .sidebar { display: none !important; }
    用面板通用的 .pt-val-field 三列结构（这两个类定义见别处）。
    （原来自绘的 .pt-field-force-nums / -cell / -cap 已随改版删除。） */
 .pt-field-force { display: grid; gap: 6px; margin-top: 4px; }
+/* 拖放区：2026-12-07 说明文字删掉之后，它只剩一个缩略图，
+   所以改成「一整块高度固定、缩略图居中」的方形投放区，
+   不再按内容撑高。整块都可点（ideally 也支持把图拖进来）。 */
 .pt-field-drop {
-  display: flex; align-items: flex-start; gap: 8px;
-  padding: 7px; border: 1px dashed #3c4351; border-radius: 7px;
+  display: grid; place-items: center;
+  padding: 10px; min-height: 56px;
+  border: 1px dashed #3c4351; border-radius: 7px;
   background: #0f1218; cursor: pointer;
   transition: border-color .12s ease, background .12s ease;
 }
 .pt-field-drop:hover { border-color: var(--accent); background: #141822; }
 .pt-field-thumb {
-  flex: none; width: 34px; height: 34px; border-radius: 5px;
+  width: 36px; height: 36px; border-radius: 5px;
   display: grid; place-items: center;
   background: #171b23; border: 1px solid #2a3040;
   overflow: hidden;
 }
 .pt-field-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pt-field-plus { font-size: 15px; color: var(--dim); line-height: 1; }
-.pt-field-note {
-  flex: 1 1 0; min-width: 0;
-  font: 9.5px/1.55 var(--sans); color: var(--text-2);
-}
 /* 已选文件名那一行：名字吃掉剩余宽度，✕ 固定宽度 */
 .pt-field-force-file {
   display: flex; align-items: center; gap: 5px; min-width: 0;
@@ -2964,7 +2968,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.52</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.53</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3092,7 +3096,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.52</span>
+          <span class="version">v1.53</span>
         </div>
       </div>
     </aside>
@@ -15135,7 +15139,10 @@ window.addEventListener('unhandledrejection', function (event) {
        同时给提示说清楚先去上面「轨道」卡片新建。 */
     var empty = !tracks.length;
     if (empty) {
-      opts = '<option value="">（还没有轨道）</option>';
+      /* 占位文案 2026-12-07 按用户要求从「（还没有轨道）」缩成「无轨道」——
+         下拉只有 78px 宽，原来那串 6 个全角字被截成「（还没有…」，
+         看着像字没显示全。三个字放得下。 */
+      opts = '<option value="">无轨道</option>';
     }
     return '<div class="pt-field pt-val-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
@@ -16546,8 +16553,14 @@ window.addEventListener('unhandledrejection', function (event) {
     return '<div class="pt-field pt-mode-field pt-cycle-field pt-half-field"' + (when ? ' data-when="' + when + '"' : '') +
       (offWhen ? ' data-off-when="' + offWhen + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
-      '<button class="pt-cycle-val" type="button" data-cycle-val="' + path + '" data-cycle-opts="' + data +
-      '" aria-label="' + label + '：点击切换">' + options[0][1] + '</button>' +
+      /* 值那一格是**纯显示**，不响应点击（2026-12-07 按用户要求）。
+         以前它是 <button>，点「正常」两个字就切到「相加」、点「相加」切回「正常」——
+         用户反馈这种「文字本身就是按钮」的交互会误触（想选中文字或只是看一眼
+         当前值，结果就切了）。现在只有行尾那颗 ▾ 能切；值格改成 span，
+         点击委托里 `[data-cycle-val]` 那支会把它忽略掉，光标也不给 pointer。
+         保留 data-cycle-val / data-cycle-opts 两个属性：syncControls 靠它们
+         写显示文字，箭头那支也从同一行里找它读选项。 */
+      '<span class="pt-cycle-val" data-cycle-val="' + path + '" data-cycle-opts="' + data + '">' + options[0][1] + '</span>' +
       /* 行尾箭头：落在第三列（18px），和上面几行的 ▾ / 复位按钮对齐在一条竖线上 */
       '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="' + path +
       '" aria-label="' + label + '：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
@@ -18376,9 +18389,12 @@ window.addEventListener('unhandledrejection', function (event) {
       fModeRow('强度', 'modifiers.noise.strengthMode', 'modifiers.noise.strengthMin', 'modifiers.noise.strengthMax', { step: 5, fixedPath: 'modifiers.noise.strength', when: 'modifiers.noise.enabled=true', ariaName: '噪波强度' }) +
       fNum('范围', 'modifiers.noise.scale', { step: 5, min: 1, when: 'modifiers.noise.enabled=true', ariaName: '噪波范围' }) +
       fNum('流速', 'modifiers.noise.speed', { step: 0.1, when: 'modifiers.noise.enabled=true', ariaName: '噪波流速' }) +
-      /* 贴图力场（2026-12-07 按用户要求新增，UI 照参考图）：
-         勾选框「在背景中预览贴图」→ 上传区 → 缩放 / 力场强度。
-         上传区在没有图时是一块虚线框 + 说明文字；有图之后显示缩略图。 */
+      /* 「使用贴图力场控制扰动」总开关（2026-12-07 按用户要求新增）：
+         它管着下面整块力场 UI（预览开关 / 上传区 / 缩放 / 力场强度）——
+         关着时那一整块都不显示，打开才出现。默认关。
+         模拟那边也要它开着才施力（见 updateParticles 里的条件）。 */
+      fCheck('使用贴图力场控制扰动', 'modifiers.noise.fieldOn', 'modifiers.noise.enabled=true') +
+      /* 贴图力场：勾选框「在背景中预览贴图」→ 上传区 → 缩放 / 力场强度。 */
       fFieldForce() +
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
@@ -19810,18 +19826,19 @@ window.addEventListener('unhandledrejection', function (event) {
     var thumb = has
       ? '<img src="' + nz.fieldUrl + '" alt="">'
       : '<span class="pt-field-plus">＋</span>';
-    return '<div class="pt-field-force" data-when="modifiers.noise.enabled=true">' +
+    return '<div class="pt-field-force" data-when="modifiers.noise.enabled=true;modifiers.noise.fieldOn=true">' +
       /* ① 背景预览开关 */
       '<div class="pt-field">' +
         '<span class="pt-label">在背景中预览贴图</span>' +
         '<label class="pt-switch"><input type="checkbox" data-path="modifiers.noise.fieldPreview" data-kind="check"><i></i></label>' +
       '</div>' +
-      /* ② 上传区（整块可点） */
+      /* ② 上传区（整块可点）
+            2026-12-07 按用户要求把那三行说明文字删掉了 ——
+            这块儿就一个「点这儿选图」的动作，图本身一眼就认得出，
+            说明留着只是把卡片撑高。 */
       '<div class="pt-field-drop" data-field-pick="1"' +
         '>' +
         '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
-        '<span class="pt-field-note">上传一张灰度图。<br>' +
-          '白色=最大正向力，黑色=最大反向力，中灰=零力。贴图作为力场驱动粒子偏移。</span>' +
       '</div>' +
       /* ③ 缩放 / 力场强度（2026-12-07 按用户要求改成「标签在左、输入框在右」）。
          用 `.pt-val-field` 的三列结构，所以两个输入框的宽度和右边缘
@@ -22858,9 +22875,11 @@ window.addEventListener('unhandledrejection', function (event) {
         onModeToggle(toggle);
         return;
       }
+      /* 值那一格不再响应点击（2026-12-07 按用户要求，见 fCycle 的注释）：
+         它现在是 <span>，点了什么都不做 —— 切换只走行尾那颗 ▾。
+         以前这一支是「点值格 = 切下一个」，容易误触（想选文字就切了值）。 */
       var cycle = event.target.closest('[data-cycle-val]');
       if (cycle) {
-        onCycleToggle(cycle);
         return;
       }
       /* 行尾 ▾ 箭头（2026-12-07）：和点值那一格是同一个动作 ——
@@ -23635,7 +23654,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.52',
+    version: '1.53',
     enter: enter,
     leave: leave,
     getState: function () {
