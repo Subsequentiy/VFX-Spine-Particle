@@ -2962,7 +2962,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.58</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.59</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3090,7 +3090,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.58</span>
+          <span class="version">v1.59</span>
         </div>
       </div>
     </aside>
@@ -13063,7 +13063,22 @@ window.addEventListener('unhandledrejection', function (event) {
     var start = Number(f.startOffset);
     if (!isFinite(start)) start = 0;
     var u = (t / dur) + start;
-    u = u - Math.floor(u);                       /* 取小数部分 = 循环播放 */
+    /* 循环 / 只走一遍（2026-12-07 按用户要求）：
+       · **首尾循环开着**（或无持续发射的周期可言）→ 取小数部分，反复绕回起点；
+       · **首尾循环关掉** → 进度夹在 [0,1]，走到终点就**停在终点**，不再走第二遍。
+       以前这里无条件取小数部分，于是关掉首尾循环后，时间轴一旦比「移动时长」长，
+       发射器就会绕回去再走一遍 —— 用户看到的是「沿轨道走了两遍」。
+       现在关掉首尾循环时正好一趟：起点 → 终点，然后一直停在终点。
+
+       用「发射方式 = 持续 且 首尾循环开着」来判定是否该循环：爆发模式本来
+       就没有周期可接（时间轴是「发射时刻 + 生命」），跟随时应该走一趟就停。 */
+    var sSeam = sys();
+    var loopFollow = sSeam.emission.mode === 'stream' && !!sSeam.emission.seamless;
+    if (loopFollow) {
+      u = u - Math.floor(u);                     /* 取小数部分 = 循环播放 */
+    } else {
+      u = clamp(u, 0, 1);                        /* 只走一遍：到终点就停在终点 */
+    }
     if (Number(f.direction) === -1) u = 1 - u;   /* 反向（终点 → 起点） */
     if (f.progressCurve && f.progressCurve.length >= 2) {
       var lo = Number(f.curveMin), hi = Number(f.curveMax);
@@ -13624,8 +13639,11 @@ window.addEventListener('unhandledrejection', function (event) {
     if (e.mode === 'stream' && e.seamless) return loopPeriod(s);
 
     /* 其余情况：发射结束时刻（或移动时长，取长的） + 最长生命。
-       跟随是循环播放的（发射器走完一趟绕回起点继续走），
-       所以时间轴只需盖住**一趟**，不用按趟数累加。 */
+       跟随时**只需盖住一趟**（2026-12-07 起就是这样）：
+       首尾循环开着时它一趟趟反复走、时间轴按周期算；
+       首尾循环关掉时它只走一趟、然后停在终点（见 followProgress），
+       所以时间轴 = max(发射结束时刻, 移动时长) + 最长生命，
+       末端出生的那颗粒子还能活满，不会半路被切。 */
     if (hasFd) end = Math.max(end, fd);
     return Math.max(TIMELINE_MIN, Math.min(timelineCap(), Math.ceil((end + maxLife(s)) * 10 - 1e-9) / 10));
   }
@@ -23818,7 +23836,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.58',
+    version: '1.59',
     enter: enter,
     leave: leave,
     getState: function () {
