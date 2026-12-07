@@ -2218,6 +2218,16 @@ body.particle-active .sidebar { display: none !important; }
   font-size: 11px; text-align: right; cursor: pointer;
 }
 .pt-cycle-val:hover { border-color:color-mix(in srgb, rgba(167, 139, 250, 0.55) calc(var(--ui-accent-inv) * 100%), rgba(0, 0, 0, 0.55)); }
+/* 循环开关行行尾那颗 ▾（2026-12-07 按用户要求加回）。
+   18×25，和「固定 / 随机」「固定 / 曲线」那些行的 ▾ 同尺寸、同列，
+   所以右栏所有小按钮仍然对齐在同一条竖线上。 */
+.pt-cycle-arrow {
+  width: 18px; height: 25px; padding: 0; border: 0;
+  display: grid; place-items: center; border-radius: 5px;
+  background: transparent; cursor: pointer;
+}
+.pt-cycle-arrow:hover { background: rgba(255, 255, 255, .07); }
+.pt-field.pt-off .pt-cycle-arrow:hover { background: transparent; }
 
 /* 标签文字本身当开关用（2026-11-03 第二十九轮）：第二十五轮在「大小」文字
    后面挂过一个小方框（.pt-label-check）表示「分离 X / Y」，用户说那个方框
@@ -2830,6 +2840,13 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-img-side .pt-img-reset:disabled { opacity: .4; cursor: not-allowed; background: #14171d; }
 .pt-img-side .pt-img-reset.is-ghost { visibility: hidden; }
+/* 占比 / 轴心隐藏时（2026-12-07 默认状态）：卡片只剩缩略图 + ✕，
+   列宽收成「缩略图 + 1fr」，缩略图左边贴齐、✕ 靠右，不再留一片空白。 */
+.pt-img:not(:has(.pt-img-side)) { grid-template-columns: 26px minmax(0, 1fr) 16px; }
+/* 标题行右侧那颗「占比 / 轴心」开关：包在 label.pt-switch 里，
+   用 margin-left:auto 推到最右边，和「占比 100%」那串文字不打架。 */
+.pt-imgs-head .pt-imgs-extra { margin-left: 8px; flex: none; }
+.pt-imgs-head.is-disabled .pt-imgs-extra { opacity: .45; }
 /* 一条参数行 = 标签 + 滑块 + 数字框 + 后缀。三行（占比 / 轴心 X / 轴心 Y）
    必须逐列对齐（2026-12-05 按用户要求「把占比的输入框跟轴心的输入框对齐」）：
    滑块是 flex:1，所以只要**前面那列和后面那列的宽度都统一**，
@@ -2928,7 +2945,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.47</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.48</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3056,7 +3073,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.47</span>
+          <span class="version">v1.48</span>
         </div>
       </div>
     </aside>
@@ -14961,10 +14978,15 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   /* 在轨道上落一个节点。
-     · 节点不足 2 个（刚新建、还是一条线都没有）：直接**追加** ——
-       空轨道没有「段」可插，只能一个一个点着往下接。
-     · 已有一段以上：插在「离点击点最近的那一段」中间 ——
-       用户双击哪儿，新节点就落在哪儿附近，路径不会突然拐个弯。
+     · 节点不足 2 个（刚新建、还是一条线都没有）：直接**追加**。
+     · 已有一段以上：**先看点击点离整条路径有多远** ——
+       离得远就追加到末尾（继续往外画），离得近才插进那一段中间（修形状）。
+
+     2026-12-07 按用户要求改：以前是「无条件插进最近那一段」，
+     于是刚画完两个点时，第三个点**必然落在第 1、2 点之间**（总共只有一段），
+     想往外接着画也拉不出去，只能先把点插进去再一个个拖出来。
+     现在加了距离阈值（按屏幕 16px 换算成世界单位）：点在路径附近才算「插入」，
+     否则一律接在末尾 —— 画新轨道时就是一根一根往外点，符合直觉。
      插入后把两侧邻点的旧手柄清掉（切成自动切线）：手工控制柄是按旧段算的，
      硬留着会让曲线在插入点两侧急拐。 */
   function insertTrackNode(track, wx, wy) {
@@ -14987,6 +15009,21 @@ window.addEventListener('unhandledrejection', function (event) {
         var d = (pt.x - wx) * (pt.x - wx) + (pt.y - wy) * (pt.y - wy);
         if (d < best.d) best = { i: i, d: d };
       }
+    }
+    /* 屏幕距离换算：canvasMetrics().zoom 是「每世界单位多少设备像素」，
+       所以 16 个 CSS 像素 ≈ 16 × dpr 设备像素 ≈ 16·dpr / zoom 世界单位。
+       取不到就退回一个保守值（宁可多追加、也别乱插）。 */
+    var thr = 0;
+    try {
+      var m = canvasMetrics();
+      if (m && m.zoom > 0) thr = 16 * (m.dpr || 1) / m.zoom;
+    } catch (err) { /* ignore */ }
+    if (!isFinite(thr) || thr <= 0) thr = 24;
+    if (best.d > thr * thr) {
+      /* 离路径够远 = 继续往外画：追加到末尾 */
+      nodes.push({ x: wx, y: wy, inX: 0, inY: 0, outX: 0, outY: 0 });
+      trackNodeSel = nodes.length - 1;
+      return trackNodeSel;
     }
     var idx = best.i + 1;
     nodes.splice(idx, 0, { x: wx, y: wy, inX: 0, inY: 0, outX: 0, outY: 0 });
@@ -16464,21 +16501,27 @@ window.addEventListener('unhandledrejection', function (event) {
      里只服务于它的那两条 `.pt-field > .pt-select` 宽度规则一起删掉 ——
      `.pt-select` 本身还留着，生命曲线的「预设」下拉还在用它。 */
 
-  /* 取值很少的开关行（混合模式：正常 / 相加）。一格显示当前值，点这一格
-     直接切到下一个值 —— 两个选项没必要先展开一个下拉再挑。
-     options 里末项接首项循环。
-     2026-11-02 第十三轮：用户要求「把发射方向和混合模式后面的开关去掉」，
-     所以这里不再生成右边那颗 ▾（`.pt-mode-toggle`）—— 值那格本身就是按钮，
-     点它一样能切。行的类名和列宽都不动：`pt-half-field` 还是
-     「1fr + 半宽 + 18px」，最后一列空着，值那格的右边缘才和上下几行的
-     数字框对齐在 1843 那条线上。 */
+  /* 取值很少的开关行（混合模式 / 跟随空间 / 移动方向 / 发射器角度模式 …）。
+     一格显示当前值，点这一格或点行尾那颗 ▾ 都能切到下一个值；options 末项接首项循环。
+
+     2026-12-07 按用户要求改了两处：
+       · 行尾**重新加回 ▾ 箭头**（2026-11-02 第十三轮曾按用户要求删掉）。
+         箭头和值那格做同一件事（都在 onCycleToggle 里切下一个值），
+         只是让「这里能点」一眼看得出来。
+       · 一律用 `pt-half-field`：控件格固定成「(整行宽 − 82 − 12 − 18 − 5) / 2」
+         ＝ 78px、右边缘落在 1843 —— 和「移动时长」「生命」那些数字框**同宽同位**。
+         以前跟随空间 / 移动方向没带 half，会铺满 161px，比数字框宽一倍。
+     `half` 参数保留只为兼容老调用（现在忽略，始终按半宽排）。 */
   function fCycle(label, path, options, when, half, offWhen) {
     var data = options.map(function (o) { return o[0] + ':' + o[1]; }).join(',');
-    return '<div class="pt-field pt-mode-field pt-cycle-field' + (half ? ' pt-half-field' : '') + '"' + (when ? ' data-when="' + when + '"' : '') +
+    return '<div class="pt-field pt-mode-field pt-cycle-field pt-half-field"' + (when ? ' data-when="' + when + '"' : '') +
       (offWhen ? ' data-off-when="' + offWhen + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
       '<button class="pt-cycle-val" type="button" data-cycle-val="' + path + '" data-cycle-opts="' + data +
       '" title="点击切换" aria-label="' + label + '：点击切换">' + options[0][1] + '</button>' +
+      /* 行尾箭头：落在第三列（18px），和上面几行的 ▾ / 复位按钮对齐在一条竖线上 */
+      '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="' + path +
+      '" title="切换到下一个" aria-label="' + label + '：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
       '</div>';
   }
 
@@ -18193,6 +18236,12 @@ window.addEventListener('unhandledrejection', function (event) {
         '<span>粒子贴图</span>' +
         '<span class="pt-imgs-count" id="pt-imgs-count"></span>' +
         '<span class="pt-imgs-sum" id="pt-imgs-sum"></span>' +
+        /* 占比 / 轴心的显示开关（2026-12-07 按用户要求加在标题行右侧）：
+           默认**关闭** —— 贴图卡片只显示缩略图，不再挤占「占比 / 轴心」三行。
+           纯视图状态（存在 imagesExtraShown 这个变量里，不进模型、不进历史）：
+           用户大多数时候只想换图 / 调混色，不想每次都滚过那三行。 */
+        '<label class="pt-imgs-extra pt-switch" title="显示 / 隐藏每张贴图的「占比」和「轴心」">' +
+          '<input type="checkbox" data-imgs-extra><i></i></label>' +
       '</div>' +
       '<div class="pt-imgs" id="pt-images"></div>' +
       '<button class="pt-add-img" id="pt-add-img" type="button">＋ 添加粒子贴图（可多选）</button>' +
@@ -18302,13 +18351,18 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 轨道的「新建 / 改名 / 删除 / 绘制」不在这里 —— 2026-12-05 按用户要求
          独立成右栏最上面的「轨道」卡片（见 renderTrackPanel / HTML 里的
          #pt-track-card）。这一块只说「跟哪条」。 */
-      fSeg('发射器角度模式', 'modifiers.follow.angleMode', [['fixed', '固定角度'], ['tangent', '跟随移动方向']], 'modifiers.follow.enabled=true') +
+      /* 发射器角度模式（2026-12-07 按用户要求从段控件改成「值格 + ▾」的循环开关）：
+         和「跟随空间」「移动方向」一样，框和后两者同宽同位（78px / 右边缘 1843），
+         点值格或点行尾 ▾ 都能在「固定角度 / 跟随移动方向」之间切。 */
+      fCycle('发射器角度模式', 'modifiers.follow.angleMode', [['fixed', '固定角度'], ['tangent', '跟随移动方向']], 'modifiers.follow.enabled=true', true) +
       /* 移动进度曲线：0→1 的映射，决定发射器「快慢节奏」。
          复用生命曲线那套 canvas（单曲线，绿色），见 drawLifeCanvas 里 follow 那一支。 */
       fFollowCurve() +
       fNum('移动时长', 'modifiers.follow.duration', { step: 0.1, min: 0.01, when: 'modifiers.follow.enabled=true', ariaName: '移动时长' }) +
-      fCycle('跟随空间', 'modifiers.follow.space', [['world', '世界空间'], ['local', '局部空间']], 'modifiers.follow.enabled=true') +
-      fCycle('移动方向', 'modifiers.follow.direction', [[1, '正向（起点→终点）'], [-1, '反向（终点→起点）']], 'modifiers.follow.enabled=true') +
+      /* 跟随空间：世界空间 / 局部空间 */
+      fCycle('跟随空间', 'modifiers.follow.space', [['world', '世界空间'], ['local', '局部空间']], 'modifiers.follow.enabled=true', true) +
+      /* 移动方向（2026-12-07 按用户要求把括号说明去掉，只留「正向 / 反向」） */
+      fCycle('移动方向', 'modifiers.follow.direction', [[1, '正向'], [-1, '反向']], 'modifiers.follow.enabled=true', true) +
       fNum('偏移起始点', 'modifiers.follow.startOffset', { step: 0.01, when: 'modifiers.follow.enabled=true', ariaName: '偏移起始点' });
 
     dom.panels.innerHTML =
@@ -19531,7 +19585,9 @@ window.addEventListener('unhandledrejection', function (event) {
             ' style="left:' + (50 + pv.x * 50) + '%;top:' + (50 - pv.y * 50) + '%"></i>' +
         '</span>' +
         '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
-        '<span class="pt-img-side">' +
+        /* 占比 / 轴心三行只在开关打开时才生成（2026-12-07 按用户要求，默认关闭）。
+           关着的时候卡片只剩「缩略图 + ✕」，一屏能看下更多张图。 */
+        (imagesExtraShown ? '<span class="pt-img-side">' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap">占比</span>' +
             '<input class="pt-range pt-img-pct-range" type="range" min="0" max="100" step="1" value="' + pcts[i] + '"' +
@@ -19573,7 +19629,7 @@ window.addEventListener('unhandledrejection', function (event) {
             '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="y"' +
               ' title="把轴心 Y 归零" aria-label="重置轴心 Y">↺</button>' +
           '</span>' +
-        '</span>' +
+        '</span>' : '') +
         '</div>';
     });
     dom.images.innerHTML = html;
@@ -19589,6 +19645,11 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 贴图列表的折叠状态（2026-12-05）。纯视图状态：不进工程、不进历史，
      切系统也保持 —— 用户收起来是为了「少滚一点」，不该被别的操作又弹回来。 */
   var imagesCollapsed = false;
+
+  /* 占比 / 轴心那三行是否显示（2026-12-07 按用户要求新增，默认**关**）。
+     同样是纯视图状态：不进工程、不进历史。关着的时候贴图卡片只留缩略图 +
+     移除按钮，一屏能放下更多张，也不会让人觉得「每张图都要调一遍占比」。 */
+  var imagesExtraShown = false;
 
   /* 标题行：张数、占比合计、折叠箭头。没贴图时强制展开，
      否则「添加贴图」按钮会被一起收起、用户找不到入口。 */
@@ -19628,6 +19689,12 @@ window.addEventListener('unhandledrejection', function (event) {
     head.title = empty ? '还没有添加粒子贴图' : (collapsed ? '展开贴图列表' : '收起贴图列表');
     if (dom.images) dom.images.classList.toggle('is-collapsed', collapsed);
     if (addBtn) addBtn.classList.toggle('is-collapsed', collapsed);
+    /* 占比 / 轴心开关的勾选状态跟着变量走（重建面板后也要对） */
+    var extra = head.querySelector('[data-imgs-extra]');
+    if (extra) extra.checked = !!imagesExtraShown;
+    /* 「占比 100%」这串字只有在显示占比行时才有意义 —— 关着的时候
+       它反而会让人以为「占比在别处」。 */
+    if (sum) sum.style.display = imagesExtraShown ? '' : 'none';
   }
 
   function setImagesCollapsed(on) {
@@ -22657,6 +22724,15 @@ window.addEventListener('unhandledrejection', function (event) {
        不再单独挂监听 —— buildProps 会在 bind 之前重建这一行，直接存元素引用
        会拿到被换掉的旧节点。 */
     dom.right.addEventListener('click', function (event) {
+      /* 标题行右侧的「占比 / 轴心」开关（2026-12-07）：
+         它嵌在可点的标题行里，所以必须先拦下来，否则点开关会顺手把列表折叠掉。 */
+      if (event.target.closest && event.target.closest('[data-imgs-extra]')) {
+        imagesExtraShown = !imagesExtraShown;
+        imagesSig = null;          /* 签名作废，逼列表按新状态重建成「带 / 不带三行」 */
+        renderImages();
+        syncImagesHead();
+        return;
+      }
       /* 贴图列表折叠（2026-12-05）：点标题行切换展开 / 收起。
          一张贴图都没有时**不可点**（用户要求）：空列表没什么可折叠的，
          而且那时标题行是灰的、`is-disabled`，点了也不该有反应。 */
@@ -22720,6 +22796,15 @@ window.addEventListener('unhandledrejection', function (event) {
       var cycle = event.target.closest('[data-cycle-val]');
       if (cycle) {
         onCycleToggle(cycle);
+        return;
+      }
+      /* 行尾 ▾ 箭头（2026-12-07）：和点值那一格是同一个动作 ——
+         找到同一行里的 .pt-cycle-val，交给同一个处理函数切下一个值。 */
+      var cyArrow = event.target.closest('[data-cycle-arrow]');
+      if (cyArrow) {
+        var row = cyArrow.closest('.pt-cycle-field');
+        var valBtn = row ? row.querySelector('[data-cycle-val]') : null;
+        if (valBtn) onCycleToggle(valBtn);
         return;
       }
       var roll = event.target.closest('[data-seed-roll]');
@@ -23485,7 +23570,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.47',
+    version: '1.48',
     enter: enter,
     leave: leave,
     getState: function () {
