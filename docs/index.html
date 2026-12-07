@@ -2962,7 +2962,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.60</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.61</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3090,7 +3090,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.60</span>
+          <span class="version">v1.61</span>
         </div>
       </div>
     </aside>
@@ -13310,7 +13310,7 @@ window.addEventListener('unhandledrejection', function (event) {
           字段命名与参考站对齐，方便对照：
              mode            attract（吸力）/ repel（斥力）
              x / y           力场中心（相对系统 position 的**局部**偏移）
-             radius          影响半径，0 或非有限值 = 无限范围（全局力场）
+             radius          影响半径，**0 或非有限值 = 无限范围（全局力场）**（默认 0）
              strengthMode    强度取值方式：fixed / random
              strength        固定强度（同时也是速度上限）
              strengthMin/Max 随机模式区间，每颗粒子出生时抽一次
@@ -13320,7 +13320,7 @@ window.addEventListener('unhandledrejection', function (event) {
           mode: 'attract',
           x: 0,
           y: 0,
-          radius: 300,
+          radius: 0,
           strengthMode: 'fixed',
           strength: 1000,
           strengthMin: 600,
@@ -16088,10 +16088,104 @@ window.addEventListener('unhandledrejection', function (event) {
        录制（overlays === false）时不画 —— 轨道是编辑辅助，不属于特效本体。 */
     drawTracks(ctx, s, cx, cy, zoom);
     if (s.visible) drawEmitterGizmo(ctx, s, cx, cy, zoom);
+    /* 力场标记（2026-12-07 按用户要求加）：画在位置手柄之前，
+       这样位置箭头 / 旋转环仍然压在最上面，不会被力场圈盖住。 */
+    if (s.visible) drawForceGizmo(ctx, s, cx, cy, zoom);
     drawPosHandle(ctx, s, cx, cy, zoom);
     /* 旋转环画在位置箭头之后：两者圆心相同但半径错开（箭头到 13.6，
        环在 26），图形上不重叠，顺序只影响万一的高亮叠色。 */
     drawRotHandle(ctx, s, cx, cy, zoom);
+  }
+
+  /* 力场标记（2026-12-07 按用户要求新增）：
+     在画布上把「力场中心在哪儿、影响多大范围」画出来，并且可以拖。
+     之前只有右栏的 X / Y 输入框，用户看不到力场落在哪 —— 所以这里画：
+       · 中心一个小圆 + 十字准星（吸力用青色、斥力用橙色，一眼分得清）
+       · 影响半径画成一个圈（半径 0 = 无限范围时改画四角角标）
+     坐标：中心是相对系统位置的**局部**偏移，所以走 worldFromLocal 换算，
+     和真实的施力位置一致（力场物理算的也是 p.x 与 ff.x 的局部差）。
+
+     注意：这个对象和 drawForceGizmo 必须定义在**顶层**（和 handleAt 同一层），
+     因为指针处理要用它做命中判断。第一次写的时候不小心塞进了 renderScene
+     内部，于是 handleAt 读不到它、每次都抛 ReferenceError（实测抓到）。
+     顶层之后就正常了。 */
+  var forceHandle = { sx: 0, sy: 0, r: 0, hover: false, drag: null };
+
+  function drawForceGizmo(ctx, s, cx, cy, zoom) {
+    var mf = s.modifiers && s.modifiers.force;
+    if (!mf || !mf.enabled) { forceHandle.r = 0; return; }
+    var dpr = canvasMetrics().dpr;
+    var rawR = (mf.radius === undefined) ? 0 : Number(mf.radius);
+    var infinite = !isFinite(rawR) || rawR <= 0;
+    var radius = infinite ? Infinity : Math.max(0, rawR);
+    /* 中心的世界坐标：局部偏移经系统摆放换算 */
+    var wp = worldFromLocal(s, Number(mf.x) || 0, Number(mf.y) || 0, time);
+    var sx = cx + wp[0] * zoom;
+    var sy = cy - wp[1] * zoom;
+    var K = 14 * dpr;                 /* 可点区域半径（设备像素） */
+    forceHandle.sx = sx;
+    forceHandle.sy = sy;
+    forceHandle.r = K;
+    var repel = String(mf.mode || 'attract') === 'repel';
+    /* 吸力青色、斥力橙色；悬停 / 拖拽时提亮成黄色，反馈「抓住了」 */
+    var col = forceHandle.drag ? '#ffe066' : (forceHandle.hover ? '#ffd166' : (repel ? '#fb923c' : '#22d3ee'));
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    /* 影响半径圈 */
+    if (!infinite && radius > 0) {
+      ctx.strokeStyle = repel ? 'rgba(251,146,60,.55)' : 'rgba(34,211,238,.55)';
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.beginPath();
+      ctx.arc(sx, sy, radius * zoom, 0, Math.PI * 2);
+      ctx.stroke();
+      /* 圈内极淡的底色，让「影响范围」有个面感 */
+      ctx.fillStyle = repel ? 'rgba(251,146,60,.07)' : 'rgba(34,211,238,.07)';
+      ctx.fill();
+    } else {
+      /* 无限范围：不画半径圈（会绕出画布），改在画布四角画角标提示「全局」 */
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = .5;
+      ctx.lineWidth = 1.5 * dpr;
+      var L = 16 * dpr;
+      var W = ctx.canvas.width, H = ctx.canvas.height;
+      [[0, 0, 1, 1], [W, 0, -1, 1], [0, H, 1, -1], [W, H, -1, -1]].forEach(function (q) {
+        ctx.beginPath();
+        ctx.moveTo(q[0] + q[2] * L, q[1]);
+        ctx.lineTo(q[0], q[1]);
+        ctx.lineTo(q[0], q[1] + q[3] * L);
+        ctx.stroke();
+      });
+      ctx.globalAlpha = 1;
+    }
+    /* 中心标记：外圈 + 十字准星 + 中心实心点 */
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.6 * dpr;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 7 * dpr, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(sx - 11 * dpr, sy); ctx.lineTo(sx - 3 * dpr, sy);
+    ctx.moveTo(sx + 3 * dpr, sy); ctx.lineTo(sx + 11 * dpr, sy);
+    ctx.moveTo(sx, sy - 11 * dpr); ctx.lineTo(sx, sy - 3 * dpr);
+    ctx.moveTo(sx, sy + 3 * dpr); ctx.lineTo(sx, sy + 11 * dpr);
+    ctx.stroke();
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2.4 * dpr, 0, Math.PI * 2);
+    ctx.fill();
+    /* 拖拽时的虚线十字，提示「正跟着鼠标」 */
+    if (forceHandle.drag) {
+      ctx.setLineDash([4 * dpr, 4 * dpr]);
+      ctx.globalAlpha = .8;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 26 * dpr); ctx.lineTo(sx, sy + 26 * dpr);
+      ctx.moveTo(sx - 26 * dpr, sy); ctx.lineTo(sx + 26 * dpr, sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
   }
 
   /* 导出一遍会得到多少根粒子骨骼（2026-12-01 用户：
@@ -18639,10 +18733,20 @@ window.addEventListener('unhandledrejection', function (event) {
         step: 50, fixedPath: 'modifiers.force.strength', when: 'modifiers.force.enabled=true', ariaName: '力场强度'
       }) +
       fCycle('模式', 'modifiers.force.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.force.enabled=true', true) +
-      fNum('影响半径', 'modifiers.force.radius', { step: 10, min: 0, when: 'modifiers.force.enabled=true', ariaName: '力场影响半径' }) +
+      /* 「影响半径」按用户要求改叫「半径」，默认 **0**（= 无限范围，全局力场）。
+         参考站那边也是 radius=0 表示无限。 */
+      fNum('半径', 'modifiers.force.radius', { step: 10, min: 0, when: 'modifiers.force.enabled=true', ariaName: '力场半径' }) +
       fCycle('衰减', 'modifiers.force.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.force.enabled=true', true) +
-      fNum('中心 X', 'modifiers.force.x', { step: 10, when: 'modifiers.force.enabled=true', ariaName: '力场中心 X' }) +
-      fNum('中心 Y', 'modifiers.force.y', { step: 10, when: 'modifiers.force.enabled=true', ariaName: '力场中心 Y' }) +
+      /* X / Y 后面各挂一颗「归零」按钮（2026-12-07 按用户要求）：
+         力场中心回到系统原点。用的是行尾那格 18px（和「位置复位」「旋转复位」同一列）。 */
+      fNum('X', 'modifiers.force.x', {
+        step: 10, when: 'modifiers.force.enabled=true', ariaName: '力场中心 X',
+        extra: '<button class="pt-pos-reset" type="button" data-force-reset="x" aria-label="力场中心 X 归零">&#8635;</button>'
+      }) +
+      fNum('Y', 'modifiers.force.y', {
+        step: 10, when: 'modifiers.force.enabled=true', ariaName: '力场中心 Y',
+        extra: '<button class="pt-pos-reset" type="button" data-force-reset="y" aria-label="力场中心 Y 归零">&#8635;</button>'
+      }) +
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
          而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
@@ -22590,6 +22694,12 @@ window.addEventListener('unhandledrejection', function (event) {
       var m = canvasMetrics();
       var px = (event.clientX - m.rect.left) * m.dpr;
       var py = (event.clientY - m.rect.top) * m.dpr;
+      /* 力场中心优先（2026-12-07）：它可能和发射器手柄重叠，
+         但力场标记更小、更需要精确点中，所以先判它。 */
+      if (forceHandle.r) {
+        var fdx = px - forceHandle.sx, fdy = py - forceHandle.sy;
+        if (Math.sqrt(fdx * fdx + fdy * fdy) <= forceHandle.r) return 'force';
+      }
       var dx = px - posHandle.sx;
       var dy = py - posHandle.sy;
       var dist = Math.sqrt(dx * dx + dy * dy);
@@ -22712,6 +22822,17 @@ window.addEventListener('unhandledrejection', function (event) {
           }
         }
       }
+      /* 力场中心拖拽（2026-12-07）：把指针位置换算成局部坐标写回 force.x / y。
+         力场中心是「相对系统位置的局部偏移」，所以要先反解系统摆放：
+         局部 = R(-a)·(世界 − 系统位置)。 */
+      if (event.button === 0 && handleAt(event) === 'force') {
+        forceHandle.drag = { pointerId: event.pointerId };
+        stage.setPointerCapture(event.pointerId);
+        stage.classList.remove('panning');
+        setHover('');
+        draw();
+        return;
+      }
       if (event.button === 0 && handleAt(event) === 'pos' && !carrierLocksPosition(sys())) {
         posHandle.drag = {
           pointerId: event.pointerId,
@@ -22776,6 +22897,34 @@ window.addEventListener('unhandledrejection', function (event) {
         }
         return;
       }
+      /* 拖力场中心（2026-12-07）：指针的**世界**坐标 → 系统局部偏移。
+         局部 = R(-a)·(世界 − 系统位置)，和 worldFromLocal 正好互逆。
+         取一位小数，界面上不会出现 123.45678。 */
+      if (forceHandle.drag && forceHandle.drag.pointerId === event.pointerId) {
+        var mcF = canvasMetrics();
+        var ctrF = trackCanvasCenter();
+        if (!mcF.zoom) return;
+        var fpx = (event.clientX - mcF.rect.left) * mcF.dpr;
+        var fpy = (event.clientY - mcF.rect.top) * mcF.dpr;
+        var wxx = (fpx - ctrF.cx) / mcF.zoom;
+        var wyy = (ctrF.cy - fpy) / mcF.zoom;
+        var sf = sys();
+        var spF = systemPosAt(sf);
+        var ldx = wxx - spF.x, ldy = wyy - spF.y;
+        var lrot = rad(Number(sf.rotation) || 0);
+        var lx2 = ldx, ly2 = ldy;
+        if (lrot) {
+          var lc = Math.cos(lrot), ls = Math.sin(lrot);
+          lx2 = ldx * lc + ldy * ls;
+          ly2 = -ldx * ls + ldy * lc;
+        }
+        sf.modifiers.force.x = Math.round(lx2 * 10) / 10;
+        sf.modifiers.force.y = Math.round(ly2 * 10) / 10;
+        syncPath('modifiers.force.x');
+        syncPath('modifiers.force.y');
+        draw();
+        return;
+      }
       if (posHandle.drag && posHandle.drag.pointerId === event.pointerId) {
         var d = posHandle.drag;
         /* 屏幕位移换算回世界单位：画布上 1 世界单位 = 屏幕缩放那么多像素。
@@ -22811,10 +22960,14 @@ window.addEventListener('unhandledrejection', function (event) {
         return;
       }
       if (!drag) {
-        /* 悬停在图标上时换成「可拖动」的手势提示 */
-        var was = posHandle.hover || rotHandle.hover;
-        setHover(handleAt(event));
-        if (was !== (posHandle.hover || rotHandle.hover)) draw();
+        /* 悬停在图标上时换成「可拖动」的手势提示。
+           力场中心也要跟着高亮（2026-12-07）：它的命中判断在 handleAt 里，
+           所以这里同步刷一下 forceHandle.hover。 */
+        var was = posHandle.hover || rotHandle.hover || forceHandle.hover;
+        var hitNow = handleAt(event);
+        setHover(hitNow);
+        forceHandle.hover = (hitNow === 'force');
+        if (was !== (posHandle.hover || rotHandle.hover || forceHandle.hover)) draw();
         return;
       }
       var dx = (event.clientX - drag.x) * m.dpr;
@@ -22829,6 +22982,15 @@ window.addEventListener('unhandledrejection', function (event) {
         if (stage.hasPointerCapture && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
         trackDrag = null;
         if (dom.stage) dom.stage.classList.remove('track-editing');
+        /* 拖完才记一次历史：拖动过程中每帧都记会把撤销栈塞满 */
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        draw();
+        return;
+      }
+      if (forceHandle.drag && forceHandle.drag.pointerId === event.pointerId) {
+        if (stage.hasPointerCapture && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+        forceHandle.drag = null;
+        forceHandle.hover = handleAt(event) === 'force';
         /* 拖完才记一次历史：拖动过程中每帧都记会把撤销栈塞满 */
         if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
         draw();
@@ -23143,6 +23305,21 @@ window.addEventListener('unhandledrejection', function (event) {
       var pres = event.target.closest('[data-pos-reset]');
       if (pres) {
         onPosReset();
+        return;
+      }
+      /* 力场中心的 X / Y 归零（2026-12-07 按用户要求加的两颗 ↺）：
+         只清被点的那一轴，另一轴不动。 */
+      var fres = event.target.closest('[data-force-reset]');
+      if (fres) {
+        var faxis = fres.getAttribute('data-force-reset') === 'y' ? 'y' : 'x';
+        var mfr = sys().modifiers && sys().modifiers.force;
+        if (mfr) {
+          if (faxis === 'y') mfr.y = 0; else mfr.x = 0;
+          syncPath('modifiers.force.x');
+          syncPath('modifiers.force.y');
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
         return;
       }
       /* 「旋转复位」（2026-12-01 第三十六轮）：和上面那颗同款，只把 rotation 归零 */
@@ -23940,7 +24117,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.60',
+    version: '1.61',
     enter: enter,
     leave: leave,
     getState: function () {
