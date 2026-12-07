@@ -2964,7 +2964,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.51</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.52</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3092,7 +3092,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.51</span>
+          <span class="version">v1.52</span>
         </div>
       </div>
     </aside>
@@ -18634,14 +18634,19 @@ window.addEventListener('unhandledrejection', function (event) {
        爆发是一次性的（所有粒子同一瞬间出生，那一刻轨道上只有一个位置），
        首尾循环又要求第 0 帧和最后一帧重合，而跟随的发射器一趟走完就绕回，
        两者叠在一起接缝处会缺掉轨道后半段。
-       所以只要开启跟随，就把前置条件补齐：mode → 持续、seamless → 关。
-       只在**打开**时做（和上面三条同样的原则）：关闭跟随时不该反向改模式，
-       用户明明在关东西，模式反而跳变一次是反的。
-       另外只处理「用户改了跟随开关」这一条路径（path 精确匹配），
+       所以**打开**跟随就把前置条件补齐：mode → 持续、seamless → 关；
+       **关闭**跟随则切回**爆发**（2026-12-07 按用户要求补的反向规则）——
+       不然跟随关掉之后还停在「持续 + 首尾循环已关」这个状态，
+       时间轴也按持续那套算，和用户看到的东西对不上。
+       两个方向都只处理「用户改了跟随开关」这一条路径（path 精确匹配），
        不在别的路径上顺手改 —— 否则读工程 / 撤销时也会被悄悄改掉。 */
-    if (path === 'modifiers.follow.enabled' && s.modifiers.follow.enabled) {
-      s.emission.mode = 'stream';
-      s.emission.seamless = false;
+    if (path === 'modifiers.follow.enabled') {
+      if (s.modifiers.follow.enabled) {
+        s.emission.mode = 'stream';
+        s.emission.seamless = false;
+      } else {
+        s.emission.mode = 'burst';
+      }
     }
     /* 爆发模式下「粒子数量 → 曲线」原本不成立（一次性的、没有窗口铺曲线），
        2026-12-05 按用户要求开放：爆发 + 曲线 = 把这一批摊在
@@ -18818,15 +18823,20 @@ window.addEventListener('unhandledrejection', function (event) {
     if (durationAffecting.test(path)) {
       refreshTransport();
     }
-    if (path === 'emission.seamless' || path === 'emission.intro' || path === 'emission.outro') {
-      /* 这三条开关会互相牵连，而且可能把「发射方式」从爆发改成持续
+    if (path === 'emission.seamless' || path === 'emission.intro' || path === 'emission.outro' ||
+        path === 'modifiers.follow.enabled') {
+      /* 这几条开关会互相牵连，而且可能把「发射方式」从爆发改成持续
          （见 enforceEmissionRules），所以整块刷一遍控件：勾选状态、分段控件、
          置灰状态都跟着对齐。syncControls 里有「正在输入的框不回写」的保护，
          正在拖滑块 / 打数字时不会被打断。
          发射方式一变，时间轴时长也跟着变（爆发 = 发射时刻 + 生命，
-         持续 = 循环周期），所以走带区必须重刷。 */
+         持续 = 循环周期），所以走带区必须重刷。
+         「发射器跟随」那颗开关 2026-12-07 加进来：它现在也会改发射方式
+         （开 → 持续、关 → 爆发），不刷一次的话模型已经变了、
+         界面上「发射方式」那两颗按钮还停着旧的高亮，看着就像「没切换」。 */
       syncControls();
       refreshTransport();
+      refreshAnimPreview();
     }
     /* 「将导出的动画」跟着发射方式 / 首尾循环 / 两个衔接开关走 */
     if (/^emission\./.test(path)) refreshAnimPreview();
@@ -23625,7 +23635,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.51',
+    version: '1.52',
     enter: enter,
     leave: leave,
     getState: function () {
