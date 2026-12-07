@@ -2218,6 +2218,9 @@ body.particle-active .sidebar { display: none !important; }
   font-size: 11px; text-align: right; cursor: pointer;
 }
 .pt-cycle-val:hover { border-color:color-mix(in srgb, rgba(167, 139, 250, 0.55) calc(var(--ui-accent-inv) * 100%), rgba(0, 0, 0, 0.55)); }
+/* 值那一格压在最上层（2026-12-07）：加了行尾 ▾ 之后，两者在窄行里挨得很近，
+   给它一个明确的层叠顺序，保证「点框」永远点得到、不会被箭头盖住。 */
+.pt-cycle-field > .pt-cycle-val { position: relative; z-index: 1; }
 /* 循环开关行行尾那颗 ▾（2026-12-07 按用户要求加回）。
    18×25，和「固定 / 随机」「固定 / 曲线」那些行的 ▾ 同尺寸、同列，
    所以右栏所有小按钮仍然对齐在同一条竖线上。 */
@@ -2442,7 +2445,9 @@ body.particle-active .sidebar { display: none !important; }
 .pt-count-curve .pt-curve { height: 104px; }
 /* 贴图力场（2026-12-07 按用户要求，UI 照参考图）：
    上面是「在背景中预览贴图」开关，中间是虚线边框的拖放区，
-   下面两个数字框平分一行。 */
+   下面「缩放 / 力场强度」两行 —— 标签在左、输入框在右，
+   用面板通用的 .pt-val-field 三列结构（这两个类定义见别处）。
+   （原来自绘的 .pt-field-force-nums / -cell / -cap 已随改版删除。） */
 .pt-field-force { display: grid; gap: 6px; margin-top: 4px; }
 .pt-field-drop {
   display: flex; align-items: flex-start; gap: 8px;
@@ -2463,10 +2468,6 @@ body.particle-active .sidebar { display: none !important; }
   flex: 1 1 0; min-width: 0;
   font: 9.5px/1.55 var(--sans); color: var(--text-2);
 }
-.pt-field-force-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.pt-field-force-cell { display: grid; gap: 3px; min-width: 0; }
-.pt-field-force-cap { font: 10px var(--sans); color: var(--muted); }
-.pt-field-force-cell .pt-num { width: 100%; height: 25px; }
 /* 已选文件名那一行：名字吃掉剩余宽度，✕ 固定宽度 */
 .pt-field-force-file {
   display: flex; align-items: center; gap: 5px; min-width: 0;
@@ -2963,7 +2964,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.50</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.51</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3091,7 +3092,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.50</span>
+          <span class="version">v1.51</span>
         </div>
       </div>
     </aside>
@@ -18391,7 +18392,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 发射器角度模式（2026-12-07 按用户要求从段控件改成「值格 + ▾」的循环开关）：
          和「跟随空间」「移动方向」一样，框和后两者同宽同位（78px / 右边缘 1843），
          点值格或点行尾 ▾ 都能在「固定角度 / 跟随移动方向」之间切。 */
-      fCycle('发射器角度模式', 'modifiers.follow.angleMode', [['fixed', '固定角度'], ['tangent', '跟随移动方向']], 'modifiers.follow.enabled=true', true) +
+      fCycle('发射器角度模式', 'modifiers.follow.angleMode', [['fixed', '固定角度'], ['tangent', '跟随移动']], 'modifiers.follow.enabled=true', true) +
       /* 移动进度曲线：0→1 的映射，决定发射器「快慢节奏」。
          复用生命曲线那套 canvas（单曲线，绿色），见 drawLifeCanvas 里 follow 那一支。 */
       fFollowCurve() +
@@ -19812,18 +19813,18 @@ window.addEventListener('unhandledrejection', function (event) {
         '<span class="pt-field-note">上传一张灰度图。<br>' +
           '白色=最大正向力，黑色=最大反向力，中灰=零力。贴图作为力场驱动粒子偏移。</span>' +
       '</div>' +
-      /* ③ 缩放 / 力场强度 */
-      '<div class="pt-field-force-nums">' +
-        '<span class="pt-field-force-cell">' +
-          '<span class="pt-field-force-cap">缩放</span>' +
-          '<input class="pt-num" type="number" step="0.01" data-path="modifiers.noise.fieldScale" data-kind="num"' +
-            ' aria-label="力场缩放">' +
-        '</span>' +
-        '<span class="pt-field-force-cell">' +
-          '<span class="pt-field-force-cap">力场强度</span>' +
-          '<input class="pt-num" type="number" step="1" data-path="modifiers.noise.fieldStrength" data-kind="num"' +
-            ' aria-label="力场强度">' +
-        '</span>' +
+      /* ③ 缩放 / 力场强度（2026-12-07 按用户要求改成「标签在左、输入框在右」）。
+         用 `.pt-val-field` 的三列结构，所以两个输入框的宽度和右边缘
+         （78px / 1843）跟面板里其它数字框完全一致，不再自己撑一格。 */
+      '<div class="pt-field pt-val-field">' +
+        '<span class="pt-label">缩放</span>' +
+        '<span class="pt-inline"><input class="pt-num" type="number" step="0.01"' +
+          ' data-path="modifiers.noise.fieldScale" data-kind="num" aria-label="力场缩放"></span>' +
+      '</div>' +
+      '<div class="pt-field pt-val-field">' +
+        '<span class="pt-label">力场强度</span>' +
+        '<span class="pt-inline"><input class="pt-num" type="number" step="1"' +
+          ' data-path="modifiers.noise.fieldStrength" data-kind="num" aria-label="力场强度"></span>' +
       '</div>' +
       (has ? '<div class="pt-field-force-file"><span class="pt-field-force-name">' +
         escapeHtml(nz.fieldName || '') + '</span>' +
@@ -23624,7 +23625,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.50',
+    version: '1.51',
     enter: enter,
     leave: leave,
     getState: function () {
