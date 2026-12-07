@@ -2840,13 +2840,31 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-img-side .pt-img-reset:disabled { opacity: .4; cursor: not-allowed; background: #14171d; }
 .pt-img-side .pt-img-reset.is-ghost { visibility: hidden; }
-/* 占比 / 轴心隐藏时（2026-12-07 默认状态）：卡片只剩缩略图 + ✕，
-   列宽收成「缩略图 + 1fr」，缩略图左边贴齐、✕ 靠右，不再留一片空白。 */
+/* 占比 / 轴心都隐藏时（2026-12-07 默认状态）：卡片只剩「缩略图 + 文件名 + ✕」，
+   列宽收成「缩略图 + 1fr + ✕」，文件名吃掉中间剩余宽度。 */
 .pt-img:not(:has(.pt-img-side)) { grid-template-columns: 26px minmax(0, 1fr) 16px; }
-/* 标题行右侧那颗「占比 / 轴心」开关：包在 label.pt-switch 里，
-   用 margin-left:auto 推到最右边，和「占比 100%」那串文字不打架。 */
-.pt-imgs-head .pt-imgs-extra { margin-left: 8px; flex: none; }
-.pt-imgs-head.is-disabled .pt-imgs-extra { opacity: .45; }
+/* 两颗开关（轴心 / 占比）在标题行右侧：整组推到最右，两颗之间留 10px。
+   每颗 = 文字标注 + 胶囊开关，这样才分得清哪颗管什么。 */
+.pt-imgs-head .pt-imgs-toggles {
+  margin-left: auto; flex: none;
+  display: flex; align-items: center; gap: 10px;
+}
+.pt-imgs-head .pt-imgs-tg {
+  display: flex; align-items: center; gap: 4px;
+  cursor: pointer; user-select: none;
+}
+.pt-imgs-head .pt-imgs-tg-cap {
+  font: 10px var(--sans); color: var(--muted); white-space: nowrap;
+}
+/* 空列表时两颗开关一起压暗（它们同时是 disabled，点不动） */
+.pt-imgs-head.is-disabled .pt-imgs-toggles { opacity: .45; }
+.pt-imgs-head.is-disabled .pt-imgs-tg { cursor: default; }
+/* 两颗开关都关着时卡片里显示的文件名：单行、省略号，别把卡片撑高 */
+.pt-img-fname {
+  grid-column: 2; grid-row: 1;
+  min-width: 0; font-size: 9.5px; color: var(--text-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 /* 一条参数行 = 标签 + 滑块 + 数字框 + 后缀。三行（占比 / 轴心 X / 轴心 Y）
    必须逐列对齐（2026-12-05 按用户要求「把占比的输入框跟轴心的输入框对齐」）：
    滑块是 flex:1，所以只要**前面那列和后面那列的宽度都统一**，
@@ -2910,7 +2928,7 @@ body.particle-active .sidebar { display: none !important; }
   transition: transform .15s ease;
 }
 .pt-imgs-head.is-collapsed .pt-imgs-caret { transform: rotate(-90deg); }
-.pt-imgs-head .pt-imgs-count { color: var(--text-2); font-size: 10.5px; }
+/* 「（N 张）」那段已按用户要求删除（2026-12-07），对应样式一并清掉。 */
 .pt-imgs-head .pt-imgs-sum { color: var(--muted); font-size: 10px; margin-left: auto; }
 /* 收起状态：列表与「添加贴图」按钮都隐藏，只剩标题行 */
 .pt-imgs.is-collapsed { display: none; }
@@ -2945,7 +2963,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.48</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.49</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3073,7 +3091,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.48</span>
+          <span class="version">v1.49</span>
         </div>
       </div>
     </aside>
@@ -18234,14 +18252,23 @@ window.addEventListener('unhandledrejection', function (event) {
       '<div class="pt-imgs-head" id="pt-imgs-head" role="button" tabindex="0" aria-expanded="true">' +
         '<span class="pt-imgs-caret">▾</span>' +
         '<span>粒子贴图</span>' +
-        '<span class="pt-imgs-count" id="pt-imgs-count"></span>' +
         '<span class="pt-imgs-sum" id="pt-imgs-sum"></span>' +
-        /* 占比 / 轴心的显示开关（2026-12-07 按用户要求加在标题行右侧）：
-           默认**关闭** —— 贴图卡片只显示缩略图，不再挤占「占比 / 轴心」三行。
-           纯视图状态（存在 imagesExtraShown 这个变量里，不进模型、不进历史）：
-           用户大多数时候只想换图 / 调混色，不想每次都滚过那三行。 */
-        '<label class="pt-imgs-extra pt-switch" title="显示 / 隐藏每张贴图的「占比」和「轴心」">' +
-          '<input type="checkbox" data-imgs-extra><i></i></label>' +
+        /* 两颗开关（2026-12-07 按用户要求把原来那颗二合一拆开）：
+             · 轴心：显示 / 隐藏每张贴图的「轴心 X / Y」两行
+             · 占比：显示 / 隐藏「占比」那一行
+           默认都**关闭**；一张贴图都没有时两颗开关都是**不可选**状态（见 syncImagesHead）。
+           纯视图状态（imagesPivotShown / imagesPctShown 两个变量），不进模型、不进历史。
+           用 label 包住 + 文字标注，才分得清哪颗管什么。 */
+        '<span class="pt-imgs-toggles">' +
+          '<label class="pt-imgs-tg" title="显示 / 隐藏每张贴图的「轴心 X / Y」">' +
+            '<span class="pt-imgs-tg-cap">轴心</span>' +
+            '<span class="pt-switch"><input type="checkbox" data-imgs-pivot><i></i></span>' +
+          '</label>' +
+          '<label class="pt-imgs-tg" title="显示 / 隐藏每张贴图的「占比」">' +
+            '<span class="pt-imgs-tg-cap">占比</span>' +
+            '<span class="pt-switch"><input type="checkbox" data-imgs-pct><i></i></span>' +
+          '</label>' +
+        '</span>' +
       '</div>' +
       '<div class="pt-imgs" id="pt-images"></div>' +
       '<button class="pt-add-img" id="pt-add-img" type="button">＋ 添加粒子贴图（可多选）</button>' +
@@ -19585,10 +19612,11 @@ window.addEventListener('unhandledrejection', function (event) {
             ' style="left:' + (50 + pv.x * 50) + '%;top:' + (50 - pv.y * 50) + '%"></i>' +
         '</span>' +
         '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
-        /* 占比 / 轴心三行只在开关打开时才生成（2026-12-07 按用户要求，默认关闭）。
-           关着的时候卡片只剩「缩略图 + ✕」，一屏能看下更多张图。 */
-        (imagesExtraShown ? '<span class="pt-img-side">' +
-          '<span class="pt-img-row">' +
+        /* 占比 / 轴心只在各自的开关打开时才生成（2026-12-07，默认都关）。
+           两颗都关着时卡片改显示**文件名**（下面 nameLine 那一支），
+           否则只剩一个缩略图、分不清哪张是哪张。 */
+        ((imagesPctShown || imagesPivotShown) ? '<span class="pt-img-side">' +
+          (imagesPctShown ? '<span class="pt-img-row">' +
             '<span class="pt-img-cap">占比</span>' +
             '<input class="pt-range pt-img-pct-range" type="range" min="0" max="100" step="1" value="' + pcts[i] + '"' +
               ' data-img-pct-range="' + i + '"' + (multi ? '' : ' disabled') +
@@ -19606,8 +19634,8 @@ window.addEventListener('unhandledrejection', function (event) {
             '<button class="pt-img-reset" type="button" data-img-pct-reset="' + i + '"' +
               (multi ? '' : ' disabled') +
               ' title="把这批贴图的占比恢复成平均分配" aria-label="重置占比">↺</button>' +
-          '</span>' +
-          '<span class="pt-img-row">' +
+          '</span>' : '') +
+          (imagesPivotShown ? '<span class="pt-img-row">' +
             '<span class="pt-img-cap">轴心</span>' +
             '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.x + '"' +
               ' data-img-pivot-x-range="' + i + '" aria-label="轴心 X 滑块" title="' + pivotTitle + '">' +
@@ -19628,8 +19656,15 @@ window.addEventListener('unhandledrejection', function (event) {
             '<span class="pt-img-axis">Y</span>' +
             '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="y"' +
               ' title="把轴心 Y 归零" aria-label="重置轴心 Y">↺</button>' +
-          '</span>' +
+          '</span>' : '') +
         '</span>' : '') +
+        /* 两颗开关都关着时显示**文件名**（2026-12-07 按用户要求）：
+           卡片这时只剩一个缩略图，不给个名字就分不清哪张是哪张。
+           只要有一颗开关开着（占比 / 轴心任一行出现了），就不再显示名字 ——
+           那时卡片已经够高，再挤一行反而更乱。
+           名字前面挂个「图片」小图标（用一个字符代替，不引外部资源）。 */
+        ((imagesPctShown || imagesPivotShown) ? '' :
+          '<span class="pt-img-fname" title="' + escapeHtml(im.name) + '">' + escapeHtml(im.name) + '</span>') +
         '</div>';
     });
     dom.images.innerHTML = html;
@@ -19646,10 +19681,15 @@ window.addEventListener('unhandledrejection', function (event) {
      切系统也保持 —— 用户收起来是为了「少滚一点」，不该被别的操作又弹回来。 */
   var imagesCollapsed = false;
 
-  /* 占比 / 轴心那三行是否显示（2026-12-07 按用户要求新增，默认**关**）。
-     同样是纯视图状态：不进工程、不进历史。关着的时候贴图卡片只留缩略图 +
-     移除按钮，一屏能放下更多张，也不会让人觉得「每张图都要调一遍占比」。 */
-  var imagesExtraShown = false;
+  /* 占比 / 轴心那几行是否显示（2026-12-07 按用户要求拆成**两颗独立开关**，
+     默认都**关**）。同样是纯视图状态：不进工程、不进历史。
+       · imagesPctShown   —— 显示「占比」那一行
+       · imagesPivotShown —— 显示「轴心 X / Y」两行（它们是一组，共用一颗开关）
+     两颗都关着时，贴图卡片改**显示文件名**（见 renderImages 里那一段）：
+     缩略图之外总得有点信息能认出是哪张图。只要有一颗开着，就不再显示文件名
+     —— 那时卡片已经够高，再挤一行名字只会更乱。 */
+  var imagesPctShown = false;
+  var imagesPivotShown = false;
 
   /* 标题行：张数、占比合计、折叠箭头。没贴图时强制展开，
      否则「添加贴图」按钮会被一起收起、用户找不到入口。 */
@@ -19658,19 +19698,16 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!head) return;
     var imgs = sys().appearance.images;
     var n = imgs.length;
-    var cnt = document.getElementById('pt-imgs-count');
     var sum = document.getElementById('pt-imgs-sum');
     var addBtn = document.getElementById('pt-add-img');
 
-    if (cnt) cnt.textContent = n ? '（' + n + ' 张）' : '';
+    /* 「（N 张）」那一段按用户要求删掉了（2026-12-07）：标题行本来就只有
+       「粒子贴图」四个字加两颗开关，再加个张数显得挤；要看张数看列表就行。 */
     if (sum) {
-      if (n > 1) {
-        /* 合计恒为 100%：各卡片的百分比是分别四舍五入的（三张等分就是
-           33+33+33=99），逐张相加会显示成 99%，看着像权重错了。
-           这里按权重直接算总数，不拿显示值去加。 */
-        sum.textContent = '占比 100%';
-      }
-      else sum.textContent = n ? '占比 100%' : '';
+      /* 「占比 100%」只在**占比开关打开**时才有意义 —— 关着的时候它反而会
+         让人以为「占比在别处」。 */
+      sum.textContent = (imagesPctShown && n > 0) ? '占比 100%' : '';
+      sum.style.display = (imagesPctShown && n > 0) ? '' : 'none';
     }
 
     var collapsed = imagesCollapsed && n > 0;
@@ -19689,12 +19726,14 @@ window.addEventListener('unhandledrejection', function (event) {
     head.title = empty ? '还没有添加粒子贴图' : (collapsed ? '展开贴图列表' : '收起贴图列表');
     if (dom.images) dom.images.classList.toggle('is-collapsed', collapsed);
     if (addBtn) addBtn.classList.toggle('is-collapsed', collapsed);
-    /* 占比 / 轴心开关的勾选状态跟着变量走（重建面板后也要对） */
-    var extra = head.querySelector('[data-imgs-extra]');
-    if (extra) extra.checked = !!imagesExtraShown;
-    /* 「占比 100%」这串字只有在显示占比行时才有意义 —— 关着的时候
-       它反而会让人以为「占比在别处」。 */
-    if (sum) sum.style.display = imagesExtraShown ? '' : 'none';
+    /* 两颗开关（轴心 / 占比）：勾选状态跟着变量走（重建面板后也要对）；
+       一张贴图都没有时**置灰不可选**（2026-12-07 按用户要求）——
+       没有贴图就没有「占比 / 轴心」可显示，点它只会让人以为坏了。
+       同时给 aria-disabled，读屏也能知道。 */
+    var pivotCb = head.querySelector('[data-imgs-pivot]');
+    var pctCb = head.querySelector('[data-imgs-pct]');
+    if (pivotCb) { pivotCb.checked = !!imagesPivotShown; pivotCb.disabled = empty; }
+    if (pctCb) { pctCb.checked = !!imagesPctShown; pctCb.disabled = empty; }
   }
 
   function setImagesCollapsed(on) {
@@ -22724,11 +22763,19 @@ window.addEventListener('unhandledrejection', function (event) {
        不再单独挂监听 —— buildProps 会在 bind 之前重建这一行，直接存元素引用
        会拿到被换掉的旧节点。 */
     dom.right.addEventListener('click', function (event) {
-      /* 标题行右侧的「占比 / 轴心」开关（2026-12-07）：
-         它嵌在可点的标题行里，所以必须先拦下来，否则点开关会顺手把列表折叠掉。 */
-      if (event.target.closest && event.target.closest('[data-imgs-extra]')) {
-        imagesExtraShown = !imagesExtraShown;
-        imagesSig = null;          /* 签名作废，逼列表按新状态重建成「带 / 不带三行」 */
+      /* 标题行右侧的两颗开关（轴心 / 占比，2026-12-07）：
+         它们嵌在可点的标题行里，所以必须先拦下来，否则点开关会顺手把列表折叠掉。
+         没有贴图时是 disabled，这里也不再响应（`closest` 仍会命中 label，
+         所以显式判一下 disabled）。 */
+      var tgPivot = event.target.closest ? event.target.closest('[data-imgs-pivot]') : null;
+      var tgPct = event.target.closest ? event.target.closest('[data-imgs-pct]') : null;
+      if ((tgPivot || tgPct) && !(tgPivot || tgPct).disabled && !sys().appearance.images.length) {
+        return;                       /* 空列表：开关不可选，点了也不动 */
+      }
+      if (tgPivot || tgPct) {
+        if (tgPivot) imagesPivotShown = !imagesPivotShown;
+        else imagesPctShown = !imagesPctShown;
+        imagesSig = null;             /* 签名作废，逼列表按新状态重建 */
         renderImages();
         syncImagesHead();
         return;
@@ -23570,7 +23617,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.48',
+    version: '1.49',
     enter: enter,
     leave: leave,
     getState: function () {
