@@ -2968,7 +2968,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.53</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.54</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3096,7 +3096,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.53</span>
+          <span class="version">v1.54</span>
         </div>
       </div>
     </aside>
@@ -14374,16 +14374,22 @@ window.addEventListener('unhandledrejection', function (event) {
              0.01 表示 100 个世界单位铺满一整张图（参考图给的默认值）。 */
           var u = p.x * fs + 0.5;
           var v = p.y * fs + 0.5;
-          /* 图外不施力：没有贴图的地方就是「没有坡」，比凭空给个边值自然 */
-          if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
-            var g = grayFieldSample(fld, u, v);
-            if (g) {
-              /* g.dx / g.dy 是归一化梯度（已按贴图宽高比校正过），
-                 g.level 是 0~1 的灰度。两者相乘 = 「坡的陡度 × 位置高低」。 */
-              var amp = (g.level - 0.5) * 2;   /* -1 .. 1 ，中灰 = 0 */
-              ax += g.dx * amp * fstr;
-              ay += g.dy * amp * fstr;
-            }
+          /* 平铺整个画面（2026-12-07 按用户要求）：UV 超出 [0,1] 时**取小数部分**
+             让贴图无限重复，而不是「图外不施力」。
+             以前图外直接跳过 —— 缩放 0.01 时只有原点四周 ±50 个世界单位有力，
+             粒子跑出那个范围就突然不动了，看着像「力场只在一个小方格里生效」。
+             现在整张画布都是力场，贴图按 1/缩放 的边长一块块铺开（无缝拼接图
+             效果最好；不无缝的话接缝处会有方向突变，这是平铺的固有代价）。
+             取样仍然走 grayFieldSample，只把越界的 u/v 折回 [0,1)。 */
+          var uu = u - Math.floor(u);
+          var vv = v - Math.floor(v);
+          var g = grayFieldSample(fld, uu, vv);
+          if (g) {
+            /* g.dx / g.dy 是归一化梯度（已按贴图宽高比校正过），
+               g.level 是 0~1 的灰度。两者相乘 = 「坡的陡度 × 位置高低」。 */
+            var amp = (g.level - 0.5) * 2;   /* -1 .. 1 ，中灰 = 0 */
+            ax += g.dx * amp * fstr;
+            ay += g.dy * amp * fstr;
           }
         }
       }
@@ -15694,18 +15700,46 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!img) return;
     var fs = Number(nz.fieldScale);
     if (!isFinite(fs) || fs === 0) fs = 0.01;
-    var halfW = (0.5 / Math.abs(fs)) * zoom;   /* 世界半宽 → 屏幕半宽 */
-    var halfH = halfW * ((img.naturalHeight || img.height) / (img.naturalWidth || img.width || 1));
+    var iw = img.naturalWidth || img.width || 1;
+    var ih = img.naturalHeight || img.height || 1;
+    /* 一块贴图在世界里的尺寸：缩放是「每世界单位占多少 UV」，
+       所以一块 = 1/缩放 个世界单位宽。 */
+    var tileW = (1 / Math.abs(fs)) * zoom;
+    var tileH = tileW * (ih / iw);
+    var W = ctx.canvas.width || 0;
+    var H = ctx.canvas.height || 0;
+    if (!(tileW > 0.5) || !(tileH > 0.5)) return;   /* 退化值别画 */
+    /* 平铺整个画面（2026-12-07 按用户要求）：施力已经是「UV 取小数部分 =
+       无限重复」了，预览要是只画一块就会误导人以为外面没有力场。
+       这里用 createPattern 一次填充整块画布 —— 逐块 drawImage 在缩放偏大时
+       要画几十万次（一块只有几像素），会直接把页面卡死。
+       变换：先把原点平移到「第一块」的左上角，再缩放到贴图像素尺寸，
+       之后一次 fillRect 就按 repeat 平铺。 */
+    var pattern = null;
+    try { pattern = ctx.createPattern(img, 'repeat'); } catch (err) { pattern = null; }
+    if (!pattern) return;                            /* 环境不支持就不画预览 */
     ctx.save();
-    ctx.globalAlpha = 0.55;                     /* 压暗一点，别抢粒子 */
+    ctx.globalAlpha = 0.55;                          /* 压暗一点，别抢粒子 */
     ctx.globalCompositeOperation = 'source-over';
-    ctx.drawImage(img, cx - halfW, cy - halfH, halfW * 2, halfH * 2);
+    /* 第一块的左上角（屏幕坐标）：u=0 落在 x = -0.5/fs */
+    var left = cx - tileW / 2;
+    var top = cy - tileH / 2;
+    ctx.translate(left, top);
+    ctx.scale(tileW / iw, tileH / ih);
+    /* 换算成「贴图像素空间」里要填的矩形（覆盖整块画布即可） */
+    var px0 = (0 - left) * iw / tileW;
+    var py0 = (0 - top) * ih / tileH;
+    var px1 = (W - left) * iw / tileW;
+    var py1 = (H - top) * ih / tileH;
+    ctx.fillStyle = pattern;
+    ctx.fillRect(px0, py0, px1 - px0, py1 - py0);
     ctx.restore();
-    /* 描一圈边框，让「力场覆盖到哪儿」看得清楚 */
+    /* 描出「一块」的边框，让人看清贴图和世界坐标的对应关系 */
     ctx.save();
     ctx.strokeStyle = 'rgba(167,139,250,.75)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(Math.round(cx - halfW) + 0.5, Math.round(cy - halfH) + 0.5, Math.round(halfW * 2), Math.round(halfH * 2));
+    ctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5,
+      Math.round(tileW), Math.round(tileH));
     ctx.restore();
   }
 
@@ -23654,7 +23688,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.53',
+    version: '1.54',
     enter: enter,
     leave: leave,
     getState: function () {
