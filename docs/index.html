@@ -2962,7 +2962,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.59</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.60</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3090,7 +3090,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.59</span>
+          <span class="version">v1.60</span>
         </div>
       </div>
     </aside>
@@ -13296,6 +13296,37 @@ window.addEventListener('unhandledrejection', function (event) {
           fieldScale: 0.01,     /* 缩放：世界坐标 → 贴图 UV 的倍率（参考图默认 0.01） */
           fieldStrength: 100    /* 力场强度（参考图默认 100） */
         },
+        /* 径向力场（2026-12-07 按用户要求，照参考站 miaomiaospineparticle 的实现搬过来）：
+           和上面「贴图力场」是**两个独立功能**，互不冲突、可以同时开：
+             · 贴图力场 = 一张灰度图当坡面，粒子顺着亮度坡滚；
+             · 径向力场 = 一个点当中心，粒子被吸过去 / 推开。
+           参考站是「加速度 + 速度上限」模型（见它的 forceField 那段），
+           我按同样的数学实现，所以观感一致：
+             · 每帧算 粒子→中心 的单位向量，乘强度当加速度；
+             · attract 朝中心、repel 背离中心；
+             · 累加出 velocity 后再**夹到 strength 上限**，防止穿过中心后
+               惯性飞更远 —— 这是它形成「来回螺旋」的关键；
+             · 位移累进 baseX/baseY，轨迹才连贯。
+          字段命名与参考站对齐，方便对照：
+             mode            attract（吸力）/ repel（斥力）
+             x / y           力场中心（相对系统 position 的**局部**偏移）
+             radius          影响半径，0 或非有限值 = 无限范围（全局力场）
+             strengthMode    强度取值方式：fixed / random
+             strength        固定强度（同时也是速度上限）
+             strengthMin/Max 随机模式区间，每颗粒子出生时抽一次
+             falloff         衰减：linear（1−d/r）/ constant（恒定）/ inverse（1/d） */
+        force: {
+          enabled: false,
+          mode: 'attract',
+          x: 0,
+          y: 0,
+          radius: 300,
+          strengthMode: 'fixed',
+          strength: 1000,
+          strengthMin: 600,
+          strengthMax: 1400,
+          falloff: 'linear'
+        },
         /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
            让发射器沿一条轨道移动，出生位置随之改变 —— 拖尾、卷曲、绕圈的
            粒子带都靠它。字段与参考图一一对应：
@@ -14295,6 +14326,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var parts = sim.particles;
     var mGrav = m.gravity || {};
     var mNoise = m.noise || {};
+    /* 径向力场（2026-12-07）：单独一个模块，和噪波里的贴图力场互不冲突。
+       这里先取好引用，禁用时下面那一整段直接跳过，零开销。 */
+    var mForce = m.force || {};
     var gravOn = !!mGrav.enabled;
     var ga = rad(Number(mGrav.angle) || 0);
     var gcos = Math.cos(ga);
@@ -14415,6 +14449,64 @@ window.addEventListener('unhandledrejection', function (event) {
             ay += g.dy * amp * fstr;
           }
         }
+      }
+
+      /* 径向力场（2026-12-07 按用户要求，照参考站搬过来）：
+         和上面「贴图力场」互不冲突 —— 那个是坡面，这个是点吸/点斥。
+         数学完全按参考站那套「加速度 + 速度上限」：
+           ① 单位向量 u = (中心 − 粒子) / |d|，加速度 = ±强度 × u；
+           ② 速度累加后**夹到 strength 上限**（这是它「来回螺旋」的关键：
+              穿过中心后方向反转、被拉回来，惯性又不会让它飞太远）；
+           ③ 位移直接累进 baseX/baseY 与 p.x/p.y，下一帧接着算，轨迹才连贯。
+         中心的 x/y 是**相对系统位置的局部偏移**（和参考站一致），
+         radius ≤ 0 视为无限范围（全局力场）。 */
+      if (mForce && mForce.enabled) {
+        var fx = Number(mForce.x) || 0;
+        var fy = Number(mForce.y) || 0;
+        var rawR = (mForce.radius === undefined) ? 300 : Number(mForce.radius);
+        var infiniteField = !isFinite(rawR) || rawR <= 0;
+        var fRadius = infiniteField ? Infinity : Math.max(1, rawR);
+        /* 强度：固定模式用 strength；随机模式每颗粒子出生时抽一个系数
+           （p.frnd），之后每帧用当前 min/max 重算 —— 这样改参数能立刻生效，
+           而同一颗粒子的相对位置不变，不会闪。 */
+        var fMin = Number(mForce.strengthMin);
+        var fMax = Number(mForce.strengthMax);
+        var fFix = Number(mForce.strength);
+        if (!isFinite(fMin)) fMin = isFinite(fFix) ? fFix : 1000;
+        if (!isFinite(fMax)) fMax = isFinite(fFix) ? fFix : 1000;
+        if (!isFinite(fFix)) fFix = fMin;
+        var fStr;
+        if (String(mForce.strengthMode || 'fixed') === 'random') {
+          if (p.frnd === undefined) p.frnd = rng();
+          fStr = fMin + p.frnd * Math.max(0, fMax - fMin);
+        } else {
+          fStr = fFix;
+        }
+        if (!isFinite(fStr) || fStr < 0) fStr = 0;
+        if (p.fvx === undefined) p.fvx = 0;
+        if (p.fvy === undefined) p.fvy = 0;
+        var fdx = fx - p.x, fdy = fy - p.y;
+        var fdist = Math.sqrt(fdx * fdx + fdy * fdy);
+        if (fdist > 0.5 && fdist < fRadius) {
+          var fux = fdx / fdist, fuy = fdy / fdist;
+          var falloff = String(mForce.falloff || 'linear');
+          var mag;
+          if (falloff === 'constant') mag = fStr;
+          else if (falloff === 'inverse') mag = fStr / Math.max(fdist, 1);
+          else if (infiniteField) mag = fStr;           /* 无限范围 + linear：退化成恒定力 */
+          else mag = fStr * (1 - fdist / fRadius);
+          var sign = (String(mForce.mode || 'attract') === 'repel') ? -1 : 1;
+          p.fvx += sign * mag * fux * dt;
+          p.fvy += sign * mag * fuy * dt;
+          /* 速度上限 = 当前强度（和参考站一致） */
+          var fvm = Math.sqrt(p.fvx * p.fvx + p.fvy * p.fvy);
+          if (fvm > fStr && fvm > 0) { p.fvx = p.fvx / fvm * fStr; p.fvy = p.fvy / fvm * fStr; }
+        }
+        var fddx = p.fvx * dt, fddy = p.fvy * dt;
+        /* 位移直接写进 p.x / p.y：下一帧接着算，轨迹才连贯。
+           （参考站另外还累进一份 baseX/baseY 给自己内部的噪波采样用；
+           我们这边噪波直接读 p.x，所以一份就够，不用再存第二份。） */
+        p.x += fddx; p.y += fddy;
       }
 
       p.vx += ax * dt;
@@ -18539,6 +18631,18 @@ window.addEventListener('unhandledrejection', function (event) {
       fCheck('使用贴图', 'modifiers.noise.fieldOn', 'modifiers.noise.enabled=true') +
       /* 贴图力场：勾选框「在背景中预览贴图」→ 上传区 → 缩放 / 力场强度。 */
       fFieldForce() +
+      /* 径向力场（2026-12-07 按用户要求，照参考站搬过来）：吸力 / 斥力 + 半径 + 强度 + 衰减。
+         它和「贴图力场」是两个独立模块：贴图力场是坡面、这个是点吸点斥，
+         两个都开就叠加。开关 + 一组参数，排在噪波这一块的最后。 */
+      fCheck('力场', 'modifiers.force.enabled', null, null, { head: true }) +
+      fModeRow('强度', 'modifiers.force.strengthMode', 'modifiers.force.strengthMin', 'modifiers.force.strengthMax', {
+        step: 50, fixedPath: 'modifiers.force.strength', when: 'modifiers.force.enabled=true', ariaName: '力场强度'
+      }) +
+      fCycle('模式', 'modifiers.force.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.force.enabled=true', true) +
+      fNum('影响半径', 'modifiers.force.radius', { step: 10, min: 0, when: 'modifiers.force.enabled=true', ariaName: '力场影响半径' }) +
+      fCycle('衰减', 'modifiers.force.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.force.enabled=true', true) +
+      fNum('中心 X', 'modifiers.force.x', { step: 10, when: 'modifiers.force.enabled=true', ariaName: '力场中心 X' }) +
+      fNum('中心 Y', 'modifiers.force.y', { step: 10, when: 'modifiers.force.enabled=true', ariaName: '力场中心 Y' }) +
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
          而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
@@ -23836,7 +23940,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.59',
+    version: '1.60',
     enter: enter,
     leave: leave,
     getState: function () {
