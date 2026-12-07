@@ -2963,12 +2963,12 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.49</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.50</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
       <div class="topbar-stack">
-        <label class="top-brightness" for="ui-brightness" title="界面亮度（不影响出图颜色）">
+        <label class="top-brightness" for="ui-brightness">
           <svg class="top-brightness-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg>
           <span class="top-brightness-label">UI亮度</span>
           <input type="range" id="ui-brightness" min="100" max="200" step="5" value="150" aria-label="界面亮度">
@@ -3083,7 +3083,7 @@ body.particle-active .sidebar { display: none !important; }
           <span id="export-label">导出序列帧</span>
           <span class="btn-count" id="export-count">0</span>
         </button>
-        <button class="btn primary wide" id="btn-frames-spine" type="button" title="导出 Spine 3.8：切片 / 序列帧做成逐帧切换动画">导出 Spine</button>
+        <button class="btn primary wide" id="btn-frames-spine" type="button">导出 Spine</button>
         <p class="export-meta" id="export-meta"></p>
         
       </section>
@@ -3091,7 +3091,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.49</span>
+          <span class="version">v1.50</span>
         </div>
       </div>
     </aside>
@@ -3108,7 +3108,7 @@ body.particle-active .sidebar { display: none !important; }
         </div>
         <div class="toolbar-right">
           <span class="privacy"><span class="dot"></span>图片只在本地处理</span>
-          <div class="top-folder" id="top-folder" role="button" tabindex="0" title="点击选择输出文件夹">
+          <div class="top-folder" id="top-folder" role="button" tabindex="0">
             <svg class="top-folder-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.2l1.8 2.2h7A2.5 2.5 0 0 1 20 9.7v7.8A2.5 2.5 0 0 1 17.5 20h-12A2.5 2.5 0 0 1 3 17.5v-10Z"/></svg>
             <span class="top-folder-label">输出文件夹</span>
             <span class="top-folder-name" id="uv-folder-name">未选择</span>
@@ -3296,7 +3296,7 @@ body.particle-active .sidebar { display: none !important; }
               <input type="text" id="uv-prefix" class="uv-name-input" maxlength="40" spellcheck="false" aria-label="导出文件前缀">
             </div>
             <button class="btn primary uv-export-btn" id="uv-export" type="button" disabled>导出序列帧</button>
-            <button class="btn primary uv-export-btn" id="uv-export-spine" type="button" disabled title="导出 Spine 3.8：两片对滚 + maskEnd 裁剪（极坐标与 Mask 不会导出）">导出 Spine</button>
+            <button class="btn primary uv-export-btn" id="uv-export-spine" type="button" disabled>导出 Spine</button>
           </aside>
         </div>
       </section>
@@ -3315,8 +3315,8 @@ body.particle-active .sidebar { display: none !important; }
            2026-11-05 按用户要求改版：文字按钮「载入背景」缩短成「背景」，后面
            跟一颗小眼睛（显示 / 隐藏）和一颗叉（清除当前背景）。两颗图标按钮
            只有图标，标题和 aria-label 把意思写全，读屏和悬停都读得懂。 -->
-      <button class="pt-btn" id="pt-bg-pick" type="button" title="载入一张背景图垫在粒子下面，只用于对位参考，不会导出">背景</button>
-      <button class="pt-btn pt-iconbtn pt-bg-toggle pt-bg-eye" id="pt-bg-toggle" type="button" disabled aria-pressed="false" title="显示 / 隐藏背景图层" aria-label="显示 / 隐藏背景图层">
+      <button class="pt-btn" id="pt-bg-pick" type="button">背景</button>
+      <button class="pt-btn pt-iconbtn pt-bg-toggle pt-bg-eye" id="pt-bg-toggle" type="button" disabled aria-pressed="false" aria-label="显示 / 隐藏背景图层">
         <svg class="pt-eye-open" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
           <path d="M1 8c2.3-3.6 4.6-5.2 7-5.2S12.7 4.4 15 8c-2.3 3.6-4.6 5.2-7 5.2S3.3 11.6 1 8Z" fill="none" stroke="currentColor" stroke-width="1.3"/>
           <circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
@@ -3326,7 +3326,7 @@ body.particle-active .sidebar { display: none !important; }
           <path d="M4.3 9.6 3.1 11.3M8 10.5v2M11.7 9.6l1.2 1.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
         </svg>
       </button>
-      <button class="pt-btn pt-iconbtn" id="pt-bg-clear" type="button" disabled title="清除当前背景图层" aria-label="清除当前背景图层">
+      <button class="pt-btn pt-iconbtn" id="pt-bg-clear" type="button" disabled aria-label="清除当前背景图层">
         <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
           <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
         </svg>
@@ -3358,18 +3358,18 @@ body.particle-active .sidebar { display: none !important; }
                  原来这里是那颗「跳到第 0 帧」（图 2），按用户要求删掉了，位置
                  换成这两颗。重播 = 回开头 + 立刻播，把原来那颗只回不播的功能
                  盖住了；循环是一颗开关，默认开着（跟以前写死循环的行为一致）。 -->
-            <button class="pt-dope-btn pt-transport" id="pt-dope-replay" type="button" title="从头重播" aria-label="从头重播">
+            <button class="pt-dope-btn pt-transport" id="pt-dope-replay" type="button" aria-label="从头重播">
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path fill="currentColor" d="M17.65 6.35A7.96 7.96 0 0 0 12 4c-4.42 0-7.99 3.58-8 8s3.58 8 8 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
             </button>
-            <button class="pt-dope-btn pt-transport" id="pt-dope-loop" type="button" title="循环播放" aria-label="循环播放" aria-pressed="true">
+            <button class="pt-dope-btn pt-transport" id="pt-dope-loop" type="button" aria-label="循环播放" aria-pressed="true">
               <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8A5.97 5.97 0 0 1 6 12c0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg>
             </button>
             <input class="pt-scrub" id="pt-scrub" type="range" min="0" max="2000" step="1" value="0" aria-label="粒子时间轴">
             <span class="pt-time" id="pt-time">0.00 / 2.00s</span>
             <span class="pt-dope-frame" id="pt-dope-frame">0 / 0</span>
-            <button class="pt-dope-btn" id="pt-dope-out" type="button" title="横向缩小" aria-label="横向缩小">&#8722;</button>
-            <button class="pt-dope-btn" id="pt-dope-fit" type="button" title="铺满宽度" aria-label="铺满宽度">&#9974;</button>
-            <button class="pt-dope-btn" id="pt-dope-in" type="button" title="横向放大" aria-label="横向放大">&#65291;</button>
+            <button class="pt-dope-btn" id="pt-dope-out" type="button" aria-label="横向缩小">&#8722;</button>
+            <button class="pt-dope-btn" id="pt-dope-fit" type="button" aria-label="铺满宽度">&#9974;</button>
+            <button class="pt-dope-btn" id="pt-dope-in" type="button" aria-label="横向放大">&#65291;</button>
           </div>
         </div>
       </div>
@@ -3383,10 +3383,8 @@ body.particle-active .sidebar { display: none !important; }
       <div class="pt-group pt-project-group" id="pt-project-group">
         <div class="pt-fold-body">
           <div class="pt-project-row">
-            <button class="pt-btn" id="pt-import-project" type="button"
-              title="读取之前「导出数据」存下的 .vfxproj.json，整体替换当前工程（会清空现有粒子系统）">导入数据</button>
-            <button class="pt-btn" id="pt-export-project" type="button"
-              title="把全部粒子系统的参数存成一个 .vfxproj.json 文件。不含贴图像素，只记文件名；下次导入后把同名图片拖回来即可还原">导出数据</button>
+            <button class="pt-btn" id="pt-import-project" type="button">导入数据</button>
+            <button class="pt-btn" id="pt-export-project" type="button">导出数据</button>
           </div>
         </div>
       </div>
@@ -3415,9 +3413,9 @@ body.particle-active .sidebar { display: none !important; }
            按钮（点击语义含糊），放进去了控制台也会多报一条 a11y 提示。 -->
       <div class="pt-card" id="pt-object-card">
         <span class="pt-card-actions">
-          <button class="pt-icon" id="pt-add" type="button" title="添加粒子系统">＋</button>
-          <button class="pt-icon" id="pt-dup" type="button" title="复制当前">⧉</button>
-          <button class="pt-icon danger" id="pt-del" type="button" title="删除当前">✕</button>
+          <button class="pt-icon" id="pt-add" type="button">＋</button>
+          <button class="pt-icon" id="pt-dup" type="button">⧉</button>
+          <button class="pt-icon danger" id="pt-del" type="button">✕</button>
         </span>
         <details class="pt-group" id="pt-object-group" open>
           <summary class="pt-group-head">
@@ -3446,10 +3444,10 @@ body.particle-active .sidebar { display: none !important; }
                      两个数字框替代原来的下拉。导入背景时自动填上背景图的宽高
                      （用户没手动改过的话），改过就一直按用户填的录。 -->
                 <input class="pt-num" type="number" id="pt-rec-w" min="2" max="4096" step="2"
-                  value="512" aria-label="录制宽度" title="视频宽度（像素）。导入背景图时自动填背景图宽度，可手动改；H.264 只接受偶数，奇数会向上取偶">
+                  value="512" aria-label="录制宽度">
                 <span class="pt-res-x">×</span>
                 <input class="pt-num" type="number" id="pt-rec-h" min="2" max="4096" step="2"
-                  value="512" aria-label="录制高度" title="视频高度（像素）。导入背景图时自动填背景图高度，可手动改；H.264 只接受偶数，奇数会向上取偶">
+                  value="512" aria-label="录制高度">
               </span>
             </div>
             <!-- 循环次数（2026-12-01 第七十八轮）：用户要求「录制视频时支持选择循环次数」。
@@ -3458,8 +3456,7 @@ body.particle-active .sidebar { display: none !important; }
             <div class="pt-field pt-export-row">
               <span class="pt-label">循环次数</span>
               <span class="pt-inline">
-                <select class="pt-select" id="pt-rec-loops" aria-label="录制循环次数"
-                  title="整条时间轴录几遍。时间轴 90 帧、选 3 次，录出来就是 270 帧（30fps 共 9 秒）。只对「循环」动画有效">
+                <select class="pt-select" id="pt-rec-loops" aria-label="录制循环次数">
                   <option value="1">1 次</option>
                   <option value="2" selected>2 次</option>
                   <option value="3">3 次</option>
@@ -3469,8 +3466,7 @@ body.particle-active .sidebar { display: none !important; }
               </span>
             </div>
             <div class="pt-field full">
-              <button class="pt-btn primary" id="pt-record-mp4" type="button"
-                title="把当前选中的那一段动画录成 MP4。逐帧渲染，不是抓屏：帧数固定、不掉帧，没有网格和手柄">录制 MP4</button>
+              <button class="pt-btn primary" id="pt-record-mp4" type="button">录制 MP4</button>
             </div>
           </div>
         </div>
@@ -3485,8 +3481,7 @@ body.particle-active .sidebar { display: none !important; }
           <div class="pt-field pt-export-row">
             <span class="pt-label">Spine 版本</span>
             <span class="pt-inline">
-              <select class="pt-select" id="pt-spine-version" aria-label="Spine 版本"
-                title="导出成哪个 Spine 版本的骨架 json；3.8 的骨骼旋转关键帧叫 angle，4.x 叫 value，槽位颜色轨 3.8 叫 color、4.x 叫 rgba">
+              <select class="pt-select" id="pt-spine-version" aria-label="Spine 版本">
                 <option value="3.8" selected>3.8</option>
                 <option value="4.0">4.0</option>
                 <option value="4.1">4.1</option>
@@ -3510,8 +3505,7 @@ body.particle-active .sidebar { display: none !important; }
             <div class="pt-anim-hint" id="pt-anim-hint" hidden></div>
           </div>
           <div class="pt-field full">
-            <button class="pt-btn primary pt-export-spine" id="pt-export-spine" type="button"
-              title="把当前粒子系统烘焙成所选版本的 Spine 骨架，导出单个 json；把贴图按附件名放进同一目录后 Import Data 选这个 json 即可">导出 Spine</button>
+            <button class="pt-btn primary pt-export-spine" id="pt-export-spine" type="button">导出 Spine</button>
           </div>
         </div>
         </div>
@@ -12055,6 +12049,27 @@ window.addEventListener('unhandledrejection', function (event) {
     };
   }
 
+  /* 「说明性提示」全部关掉（2026-12-07 按用户要求）。
+     做法：把 HTMLElement 的 `title` 访问器接管 —— 赋值照旧能存下来
+     （代码里有几处是「写进去、以后可能读回来」），但**不再落到 DOM 属性上**，
+     所以鼠标悬停在任何控件上都不会再弹提示框。
+     HTML 里写死的 title 属性已经在源头逐个删掉了（全文件现在 0 处 `title="`）；
+     这里兜住 JS 动态赋的那 30 多处 —— 它们夹着跨行拼接和三元，逐个删既啰嗦
+     又容易碰到别行（本轮已因此误伤过两次），单点接管更稳。
+     想恢复：把下面这段删掉即可，别的代码一行都不用动。 */
+  (function disableAllTooltips() {
+    try {
+      var box = new WeakMap();
+      Object.defineProperty(HTMLElement.prototype, 'title', {
+        configurable: true,
+        get: function () { return box.get(this) || ''; },
+        set: function (v) { box.set(this, String(v == null ? '' : v)); }
+      });
+    } catch (err) {
+      /* 老环境不支持 defineProperty 就照旧弹提示，不抛错、不影响别处 */
+    }
+  })();
+
   try {
     init();
   } catch (error) {
@@ -15126,7 +15141,7 @@ window.addEventListener('unhandledrejection', function (event) {
       '<span class="pt-inline"><select class="pt-select pt-track-select" data-path="' + path + '" data-kind="str"' +
       (empty ? ' disabled' : '') +
       ' aria-label="' + label + '"' +
-      (empty ? ' title="还没有轨道：先在「轨道」卡片里点「＋ 新建」画一条"' : '') + '>' +
+      (empty ? '' : '') + '>' +
       opts + '</select></span>' +
       '</div>';
   }
@@ -15137,8 +15152,8 @@ window.addEventListener('unhandledrejection', function (event) {
   function fTrackBar() {
     return '<div class="pt-track-bar">' +
       '<button class="pt-track-btn" type="button" data-track-add="1"' +
-        ' title="新建一条轨道并直接开始绘制">＋ 新建</button>' +
-      '<button class="pt-track-btn" type="button" data-track-del="1" title="删除当前轨道">删除</button>' +
+        '>＋ 新建</button>' +
+      '<button class="pt-track-btn" type="button" data-track-del="1">删除</button>' +
       '</div>';
   }
 
@@ -15153,7 +15168,7 @@ window.addEventListener('unhandledrejection', function (event) {
       box.innerHTML =
         '<div class="pt-track-bar">' +
           '<button class="pt-track-btn" type="button" data-track-add="1"' +
-            ' title="新建一条轨道并直接开始绘制">＋ 新建</button>' +
+            '>＋ 新建</button>' +
         '</div>';
       return;
     }
@@ -15173,18 +15188,18 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 双击这一格直接改名（2026-12-05 按用户要求）：原来那颗「改名」按钮删掉了 */
         '<span class="pt-label">当前轨道</span>' +
         '<select class="pt-select pt-track-select" data-track-pick aria-label="当前轨道"' +
-          ' title="双击这里给当前轨道改名">' + opts + '</select>' +
+          '>' + opts + '</select>' +
       '</div>' +
       fTrackBar() +
       /* 显示 / 隐藏（2026-12-05 按用户要求新增）：只影响画布上画不画这条轨道，
          不影响跟随（跟随用的是几何，和显示无关）。 */
       '<div class="pt-field">' +
-        '<span class="pt-label" title="只控制画布上显不显示这条轨道，不影响发射器跟随">显示轨道</span>' +
+        '<span class="pt-label">显示轨道</span>' +
         '<label class="pt-switch"><input type="checkbox" data-track-visible' + (tr.visible !== false ? ' checked' : '') + '><i></i></label>' +
       '</div>' +
       /* 闭合轨道 + 轨道颜色 */
       '<div class="pt-field">' +
-        '<span class="pt-label" title="首尾接上成一个环，发射器走到终点直接绕回起点">闭合轨道</span>' +
+        '<span class="pt-label">闭合轨道</span>' +
         '<label class="pt-switch"><input type="checkbox" data-track-closed' + (tr.closed ? ' checked' : '') + '><i></i></label>' +
       '</div>' +
       '<div class="pt-field">' +
@@ -15199,7 +15214,7 @@ window.addEventListener('unhandledrejection', function (event) {
      行尾的 ▾ 同一个长相），所以三列布局里正好落在最后一列。 */
   function countModeArrow() {
     return '<button class="pt-mode-toggle pt-count-mode-toggle" type="button"' +
-      ' data-count-mode-toggle="1" title="点一下切换「固定 / 曲线」数量模式" aria-label="切换数量模式">' +
+      ' data-count-mode-toggle="1" aria-label="切换数量模式">' +
       '<span class="pt-mode-arrow"></span></button>';
   }
 
@@ -15218,14 +15233,14 @@ window.addEventListener('unhandledrejection', function (event) {
        它是什么，再顶一行标题纯属占地方。范围 / 预设 / 曲线 / 选点行都保留。 */
     return '<div class="pt-life pt-count-curve" data-when="emission.countMode=curve">' +
       '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
-        '<input class="pt-num" type="number" step="0.05" data-path="emission.countCurveMin" data-kind="num" title="范围下限" aria-label="数量曲线范围下限">' +
+        '<input class="pt-num" type="number" step="0.05" data-path="emission.countCurveMin" data-kind="num" aria-label="数量曲线范围下限">' +
         '<span class="pt-life-dash">-</span>' +
-        '<input class="pt-num" type="number" step="0.05" data-path="emission.countCurveMax" data-kind="num" title="范围上限" aria-label="数量曲线范围上限">' +
+        '<input class="pt-num" type="number" step="0.05" data-path="emission.countCurveMax" data-kind="num" aria-label="数量曲线范围上限">' +
         /* 这颗 ↺ **重置成默认的一条直线**（2026-12-05 按用户要求）：
            原来是「范围恢复 0~1」，但用户点它想的是「把曲线改回默认形状」。
            现在两件事一起做：曲线恢复直线 + 范围恢复默认。
            数量曲线的默认直线是「恒 1」（两端都满 = 均匀发射）。 */
-        '<button class="pt-life-reset" type="button" data-life-reset="count" data-count-range-reset="1" title="重置曲线：恢复成默认直线（恒 1）并把范围恢复 0 ~ 1">&#8635;</button></div>' +
+        '<button class="pt-life-reset" type="button" data-life-reset="count" data-count-range-reset="1">&#8635;</button></div>' +
       '<div class="pt-life-preset-row"><span class="pt-life-range-label">预设</span>' +
         '<span class="pt-life-preset-main">' +
         '<select class="pt-select pt-life-preset" data-count-preset aria-label="数量曲线预设">' +
@@ -15233,9 +15248,7 @@ window.addEventListener('unhandledrejection', function (event) {
         fInterp(key) +
         fLifeTools(key) +
         '</span></div>' +
-      '<canvas class="pt-curve" data-curve="count"' +
-        ' title="发射窗口内每个时刻的发射速率：左下 = 窗口开始、右上 = 窗口结束。' +
-        '拖动点改位置；双击空白处加点；选中一个点后拖动它两侧的蓝色小圆点改切线角度"></canvas>' +
+      '<canvas class="pt-curve" data-curve="count"></canvas>' +
       fLifePoint(key) +
       '</div>';
   }
@@ -15267,9 +15280,9 @@ window.addEventListener('unhandledrejection', function (event) {
       '<div class="pt-life-head"><span class="pt-life-name">移动进度曲线</span></div>' +
       /* 范围行：和生命曲线同一套（下限 / 上限 / 重置） */
       '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
-        '<input class="pt-num" type="number" step="0.05" data-path="modifiers.follow.curveMin" data-kind="num" title="范围下限" aria-label="进度曲线范围下限">' +
+        '<input class="pt-num" type="number" step="0.05" data-path="modifiers.follow.curveMin" data-kind="num" aria-label="进度曲线范围下限">' +
         '<span class="pt-life-dash">-</span>' +
-        '<input class="pt-num" type="number" step="0.05" data-path="modifiers.follow.curveMax" data-kind="num" title="范围上限" aria-label="进度曲线范围上限">' +
+        '<input class="pt-num" type="number" step="0.05" data-path="modifiers.follow.curveMax" data-kind="num" aria-label="进度曲线范围上限">' +
         /* 这颗按钮同时带 data-life-reset：click 委托是按 [data-life-reset]
            分流到 onLifeReset 的，只写 data-follow-range-reset 的话
            压根走不到那个函数（实测「点了没反应」）。进了 onLifeReset 之后
@@ -15278,7 +15291,7 @@ window.addEventListener('unhandledrejection', function (event) {
            原来是「范围恢复 0~1」，用户点它想的是「把曲线改回默认形状」。
            现在两件事一起做：曲线恢复直线 + 范围恢复默认。
            进度曲线的默认直线是 (0,0) → (1,1)（匀速走完）。 */
-        '<button class="pt-life-reset" type="button" data-life-reset="follow" data-follow-range-reset="1" title="重置曲线：恢复成默认直线（0→1）并把范围恢复 0 ~ 1">&#8635;</button></div>' +
+        '<button class="pt-life-reset" type="button" data-life-reset="follow" data-follow-range-reset="1">&#8635;</button></div>' +
       /* 预设 + 线性/贝塞尔 + 复制/粘贴 */
       '<div class="pt-life-preset-row"><span class="pt-life-range-label">预设</span>' +
         '<span class="pt-life-preset-main">' +
@@ -15287,9 +15300,7 @@ window.addEventListener('unhandledrejection', function (event) {
         fInterp(key) +
         fLifeTools(key) +
         '</span></div>' +
-      '<canvas class="pt-curve" data-curve="follow"' +
-        ' title="决定发射器沿轨道走的快慢节奏：左下 = 起点、右上 = 终点。' +
-        '拖动点改位置；双击空白处加点；选中一个点后拖动它两侧的蓝色小圆点改切线角度"></canvas>' +
+      '<canvas class="pt-curve" data-curve="follow"></canvas>' +
       fLifePoint(key) +
       '</div>';
   }
@@ -16084,7 +16095,7 @@ window.addEventListener('unhandledrejection', function (event) {
     var html = '<div class="pt-dope-lhead">粒子系统</div>';
     systems.forEach(function (s, i) {
       html += '<div class="pt-dope-row' + (i === current ? ' active' : '') + '" data-dope-sys="' + i +
-        '" title="点击选中这个系统">' +
+        '">' +
         /* 颜色走 --dope-c 变量而不是内联 background：内联字面量绕过了 CSS 的
            亮度预压暗，150% 下这个圆点会被 body 滤镜从 #4f7cf0 提亮成
            rgb(119,186,255)，跟旁边补偿过的圆点对不上（2026-11-14 第五十三轮）。 */
@@ -16389,7 +16400,7 @@ window.addEventListener('unhandledrejection', function (event) {
          · onFieldInput 从框里读值 → 帧转秒
        单位只影响这两个方向的转换，不涉及别的路径。 */
     if (opts.unit) attrs += ' data-unit="' + opts.unit + '"';
-    if (opts.title) attrs += ' title="' + opts.title + '"';
+    if (opts.title) attrs += '';
     /* 标签可以很短（影响器里四行都叫「强度」），但读屏得能分清。
        opts.ariaName 传全名时挂到 input 上，不传就不加 aria-label，
        和以前完全一样。 */
@@ -16421,7 +16432,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if (opts.step != null) attrs += ' step="' + opts.step + '"';
       if (opts.min != null) attrs += ' min="' + opts.min + '"';
       if (opts.max != null) attrs += ' max="' + opts.max + '"';
-      return '<input class="pt-num" type="number" title="' + title + '" aria-label="' + aria + '"' +
+      return '<input class="pt-num" type="number" aria-label="' + aria + '"' +
         (when ? ' data-when="' + when + '"' : '') + attrs + '>';
     }
 
@@ -16448,15 +16459,14 @@ window.addEventListener('unhandledrejection', function (event) {
     if (opts.labelToggle) {
       var ltg = opts.labelToggle;
       labelHtml = '<button class="pt-label-toggle" type="button" data-label-toggle="' + ltg.path +
-        '" title="' + (ltg.title || ltg.path) +
-        '" aria-label="' + label + '：' + (ltg.title || ltg.path) + '">' + label + '</button>';
+        '" aria-label="' + label + '">' + label + '</button>';
     }
 
     return '<div class="pt-field pt-mode-field"' + (opts.when ? ' data-when="' + opts.when + '"' : '') +
       (opts.offWhen ? ' data-off-when="' + opts.offWhen + '"' : '') + '>' +
       '<span class="pt-label">' + labelHtml + '</span>' +
       '<div class="pt-mode-inputs">' + inputs + '</div>' +
-      '<button class="pt-mode-toggle" type="button" data-mode-toggle="' + modePath + '" title="点击切换 固定 / 随机" aria-label="' + ariaName + '：点击切换 固定 / 随机">' +
+      '<button class="pt-mode-toggle" type="button" data-mode-toggle="' + modePath + '" aria-label="' + ariaName + '：点击切换 固定 / 随机">' +
       '<span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
       '</div>';
   }
@@ -16490,10 +16500,10 @@ window.addEventListener('unhandledrejection', function (event) {
   function fSeed(label, path) {
     return '<div class="pt-field pt-mode-field pt-half-field">' +
       '<span class="pt-label">' + label + '</span>' +
-      '<div class="pt-mode-inputs"><input class="pt-num" type="number" title="值" aria-label="值"' +
+      '<div class="pt-mode-inputs"><input class="pt-num" type="number" aria-label="值"' +
       ' data-path="' + path + '" data-kind="num" step="1" min="0"></div>' +
       '<button class="pt-mode-toggle pt-seed-toggle" type="button" data-seed-roll="' + path +
-      '" title="点击随机一个新种子" aria-label="' + label + '：点击随机一个新种子">' +
+      '" aria-label="' + label + '：点击随机一个新种子">' +
       '<span class="pt-seed-icon" aria-hidden="true">&#8635;</span></button>' +
       '</div>';
   }
@@ -16536,10 +16546,10 @@ window.addEventListener('unhandledrejection', function (event) {
       (offWhen ? ' data-off-when="' + offWhen + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
       '<button class="pt-cycle-val" type="button" data-cycle-val="' + path + '" data-cycle-opts="' + data +
-      '" title="点击切换" aria-label="' + label + '：点击切换">' + options[0][1] + '</button>' +
+      '" aria-label="' + label + '：点击切换">' + options[0][1] + '</button>' +
       /* 行尾箭头：落在第三列（18px），和上面几行的 ▾ / 复位按钮对齐在一条竖线上 */
       '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="' + path +
-      '" title="切换到下一个" aria-label="' + label + '：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
+      '" aria-label="' + label + '：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
       '</div>';
   }
 
@@ -16548,8 +16558,8 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 预设行右侧的「复制 / 粘贴」按钮：曲线可以在不同通道、不同系统之间搬。 */
   function fLifeTools(key) {
     return '<div class="pt-life-tools">' +
-      '<button class="pt-life-tool" type="button" data-curve-copy="' + key + '" title="复制这条曲线">复制</button>' +
-      '<button class="pt-life-tool" type="button" data-curve-paste="' + key + '" title="粘贴曲线">粘贴</button>' +
+      '<button class="pt-life-tool" type="button" data-curve-copy="' + key + '">复制</button>' +
+      '<button class="pt-life-tool" type="button" data-curve-paste="' + key + '">粘贴</button>' +
       '</div>';
   }
 
@@ -16568,8 +16578,8 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function fInterp(key) {
     return '<div class="pt-seg pt-interp" data-interp="' + key + '" role="group" aria-label="曲线插值方式">' +
-      '<button type="button" data-interp-val="linear" title="线性：点和点之间走直线">线性</button>' +
-      '<button type="button" data-interp-val="bezier" title="贝塞尔：穿过每个点的平滑曲线；选中一个点后可以拖它两侧的蓝色小圆点单独调切线角度">贝塞尔</button>' +
+      '<button type="button" data-interp-val="linear">线性</button>' +
+      '<button type="button" data-interp-val="bezier">贝塞尔</button>' +
       '</div>';
   }
 
@@ -16593,9 +16603,9 @@ window.addEventListener('unhandledrejection', function (event) {
   function fLifePoint(key) {
     return '<div class="pt-life-pt" data-life-pt="' + key + '">' +
       '<span class="pt-life-pt-tag" data-pt-tag>点</span>' +
-      '<input class="pt-num" type="number" step="0.01" min="0" max="1" data-pt-u title="时间位置（0 = 起点，1 = 终点）" aria-label="点的时间位置">' +
-      '<input class="pt-num" type="number" step="0.01" data-pt-v title="点的数值" aria-label="点的数值">' +
-      '<button class="pt-life-reset" type="button" data-pt-del title="删除这个点">✕</button>' +
+      '<input class="pt-num" type="number" step="0.01" min="0" max="1" data-pt-u aria-label="点的时间位置">' +
+      '<input class="pt-num" type="number" step="0.01" data-pt-v aria-label="点的数值">' +
+      '<button class="pt-life-reset" type="button" data-pt-del>✕</button>' +
       '</div>';
   }
 
@@ -16624,12 +16634,12 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>' +
       '<div class="pt-life-body" data-when="' + path + '.on=true">' +
       '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
-      '<input class="pt-num" type="number" step="' + step + '" data-path="' + path + '.min" data-kind="num" title="范围下限" aria-label="范围下限">' +
+      '<input class="pt-num" type="number" step="' + step + '" data-path="' + path + '.min" data-kind="num" aria-label="范围下限">' +
       '<span class="pt-life-dash">-</span>' +
-      '<input class="pt-num" type="number" step="' + step + '" data-path="' + path + '.max" data-kind="num" title="范围上限" aria-label="范围上限">' +
-      '<button class="pt-life-reset" type="button" data-life-reset="' + key + '" title="重置曲线">&#8635;</button></div>' +
+      '<input class="pt-num" type="number" step="' + step + '" data-path="' + path + '.max" data-kind="num" aria-label="范围上限">' +
+      '<button class="pt-life-reset" type="button" data-life-reset="' + key + '">&#8635;</button></div>' +
       fLifePresetRow(key, title) +
-      '<canvas class="pt-curve" data-curve="' + key + '" title="拖动点改位置；双击空白处加点；选中一个点后拖动它两侧的蓝色小圆点改切线角度；双击小圆点交回自动角度"></canvas>' +
+      '<canvas class="pt-curve" data-curve="' + key + '"></canvas>' +
       fLifePoint(key) +
       '</div></div>';
   }
@@ -16648,11 +16658,11 @@ window.addEventListener('unhandledrejection', function (event) {
       '<div class="pt-life-body" data-when="life.color.on=true">' +
       '<div class="pt-grad"><canvas class="pt-grad-cv" data-grad aria-label="颜色渐变：拖动色标改位置，点空白处加一个色标，双击色标删除"></canvas></div>' +
       '<div class="pt-grad-row" data-grad-row>' +
-      '<input class="pt-num" type="number" step="0.001" min="0" max="1" data-grad-u title="色标位置（0 = 起点，1 = 终点）" aria-label="色标位置">' +
-      '<input class="pt-color" type="color" data-grad-c title="色标颜色" aria-label="色标颜色">' +
-      '<input class="pt-num" type="number" step="0.01" min="0" max="1" data-grad-a title="色标不透明度" aria-label="色标不透明度">' +
-      '<button class="pt-life-reset" type="button" data-grad-del title="删除这个色标">&#10005;</button>' +
-      '<button class="pt-life-reset" type="button" data-life-reset="color" title="重置渐变">&#8635;</button>' +
+      '<input class="pt-num" type="number" step="0.001" min="0" max="1" data-grad-u aria-label="色标位置">' +
+      '<input class="pt-color" type="color" data-grad-c aria-label="色标颜色">' +
+      '<input class="pt-num" type="number" step="0.01" min="0" max="1" data-grad-a aria-label="色标不透明度">' +
+      '<button class="pt-life-reset" type="button" data-grad-del>&#10005;</button>' +
+      '<button class="pt-life-reset" type="button" data-life-reset="color">&#8635;</button>' +
       '</div>' +
       /* 预设那一行整条删了（2026-11-03 第二十八轮，用户：「把生命期内颜色的预设
          删掉」），下面那行「复制 / 粘贴」也在第二十九轮删了 —— 用户这轮给的
@@ -18015,9 +18025,9 @@ window.addEventListener('unhandledrejection', function (event) {
       '<div class="pt-field pt-xy-field">' +
       '<span class="pt-label">位置</span>' +
       '<span class="pt-inline">' +
-      '<input class="pt-num" type="number" step="1" title="系统 X" aria-label="系统 X"' +
+      '<input class="pt-num" type="number" step="1" aria-label="系统 X"' +
       ' data-path="position.x" data-kind="num">' +
-      '<input class="pt-num" type="number" step="1" title="系统 Y" aria-label="系统 Y"' +
+      '<input class="pt-num" type="number" step="1" aria-label="系统 Y"' +
       ' data-path="position.y" data-kind="num">' +
       '</span>' +
       /* 只剩符号的「位置复位」：文字删掉，title 和 aria-label 顶上（不然一个
@@ -18025,7 +18035,7 @@ window.addEventListener('unhandledrejection', function (event) {
          点击委托认它 —— buildProps 会在 init 里跑在 bind 之前，直接拿元素引用
          容易拿到旧的，走委托最稳。 */
       '<button class="pt-pos-reset" id="pt-pos-reset" type="button" data-pos-reset' +
-      ' title="位置复位：把系统 X / Y 归零，回到画布原点" aria-label="位置复位">' +
+      ' aria-label="位置复位">' +
       '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>' +
       /* 系统旋转（2026-12-01 按用户要求新增）：和位置分两行放，因为它是角度、
@@ -18037,7 +18047,7 @@ window.addEventListener('unhandledrejection', function (event) {
         step: 1,
         ariaName: '系统旋转（度）',
         extra: '<button class="pt-pos-reset" id="pt-rot-reset" type="button" data-rot-reset' +
-          ' title="旋转复位：把系统旋转归零，回到 0 度" aria-label="旋转复位">' +
+          ' aria-label="旋转复位">' +
           '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>'
       }) +
       '';
@@ -18260,11 +18270,11 @@ window.addEventListener('unhandledrejection', function (event) {
            纯视图状态（imagesPivotShown / imagesPctShown 两个变量），不进模型、不进历史。
            用 label 包住 + 文字标注，才分得清哪颗管什么。 */
         '<span class="pt-imgs-toggles">' +
-          '<label class="pt-imgs-tg" title="显示 / 隐藏每张贴图的「轴心 X / Y」">' +
+          '<label class="pt-imgs-tg">' +
             '<span class="pt-imgs-tg-cap">轴心</span>' +
             '<span class="pt-switch"><input type="checkbox" data-imgs-pivot><i></i></span>' +
           '</label>' +
-          '<label class="pt-imgs-tg" title="显示 / 隐藏每张贴图的「占比」">' +
+          '<label class="pt-imgs-tg">' +
             '<span class="pt-imgs-tg-cap">占比</span>' +
             '<span class="pt-switch"><input type="checkbox" data-imgs-pct><i></i></span>' +
           '</label>' +
@@ -18996,10 +19006,10 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!dom.list) return;
     var html = '';
     systems.forEach(function (s, i) {
-      html += '<div class="pt-item' + (i === current ? ' active' : '') + '" data-index="' + i + '" title="点击选中 · 双击改名 · 按住上下拖动可调整层级（越靠上越在上层）">' +
+      html += '<div class="pt-item' + (i === current ? ' active' : '') + '" data-index="' + i + '">' +
         '<span class="pt-item-dot" style="opacity:' + (s.visible ? 1 : 0.25) + '"></span>' +
         '<span class="pt-item-name">' + escapeHtml(s.name) + '</span>' +
-        '<label class="pt-switch" title="显示 / 隐藏"><input type="checkbox" data-eye="' + i + '" aria-label="显示 / 隐藏"' + (s.visible ? ' checked' : '') + '><i></i></label>' +
+        '<label class="pt-switch"><input type="checkbox" data-eye="' + i + '" aria-label="显示 / 隐藏"' + (s.visible ? ' checked' : '') + '><i></i></label>' +
         '</div>';
     });
     dom.list.innerHTML = html;
@@ -19606,12 +19616,12 @@ window.addEventListener('unhandledrejection', function (event) {
          · 占比 / 轴心 X / 轴心 Y 都**加一条滑块**，同时保留数字框手动输入 ——
            滑块用来快速找手感，数字框用来填精确值 */
       html += '<div class="pt-img" data-img="' + i + '">' +
-        '<span class="pt-img-thumb" title="' + escapeHtml(im.name) + '">' +
+        '<span class="pt-img-thumb">' +
           '<img src="' + im.url + '" alt="">' +
           '<i class="pt-img-pivot-dot" data-pivot-dot="' + i + '"' +
             ' style="left:' + (50 + pv.x * 50) + '%;top:' + (50 - pv.y * 50) + '%"></i>' +
         '</span>' +
-        '<button class="pt-img-x" type="button" data-img-remove="' + i + '" title="移除">✕</button>' +
+        '<button class="pt-img-x" type="button" data-img-remove="' + i + '">✕</button>' +
         /* 占比 / 轴心只在各自的开关打开时才生成（2026-12-07，默认都关）。
            两颗都关着时卡片改显示**文件名**（下面 nameLine 那一支），
            否则只剩一个缩略图、分不清哪张是哪张。 */
@@ -19620,42 +19630,39 @@ window.addEventListener('unhandledrejection', function (event) {
             '<span class="pt-img-cap">占比</span>' +
             '<input class="pt-range pt-img-pct-range" type="range" min="0" max="100" step="1" value="' + pcts[i] + '"' +
               ' data-img-pct-range="' + i + '"' + (multi ? '' : ' disabled') +
-              ' aria-label="贴图占比滑块"' +
-              ' title="' + (multi
-                ? '这张贴图占所有粒子的百分比。拖这一项时，其余几张会按它们原来的比例自动调整，合计始终 100%（0% = 这张不再出现）'
-                : '只有一张贴图时占比恒为 100%，放第二张之后才能调') + '">' +
+              ' aria-label="贴图占比滑块">' +
             '<input class="pt-num pt-img-pct-num" type="number" min="0" max="100" step="1" value="' + pcts[i] + '"' +
               ' data-img-pct="' + i + '"' + (multi ? '' : ' disabled') +
               ' aria-label="贴图占比"' +
-              ' title="可以直接填数字" >' +
+              ' >' +
             '<span class="pt-img-unit">%</span>' +
             /* 重置按钮（2026-12-05 按用户要求加在输入框后面）：占比恢复等分。
                加了它之后滑块会相应缩短、输入框整体左移，正是用户要的样子。 */
             '<button class="pt-img-reset" type="button" data-img-pct-reset="' + i + '"' +
               (multi ? '' : ' disabled') +
-              ' title="把这批贴图的占比恢复成平均分配" aria-label="重置占比">↺</button>' +
+              ' aria-label="重置占比">↺</button>' +
           '</span>' : '') +
           (imagesPivotShown ? '<span class="pt-img-row">' +
             '<span class="pt-img-cap">轴心</span>' +
             '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.x + '"' +
-              ' data-img-pivot-x-range="' + i + '" aria-label="轴心 X 滑块" title="' + pivotTitle + '">' +
+              ' data-img-pivot-x-range="' + i + '" aria-label="轴心 X 滑块">' +
             '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.x + '"' +
               ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
-              ' title="' + pivotTitle + '">' +
+              '>' +
             '<span class="pt-img-axis">X</span>' +
             '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="x"' +
-              ' title="把轴心 X 归零" aria-label="重置轴心 X">↺</button>' +
+              ' aria-label="重置轴心 X">↺</button>' +
           '</span>' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap"></span>' +
             '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.y + '"' +
-              ' data-img-pivot-y-range="' + i + '" aria-label="轴心 Y 滑块" title="' + pivotTitle + '">' +
+              ' data-img-pivot-y-range="' + i + '" aria-label="轴心 Y 滑块">' +
             '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.y + '"' +
               ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
-              ' title="' + pivotTitle + '">' +
+              '>' +
             '<span class="pt-img-axis">Y</span>' +
             '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="y"' +
-              ' title="把轴心 Y 归零" aria-label="重置轴心 Y">↺</button>' +
+              ' aria-label="重置轴心 Y">↺</button>' +
           '</span>' : '') +
         '</span>' : '') +
         /* 两颗开关都关着时显示**文件名**（2026-12-07 按用户要求）：
@@ -19664,7 +19671,7 @@ window.addEventListener('unhandledrejection', function (event) {
            那时卡片已经够高，再挤一行反而更乱。
            名字前面挂个「图片」小图标（用一个字符代替，不引外部资源）。 */
         ((imagesPctShown || imagesPivotShown) ? '' :
-          '<span class="pt-img-fname" title="' + escapeHtml(im.name) + '">' + escapeHtml(im.name) + '</span>') +
+          '<span class="pt-img-fname">' + escapeHtml(im.name) + '</span>') +
         '</div>';
     });
     dom.images.innerHTML = html;
@@ -19790,17 +19797,17 @@ window.addEventListener('unhandledrejection', function (event) {
     var nz = sys().modifiers.noise;
     var has = !!(nz.fieldUrl);
     var thumb = has
-      ? '<img src="' + nz.fieldUrl + '" alt="" title="' + escapeHtml(nz.fieldName || '力场贴图') + '">'
+      ? '<img src="' + nz.fieldUrl + '" alt="">'
       : '<span class="pt-field-plus">＋</span>';
     return '<div class="pt-field-force" data-when="modifiers.noise.enabled=true">' +
       /* ① 背景预览开关 */
       '<div class="pt-field">' +
-        '<span class="pt-label" title="把这张灰度图铺在画布背景上，方便对位">在背景中预览贴图</span>' +
+        '<span class="pt-label">在背景中预览贴图</span>' +
         '<label class="pt-switch"><input type="checkbox" data-path="modifiers.noise.fieldPreview" data-kind="check"><i></i></label>' +
       '</div>' +
       /* ② 上传区（整块可点） */
       '<div class="pt-field-drop" data-field-pick="1"' +
-        ' title="点这里选一张灰度图（也可以把图片直接拖进来）">' +
+        '>' +
         '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
         '<span class="pt-field-note">上传一张灰度图。<br>' +
           '白色=最大正向力，黑色=最大反向力，中灰=零力。贴图作为力场驱动粒子偏移。</span>' +
@@ -19810,17 +19817,17 @@ window.addEventListener('unhandledrejection', function (event) {
         '<span class="pt-field-force-cell">' +
           '<span class="pt-field-force-cap">缩放</span>' +
           '<input class="pt-num" type="number" step="0.01" data-path="modifiers.noise.fieldScale" data-kind="num"' +
-            ' aria-label="力场缩放" title="每世界单位占多少张图：0.01 = 100 个世界单位铺满一整张图">' +
+            ' aria-label="力场缩放">' +
         '</span>' +
         '<span class="pt-field-force-cell">' +
           '<span class="pt-field-force-cap">力场强度</span>' +
           '<input class="pt-num" type="number" step="1" data-path="modifiers.noise.fieldStrength" data-kind="num"' +
-            ' aria-label="力场强度" title="力场推得有多猛；中灰区域在任何强度下都不受力">' +
+            ' aria-label="力场强度">' +
         '</span>' +
       '</div>' +
-      (has ? '<div class="pt-field-force-file"><span class="pt-field-force-name" title="' +
-        escapeHtml(nz.fieldName || '') + '">' + escapeHtml(nz.fieldName || '') + '</span>' +
-        '<button class="pt-field-force-clear" type="button" data-field-clear="1" title="移除这张力场贴图">✕</button></div>' : '') +
+      (has ? '<div class="pt-field-force-file"><span class="pt-field-force-name">' +
+        escapeHtml(nz.fieldName || '') + '</span>' +
+        '<button class="pt-field-force-clear" type="button" data-field-clear="1">✕</button></div>' : '') +
       '</div>';
   }
 
@@ -23617,7 +23624,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.49',
+    version: '1.50',
     enter: enter,
     leave: leave,
     getState: function () {
