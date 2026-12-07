@@ -2887,7 +2887,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.40</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.41</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3015,7 +3015,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.40</span>
+          <span class="version">v1.41</span>
         </div>
       </div>
     </aside>
@@ -12889,7 +12889,16 @@ window.addEventListener('unhandledrejection', function (event) {
     var start = Number(f.startOffset);
     if (!isFinite(start)) start = 0;
     var u = (t / dur) + start;
-    u = u - Math.floor(u);                       /* 取小数部分 = 自动循环 */
+    /* 循环 / 播一次（2026-12-07 按用户要求加开关）：
+       以前这里无条件取小数部分，于是走完一圈又从起点重来、永远循环；
+       用户要的是能选「播一次」—— 那种情况下到终点就**停在终点**（u 夹到 1），
+       不再绕回起点。开关存在 modifiers.follow.loop，默认 true（保持原行为，
+       老工程打开照旧循环）。 */
+    if (f.loop === false) {
+      u = clamp(u, 0, 1);
+    } else {
+      u = u - Math.floor(u);                     /* 取小数部分 = 循环播放 */
+    }
     if (Number(f.direction) === -1) u = 1 - u;   /* 反向（终点 → 起点） */
     if (f.progressCurve && f.progressCurve.length >= 2) {
       var lo = Number(f.curveMin), hi = Number(f.curveMax);
@@ -13124,7 +13133,11 @@ window.addEventListener('unhandledrejection', function (event) {
           duration: 2,
           space: 'world',
           direction: 1,
-          startOffset: 0
+          startOffset: 0,
+          /* 循环 / 播一次（2026-12-07 按用户要求加）：
+             true（默认）= 走完一圈绕回起点继续走（原来的行为）；
+             false = 走到终点就停在终点，不再绕回。 */
+          loop: true
         }
       },
       timeline: { duration: 2 }
@@ -18060,6 +18073,16 @@ window.addEventListener('unhandledrejection', function (event) {
       fNum('移动时长', 'modifiers.follow.duration', { step: 0.1, min: 0.01, when: 'modifiers.follow.enabled=true', ariaName: '移动时长' }) +
       fCycle('跟随空间', 'modifiers.follow.space', [['world', '世界空间'], ['local', '局部空间']], 'modifiers.follow.enabled=true') +
       fCycle('移动方向', 'modifiers.follow.direction', [[1, '正向（起点→终点）'], [-1, '反向（终点→起点）']], 'modifiers.follow.enabled=true') +
+      /* 播放方式（2026-12-07 按用户要求加）：循环播放 / 播一次。
+         原来没有这个选择 —— followProgress 无条件取小数部分，
+         走完一圈就绕回起点、永远循环。用户要能选「播一次」：
+         那种情况下到终点就停在终点。
+         用胶囊开关（和「发射器跟随」「闭合轨道」同一个长相），
+         开着 = 循环（默认，保持原行为）。 */
+      '<div class="pt-field" data-when="modifiers.follow.enabled=true">' +
+        '<span class="pt-label" title="开：走完一圈绕回起点继续走。关（播一次）：走到终点就停在终点">循环播放</span>' +
+        '<label class="pt-switch"><input type="checkbox" data-path="modifiers.follow.loop" data-kind="check"><i></i></label>' +
+      '</div>' +
       fNum('偏移起始点', 'modifiers.follow.startOffset', { step: 0.01, when: 'modifiers.follow.enabled=true', ariaName: '偏移起始点' });
 
     dom.panels.innerHTML =
@@ -23122,7 +23145,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.40',
+    version: '1.41',
     enter: enter,
     leave: leave,
     getState: function () {
