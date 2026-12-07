@@ -2928,7 +2928,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.43</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.44</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3056,7 +3056,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.43</span>
+          <span class="version">v1.44</span>
         </div>
       </div>
     </aside>
@@ -13528,16 +13528,6 @@ window.addEventListener('unhandledrejection', function (event) {
     var e = sys_.emission;
     var p = Math.max(0, Number(e.streamStart) || 0) + Math.max(0, Number(e.duration) || 0);
     p = Math.max(p, maxLife(sys_));
-    /* 发射器跟随（2026-12-07 修）：周期里也要算上「移动时长」。
-       发射器走完一趟要移动时长，最晚出生的那颗粒子在那时才出现、再活 maxLife
-       才消失 —— 周期不盖住它，接缝处会缺掉轨道后半段。
-       以前这里没有这一段，于是「首尾循环开着时改移动时长，时间轴一动不动」
-       （用户报的第 2 条 bug）。 */
-    var f = sys_.modifiers && sys_.modifiers.follow;
-    if (f && followActive(sys_.modifiers)) {
-      var fd = Number(f.duration);
-      if (isFinite(fd) && fd > 0) p = Math.max(p, fd + maxLife(sys_));
-    }
     return Math.max(TIMELINE_MIN, Math.min(timelineCap(), Math.ceil(p * 10 - 1e-9) / 10));
   }
 
@@ -13569,7 +13559,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var fd = fActive ? Number(f.duration) : 0;
     var hasFd = isFinite(fd) && fd > 0;
 
-    /* 首尾循环：时长就是周期（周期里已算上跟随，见 loopPeriod） */
+    /* 首尾循环：时长就是周期（周期只按发射窗口 + 最长生命算，
+       不含移动时长 —— 见 loopPeriod） */
     if (e.mode === 'stream' && e.seamless) return loopPeriod(s);
 
     /* 其余情况：发射结束时刻（或移动时长，取长的） + 最长生命。
@@ -23461,7 +23452,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.43',
+    version: '1.44',
     enter: enter,
     leave: leave,
     getState: function () {
