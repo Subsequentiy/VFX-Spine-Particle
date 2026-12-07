@@ -2928,7 +2928,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.44</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.45</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3056,7 +3056,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.44</span>
+          <span class="version">v1.45</span>
         </div>
       </div>
     </aside>
@@ -14053,9 +14053,17 @@ window.addEventListener('unhandledrejection', function (event) {
        位置只按**当前时刻**取：爆发模式下所有粒子同一瞬间出生，
        所以它们会叠在轨道同一点上 —— 那一刻发射器本来也就只有一个位置。
        （2026-12-05 曾按用户要求加过「爆发按序号铺开整条轨道」，同日撤回。） */
+    /* 发射器跟随：把**跟随点当作发射器的中心**，形状采样出来的偏移（em.x/em.y，
+       它是相对 emitter.x/emitter.y 的偏移量 —— 见 sampleEmitter 里
+       `var x = e.x || 0` 起算）叠加到跟随点上。
+       2026-12-07 修：原来写的是 `emitX = fo.x`，直接丢掉了 em.x/em.y，
+       于是不管选圆 / 矩形 / 锥形，粒子全都挤在轨道那一个点上，
+       形状参数点了没反应 —— 用户报「切换别的发射器依然是点」就是这个。
+       注意 em.x/em.y 已经是**相对偏移**（sampleEmitter 从 e.x 起算再叠加形状），
+       所以这里直接相加即可，不用再减一次 emitter.x。 */
     var fo = followPointAt(sim.t);
-    var emitX = fo ? fo.x : em.x;
-    var emitY = fo ? fo.y : em.y;
+    var emitX = fo ? (fo.x + em.x) : em.x;
+    var emitY = fo ? (fo.y + em.y) : em.y;
     var emitAng = em.ang;
     if (fo) {
       var fa = followAngleAt(sim.t);
@@ -18518,6 +18526,20 @@ window.addEventListener('unhandledrejection', function (event) {
   function enforceEmissionRules(path) {
     var s = sys();
     if (path === 'emission.mode' && s.emission.mode === 'stream') s.emission.seamless = true;
+    /* 打开发射器跟随就切到「持续」并关掉「首尾循环」（2026-12-07 按用户要求）：
+       跟随的语义是「发射器沿轨道一路走过去」，它需要一段时间铺开 ——
+       爆发是一次性的（所有粒子同一瞬间出生，那一刻轨道上只有一个位置），
+       首尾循环又要求第 0 帧和最后一帧重合，而跟随的发射器一趟走完就绕回，
+       两者叠在一起接缝处会缺掉轨道后半段。
+       所以只要开启跟随，就把前置条件补齐：mode → 持续、seamless → 关。
+       只在**打开**时做（和上面三条同样的原则）：关闭跟随时不该反向改模式，
+       用户明明在关东西，模式反而跳变一次是反的。
+       另外只处理「用户改了跟随开关」这一条路径（path 精确匹配），
+       不在别的路径上顺手改 —— 否则读工程 / 撤销时也会被悄悄改掉。 */
+    if (path === 'modifiers.follow.enabled' && s.modifiers.follow.enabled) {
+      s.emission.mode = 'stream';
+      s.emission.seamless = false;
+    }
     /* 爆发模式下「粒子数量 → 曲线」原本不成立（一次性的、没有窗口铺曲线），
        2026-12-05 按用户要求开放：爆发 + 曲线 = 把这一批摊在
        「延迟发射 + 持续时间」窗口里发。所以这里不再归位。
@@ -23452,7 +23474,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.44',
+    version: '1.45',
     enter: enter,
     leave: leave,
     getState: function () {
