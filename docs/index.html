@@ -2453,14 +2453,14 @@ body.particle-active .sidebar { display: none !important; }
    用面板通用的 .pt-val-field 三列结构（这两个类定义见别处）。
    （原来自绘的 .pt-field-force-nums / -cell / -cap 已随改版删除。） */
 .pt-field-force { display: grid; gap: 6px; margin-top: 4px; }
-/* 拖放区：2026-12-07 说明文字删掉之后，它只剩一个缩略图，
-   所以改成「一整块高度固定、缩略图居中」的方形投放区，
-   不再按内容撑高。整块都可点（ideally 也支持把图拖进来）。 */
+/* 拖放区 + 清除按钮并排（2026-12-07 按用户要求收小）：
+   贴图块只包住缩略图（36×36 + 6px 内边距），右边一颗「清除贴图」。 */
+.pt-field-pick-row { display: flex; align-items: center; gap: 8px; }
 .pt-field-drop {
   display: grid; place-items: center;
-  padding: 10px; min-height: 56px;
+  padding: 6px; width: 48px; height: 48px;
   border: 1px dashed #3c4351; border-radius: 7px;
-  background: #0f1218; cursor: pointer;
+  background: #0f1218; cursor: pointer; flex: none;
   transition: border-color .12s ease, background .12s ease;
 }
 .pt-field-drop:hover { border-color: var(--accent); background: #141822; }
@@ -2472,20 +2472,14 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-field-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pt-field-plus { font-size: 15px; color: var(--dim); line-height: 1; }
-/* 已选文件名那一行：名字吃掉剩余宽度，✕ 固定宽度 */
-.pt-field-force-file {
-  display: flex; align-items: center; gap: 5px; min-width: 0;
-  font: 9.5px var(--mono); color: var(--dim);
+.pt-field-clear {
+  flex: none; height: 24px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 6px;
+  background: #14171d; color: var(--text-2);
+  font-size: 10.5px; cursor: pointer;
 }
-.pt-field-force-name {
-  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.pt-field-force-clear {
-  flex: none; width: 16px; height: 16px; padding: 0;
-  border: 0; border-radius: 4px; background: transparent;
-  color: var(--dim); font-size: 11px; cursor: pointer;
-}
-.pt-field-force-clear:hover { background: rgba(242,139,130,.16); color: #ffb4ae; }
+.pt-field-clear:hover:not(:disabled) { border-color: #b4794a; color: #e8b98a; }
+.pt-field-clear:disabled { opacity: .4; cursor: not-allowed; }
 /* 画布进入绘制轨道模式时的光标提示 */
 .pt-stage.track-mode { cursor: crosshair; }
 .pt-stage.track-mode.track-editing { cursor: grabbing; }
@@ -2968,7 +2962,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.54</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.55</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3096,7 +3090,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.54</span>
+          <span class="version">v1.55</span>
         </div>
       </div>
     </aside>
@@ -18427,7 +18421,7 @@ window.addEventListener('unhandledrejection', function (event) {
          它管着下面整块力场 UI（预览开关 / 上传区 / 缩放 / 力场强度）——
          关着时那一整块都不显示，打开才出现。默认关。
          模拟那边也要它开着才施力（见 updateParticles 里的条件）。 */
-      fCheck('使用贴图力场控制扰动', 'modifiers.noise.fieldOn', 'modifiers.noise.enabled=true') +
+      fCheck('使用贴图', 'modifiers.noise.fieldOn', 'modifiers.noise.enabled=true') +
       /* 贴图力场：勾选框「在背景中预览贴图」→ 上传区 → 缩放 / 力场强度。 */
       fFieldForce() +
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
@@ -18698,6 +18692,14 @@ window.addEventListener('unhandledrejection', function (event) {
         s.emission.mode = 'burst';
       }
     }
+    /* 关掉噪波就顺手把「背景中预览」也关掉（2026-12-07 按用户要求）：
+       预览开关挂在噪波模块里，「使用贴图」整块也跟着噪波隐藏 ——
+       噪波关了之后那个开关用户看不见，却还在往画布上铺一张半透明贴图，
+       就会莫名其妙挡住画面而且找不到地方关。所以一并复位。
+       「使用贴图」和贴图本身不动（保留用户选的图，下次打开噪波还在）。 */
+    if (path === 'modifiers.noise.enabled' && !s.modifiers.noise.enabled) {
+      s.modifiers.noise.fieldPreview = false;
+    }
     /* 爆发模式下「粒子数量 → 曲线」原本不成立（一次性的、没有窗口铺曲线），
        2026-12-05 按用户要求开放：爆发 + 曲线 = 把这一批摊在
        「延迟发射 + 持续时间」窗口里发。所以这里不再归位。
@@ -18874,7 +18876,8 @@ window.addEventListener('unhandledrejection', function (event) {
       refreshTransport();
     }
     if (path === 'emission.seamless' || path === 'emission.intro' || path === 'emission.outro' ||
-        path === 'modifiers.follow.enabled') {
+        path === 'modifiers.follow.enabled' ||
+        path === 'modifiers.noise.enabled') {
       /* 这几条开关会互相牵连，而且可能把「发射方式」从爆发改成持续
          （见 enforceEmissionRules），所以整块刷一遍控件：勾选状态、分段控件、
          置灰状态都跟着对齐。syncControls 里有「正在输入的框不回写」的保护，
@@ -19863,16 +19866,18 @@ window.addEventListener('unhandledrejection', function (event) {
     return '<div class="pt-field-force" data-when="modifiers.noise.enabled=true;modifiers.noise.fieldOn=true">' +
       /* ① 背景预览开关 */
       '<div class="pt-field">' +
-        '<span class="pt-label">在背景中预览贴图</span>' +
+        '<span class="pt-label">背景中预览</span>' +
         '<label class="pt-switch"><input type="checkbox" data-path="modifiers.noise.fieldPreview" data-kind="check"><i></i></label>' +
       '</div>' +
-      /* ② 上传区（整块可点）
-            2026-12-07 按用户要求把那三行说明文字删掉了 ——
-            这块儿就一个「点这儿选图」的动作，图本身一眼就认得出，
-            说明留着只是把卡片撑高。 */
-      '<div class="pt-field-drop" data-field-pick="1"' +
-        '>' +
-        '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
+      /* ② 贴图块 + 清除按钮（2026-12-07 按用户要求收小）
+            用户反馈「贴图整块占的面积太多了」，改成一个只包住缩略图的小方块
+            （36×36 + 内边距），右边跟一颗「清除」按钮。
+            整块仍可点：点了就换图（没图时是 ＋ 的选图入口）。 */
+      '<div class="pt-field-pick-row">' +
+        '<div class="pt-field-drop" data-field-pick="1" aria-label="选择力场贴图">' +
+          '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
+        '</div>' +
+        '<button class="pt-field-clear" type="button" data-field-clear="1"' + (has ? '' : ' disabled') + '>清除贴图</button>' +
       '</div>' +
       /* ③ 缩放 / 力场强度（2026-12-07 按用户要求改成「标签在左、输入框在右」）。
          用 `.pt-val-field` 的三列结构，所以两个输入框的宽度和右边缘
@@ -19887,9 +19892,8 @@ window.addEventListener('unhandledrejection', function (event) {
         '<span class="pt-inline"><input class="pt-num" type="number" step="1"' +
           ' data-path="modifiers.noise.fieldStrength" data-kind="num" aria-label="力场强度"></span>' +
       '</div>' +
-      (has ? '<div class="pt-field-force-file"><span class="pt-field-force-name">' +
-        escapeHtml(nz.fieldName || '') + '</span>' +
-        '<button class="pt-field-force-clear" type="button" data-field-clear="1">✕</button></div>' : '') +
+      /* 文件名那一行连同 ✕ 一起删掉（2026-12-07）：清除动作已经由上面那颗
+         「清除贴图」按钮承担，文件名挪进缩略图的 title，鼠标停上去还能看到。 */
       '</div>';
   }
 
@@ -23688,7 +23692,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.54',
+    version: '1.55',
     enter: enter,
     leave: leave,
     getState: function () {
