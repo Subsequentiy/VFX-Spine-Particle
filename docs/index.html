@@ -2962,7 +2962,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.56</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.57</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3090,7 +3090,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.56</span>
+          <span class="version">v1.57</span>
         </div>
       </div>
     </aside>
@@ -13977,25 +13977,29 @@ window.addEventListener('unhandledrejection', function (event) {
     var f = s.modifiers ? s.modifiers.follow : null;
     var track = followActive(s.modifiers);
     if (!f || !track) return null;
+    /* 局部空间（2026-12-07 方案 A）：发射点**不再被轨道覆盖** ——
+       因为这时是「整块系统沿轨道移动」（见 systemPosAt），
+       粒子就生在发射器自己的局部位置上，跟着系统一起走。
+       所以这里返回 null，调用方照原样用 emitter.x / y。
+       世界空间才是「轨道钉在世界、发射点在上面走」，所以要把那一刻的
+       轨道点逆变换回系统局部坐标。 */
+    if (String(f.space || 'world') === 'local') return null;
     var u = followProgress(f, t);
     var pt = trackPointAt(track, u);
     var lx = pt.x, ly = pt.y;
     /* 轨道节点存的是世界坐标（画布上看到的位置），而发射器采样用的是系统
        局部坐标（emitter.x / y 就是局部量），所以要按系统摆放逆变换回来。
-       local 模式下不换算 —— 那时轨道等于「跟着系统一起走」的局部路径。
        逆变换就是 worldFromLocal 的反解：局部 = R(-a)·(世界 − position)。 */
-    if (String(f.space || 'world') !== 'local') {
-      var px = Number(s.position && s.position.x) || 0;
-      var py = Number(s.position && s.position.y) || 0;
-      var dx = pt.x - px, dy = pt.y - py;
-      var a = rad(Number(s.rotation) || 0);
-      if (a) {
-        var c = Math.cos(a), sn = Math.sin(a);
-        lx = dx * c + dy * sn;
-        ly = -dx * sn + dy * c;
-      } else {
-        lx = dx; ly = dy;
-      }
+    var px = Number(s.position && s.position.x) || 0;
+    var py = Number(s.position && s.position.y) || 0;
+    var dx = pt.x - px, dy = pt.y - py;
+    var a = rad(Number(s.rotation) || 0);
+    if (a) {
+      var c = Math.cos(a), sn = Math.sin(a);
+      lx = dx * c + dy * sn;
+      ly = -dx * sn + dy * c;
+    } else {
+      lx = dx; ly = dy;
     }
     return { x: lx, y: ly, ang: pt.ang };
   }
@@ -14015,9 +14019,16 @@ window.addEventListener('unhandledrejection', function (event) {
   function followAngleAt(t) {
     var s = sys();
     var f = s.modifiers ? s.modifiers.follow : null;
-    var pt = followPointAt(t);
-    if (!pt || !f) return null;
+    if (!f) return null;
     if (String(f.angleMode || 'fixed') !== 'tangent') return null;
+    /* 切线角度直接从轨道算，**不再经 followPointAt**（2026-12-07）：
+       局部空间下 followPointAt 已经改成返回 null（发射点不再被轨道覆盖），
+       但「跟随移动方向」仍要看轨道的走向，所以这里自己取一次那一点的切线。
+       pt.ang 是轨道的切向角，世界空间的方向；系统旋转时要一起转。 */
+    var track = followActive(s.modifiers);
+    if (!track) return null;
+    var pt = trackPointAt(track, followProgress(f, t));
+    if (!pt) return null;
     var ang = pt.ang + (Number(s.rotation) || 0);
     /* 进度曲线的斜率可能为负（往回走的那一段），方向只在「整体走向」上取反，
        不跟着局部斜率翻转 —— 否则曲线一回头，粒子就突然掉头 180°。 */
@@ -14444,15 +14455,54 @@ window.addEventListener('unhandledrejection', function (event) {
   /* Rendering                                                          */
   /* ------------------------------------------------------------------ */
 
+  /* 「整块系统会不会沿轨道移动」（2026-12-07 方案 A）：
+     只有「跟随开着 + 局部空间 + 有可用轨道」才成立 —— 那时 _GEN 需要
+     translate 关键帧，粒子骨骼的局部坐标也跟着世界位置变。
+     其它情况返回 false，导出路径与老版本逐字节一致。 */
+  function genCarrierMoving(s) {
+    s = s || sys();
+    var f = s.modifiers && s.modifiers.follow;
+    if (!f || !f.enabled) return false;
+    if (String(f.space || 'world') !== 'local') return false;
+    return !!followActive(s.modifiers);
+  }
+
+  /* 系统摆放（2026-12-07 方案 A）：局部空间下的发射器跟随要驱动**整个 GEN 骨骼**
+     沿轨道移动 —— 也就是「系统本身」的位置随时间变化，而不只是发射点在里面走。
+
+     所以取系统位置一律走 systemPosAt(s, t)：
+       · 世界空间（或没开跟随）→ 就是静态的 s.position；
+       · 局部空间 + 跟随生效 → 返回「轨道在 t 时刻的那一点」（世界坐标）作为系统位置。
+     这样所有下游（世界→局部换算、发射点、导出关键帧）都不用各写一套分支。
+
+     t 缺省时用当前播放头 time —— 界面拖动、绘制都走这条。 */
+  function systemPosAt(s, t) {
+    s = s || sys();
+    var px = Number(s.position && s.position.x) || 0;
+    var py = Number(s.position && s.position.y) || 0;
+    var f = s.modifiers && s.modifiers.follow;
+    if (!f || !f.enabled) return { x: px, y: py };
+    /* 只有「局部空间」才是「整块系统沿轨道移动」；世界空间仍然是轨道固定、
+       发射点在上面走（那时发射点的世界位置由 worldFromLocal 换算得到）。 */
+    if (String(f.space || 'world') !== 'local') return { x: px, y: py };
+    var track = followActive(s.modifiers);
+    if (!track) return { x: px, y: py };
+    var tt = (t == null) ? time : t;
+    var u = followProgress(f, tt);
+    var pt = trackPointAt(track, u);
+    return { x: pt.x, y: pt.y };
+  }
+
   /* 局部 → 世界：旋转 + 位移，没有缩放。
      系统级缩放原来在这里参与坐标变换，2026-10-30 按需求删掉了：
      要改大小就改发射器尺寸和粒子大小本身，免得同一件事有两个入口。
      系统级旋转 2026-12-01 按用户要求加回来（「对象属性中增加粒子系统旋转」）：
      先绕原点转 s.rotation 度，再平移 s.position —— 和 Spine 里父骨骼的
-     translate + rotation 是同一个顺序，导出后两边对得上。 */
-  function worldFromLocal(s, x, y) {
-    var px = Number(s.position && s.position.x) || 0;
-    var py = Number(s.position && s.position.y) || 0;
+     translate + rotation 是同一个顺序，导出后两边对得上。
+     t 可选：局部空间 + 跟随时，位移取的是「t 时刻的系统位置」（见 systemPosAt）。 */
+  function worldFromLocal(s, x, y, t) {
+    var p = systemPosAt(s, t);
+    var px = p.x, py = p.y;
     var a = rad(Number(s.rotation) || 0);
     if (!a) return [x + px, y + py];
     var c = Math.cos(a);
@@ -15432,10 +15482,18 @@ window.addEventListener('unhandledrejection', function (event) {
     syncFollowCurve();
   }
 
+  /* 系统位置手柄：局部空间 + 跟随时位置是**轨道驱动的**（见 systemPosAt），
+     直接拖它会被下一帧覆盖掉，所以这里把手柄画在「当前位置」上但不让它改值 ——
+     提示用户去改轨道 / 关掉跟随。 */
+  function carrierLocksPosition(s) {
+    return genCarrierMoving(s);
+  }
+
   function drawPosHandle(ctx, s, cx, cy, zoom) {
     var dpr = canvasMetrics().dpr;
-    var wx = Number(s.position.x) || 0;
-    var wy = Number(s.position.y) || 0;
+    var p = systemPosAt(s);
+    var wx = p.x;
+    var wy = p.y;
     var sx = cx + wx * zoom;
     var sy = cy - wy * zoom;
     /* 记下屏幕位置给命中测试用（设备像素，和 pointer 事件同一坐标系） */
@@ -15490,8 +15548,9 @@ window.addEventListener('unhandledrejection', function (event) {
   var ROT_HANDLE_R = 26;
   function drawRotHandle(ctx, s, cx, cy, zoom) {
     var dpr = canvasMetrics().dpr;
-    var wx = Number(s.position.x) || 0;
-    var wy = Number(s.position.y) || 0;
+    var rp0 = systemPosAt(s);
+    var wx = rp0.x;
+    var wy = rp0.y;
     var sx = cx + wx * zoom;
     var sy = cy - wy * zoom;
     var a = rad(systemRotation(s));
@@ -15583,7 +15642,10 @@ window.addEventListener('unhandledrejection', function (event) {
     var fo = followPointAt(time);
     var lx = fo ? fo.x : (Number(e.x) || 0);
     var ly = fo ? fo.y : (Number(e.y) || 0);
-    var wp = worldFromLocal(s, lx, ly);
+    /* 局部空间 + 跟随（方案 A）：systemPosAt 返回的是「轨道在 time 那一点」，
+       所以要把它传进去，图标才跟着整块系统走（否则会停在静态 position）。
+       世界空间 / 没开跟随时这个参数不起作用，行为不变。 */
+    var wp = worldFromLocal(s, lx, ly, time);
     var sx = cx + wp[0] * zoom;
     var sy = cy - wp[1] * zoom;
     var k = zoom;
@@ -15811,7 +15873,12 @@ window.addEventListener('unhandledrejection', function (event) {
       if (alpha <= 0.002) continue;
       var sf = lifeScale(life.scale, u);
       if (sf[0] <= 0.001 && sf[1] <= 0.001) continue;
-      var wp = worldFromLocal(s, p.x, p.y);
+      /* 局部空间 + 跟随（方案 A）：粒子的出生时刻决定它当时跟着系统走到了哪儿。
+         p.age 是它活到现在多久，所以出生时刻 birth = 当前时刻 − age。
+         每个粒子用**自己出生那一刻**的系统位置，整块系统沿轨道移动时，
+         先前吐出来的粒子就留在它们出生的地方、形成一条拖尾。
+         世界空间 / 没开跟随时 systemPosAt 返回的就是静态 position，行为不变。 */
+      var wp = worldFromLocal(s, p.x, p.y, time - (Number(p.age) || 0));
       var sx = cx + wp[0] * zoom;
       var sy = cy - wp[1] * zoom;
       var spr = spriteFor(s, p, cs.c);
@@ -21777,6 +21844,24 @@ window.addEventListener('unhandledrejection', function (event) {
       if (Math.abs(genX) > 1e-6) genBone.x = spineR4(genX);
       if (Math.abs(genY) > 1e-6) genBone.y = spineR4(genY);
       if (Math.abs(genRot) > 1e-6) genBone.rotation = spineR4(genRot);
+      /* 局部空间 + 跟随（2026-12-07 方案 A）：系统位置**随时间变化**，
+         所以 `_GEN` 的 x/y 不能只写静止姿态，要在主循环动画里给
+         translate 关键帧 —— 整块系统（连同它下面的所有粒子骨骼）就沿轨道动。
+         世界空间 / 没开跟随时 systemPosAt 返回静态 position、各帧都一样，
+         这里直接跳过、不写关键帧（老工程导出的 json 逐字节不变）。 */
+      var genKeys = null;
+      if (genCarrierMoving(s)) {
+        genKeys = [];
+        var gtotal = Number(mainBaked.total) || 0;
+        var gcount = Math.max(1, Math.round(gtotal * SPINE_FPS));
+        for (var gk = 0; gk <= gcount; gk++) {
+          var gfr = Math.min(gtotal, gk / SPINE_FPS);
+          var gp = systemPosAt(s, gfr);
+          genKeys.push({ time: spineR4(gfr), x: spineR4(gp.x), y: spineR4(gp.y) });
+        }
+        /* 末帧时间钉到 total，避免浮点尾巴多算一帧 */
+        if (genKeys.length) genKeys[genKeys.length - 1].time = spineR4(gtotal);
+      }
       var bones = [genBone];
       var slots = [];
       var skinAtt = {};
@@ -21954,6 +22039,17 @@ window.addEventListener('unhandledrejection', function (event) {
       anims.forEach(function (an) {
         var animBones = {};
         var animSlots = {};
+        /* 局部空间 + 跟随（方案 A）：把「整块系统沿轨道走」写成 _GEN 的
+           translate 关键帧。只有**主循环动画**带这套时间轴（衔接动画是
+           淡入/淡出段，跟随时长按主循环算，硬塞进去反而对不上），
+           所以只给 an === anims[0] 那一段加。 */
+        if (genKeys && an === anims[0]) {
+          animBones[genName] = {
+            translate: genKeys.map(function (k) { return { time: k.time, x: k.x, y: k.y }; })
+          };
+          keyCount.tracks += 1;
+          keyCount.frames += genKeys.length;
+        }
         order.forEach(function (gid) {
           var it = an.items[gid];
           if (!it) return;
@@ -22490,7 +22586,7 @@ window.addEventListener('unhandledrejection', function (event) {
           }
         }
       }
-      if (event.button === 0 && handleAt(event) === 'pos') {
+      if (event.button === 0 && handleAt(event) === 'pos' && !carrierLocksPosition(sys())) {
         posHandle.drag = {
           pointerId: event.pointerId,
           x: event.clientX,
@@ -23718,7 +23814,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.56',
+    version: '1.57',
     enter: enter,
     leave: leave,
     getState: function () {
