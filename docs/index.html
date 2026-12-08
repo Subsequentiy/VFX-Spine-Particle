@@ -2964,7 +2964,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.63</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.64</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3092,7 +3092,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.63</span>
+          <span class="version">v1.64</span>
         </div>
       </div>
     </aside>
@@ -13152,12 +13152,29 @@ window.addEventListener('unhandledrejection', function (event) {
     return out;
   }
 
+  /* 把「轨道 id」解析成真正能用的那条轨道（2026-12-08 修「轨道发射粒子还在原地」）。
+
+     问题：模型里 trackId 默认是空字符串，而下拉里**没有**「空值」这一项
+     （列表只有真实轨道）。浏览器遇到「没有 selected 的 select」会默认显示
+     第一项，于是界面看着像「已经选了第一条轨道」，模型里却还是空字符串 ——
+     trackById('') 返回 null，发射点和跟随都退回发射器原位，看起来就是
+     「明明选了轨道，粒子还是在原地」。
+
+     这里统一按「空 id / 指向不存在的轨道 ⇒ 用第一条」来解析，
+     和过去 followActive 注释里写的「空 id 统一指向第一条」保持同一个语义。
+     一条轨道都没有时返回 null（调用方各自兜底）。 */
+  function resolveTrack(id) {
+    var t = id ? trackById(id) : null;
+    if (t) return t;
+    return tracks.length ? tracks[0] : null;
+  }
+
   /* 「发射器跟随」真正生效的条件（和 UI 的显示条件共用一套判定）。
      缺什么返回什么，便于 tooltip 说明为什么没生效。 */
   function followActive(mods) {
     var f = mods && mods.follow;
     if (!f || !f.enabled) return null;
-    var track = trackById(f.trackId);
+    var track = resolveTrack(f.trackId);
     if (!track || !track.nodes || track.nodes.length < 2) return null;
     return track;
   }
@@ -14128,7 +14145,7 @@ window.addEventListener('unhandledrejection', function (event) {
          参考站的做法是「先得世界坐标，再减去系统位置换成局部」——
          我们也一样，但还多一步系统旋转的逆变换（我们的系统能转，参考站那版这里没处理）。
          轨道点不在时退回发射器 x / y，不至于把粒子全丢到原点。 */
-      var trk = trackById(e.trackId);
+      var trk = resolveTrack(e.trackId);
       var tp = null;
       if (trk && trk.nodes && trk.nodes.length) {
         if (String(e.trackEmitLoc || 'on_path') === 'in_area') {
@@ -15482,8 +15499,16 @@ window.addEventListener('unhandledrejection', function (event) {
      下拉会被内容撑成 67px 宽、右边缘顶到行末，和「移动时长」的 78px 数字框
      既不对齐也不等宽。 */
   function fTrackSelect(label, path, when) {
+    /* 选出「界面上该显示哪一条」（2026-12-08 修）：
+       模型里的 trackId 可能是空串 / 指向已删除的轨道，而这里的下拉没有空值项，
+       浏览器会把第一项当成选中 —— 界面与模型就此脱节（用户看到选了轨道、
+       实际粒子还在原地）。所以这里显式解析一次，并给那一项打上 selected，
+       保证「看到的 = 生效的」。 */
+    var cur = resolveTrack(pathGet(sys(), path));
+    var curId = cur ? cur.id : '';
     var opts = tracks.map(function (t) {
-      return '<option value="' + t.id + '">' + escapeHtml(t.name) + '</option>';
+      return '<option value="' + t.id + '"' + (t.id === curId ? ' selected' : '') + '>' +
+        escapeHtml(t.name) + '</option>';
     }).join('');
     /* 一条轨道都没有时这个下拉**不可选**（2026-12-05 按用户要求）：
        没有轨道可跟，下拉里空着只会让人以为能点开挑一个。
@@ -15941,7 +15966,7 @@ window.addEventListener('unhandledrejection', function (event) {
        in_area 时再填一层淡色表示「区域」，并标出朝外发射用的中心（质心）。
        画完就 return —— 轨道没有「点状图标」可言。 */
     if (e.type === 'track') {
-      var trk = trackById(e.trackId);
+      var trk = resolveTrack(e.trackId);
       ctx.save();
       ctx.setLineDash([]);
       ctx.strokeStyle = EMITTER_GIZMO_COLOR;
@@ -19232,6 +19257,24 @@ window.addEventListener('unhandledrejection', function (event) {
            把值写回 "1"，光标和后面的输入就全丢了。 */
         if (el === document.activeElement && el.getAttribute('data-kind') === 'num') return;
         if (el.getAttribute('data-kind') === 'check') el.checked = !!v;
+        else if (el.tagName === 'SELECT') {
+          /* 下拉（轨道选择）要显式挑一项：模型里的 trackId 可能是空串 /
+             指向已删除的轨道，而列表里没有空值项 —— 直接写 value 会静默失败，
+             浏览器继续显示上一次那一项，界面就和模型脱节了（2026-12-08 修）。
+             所以这里按「空 / 无效就落到第一个非空选项」来对齐，
+             和 resolveTrack() 的语义一致。 */
+          var want = v == null ? '' : String(v);
+          var hit = false;
+          for (var oi = 0; oi < el.options.length; oi++) {
+            if (el.options[oi].value === want && want !== '') { hit = true; break; }
+          }
+          if (!hit) {
+            for (var oj = 0; oj < el.options.length; oj++) {
+              if (el.options[oj].value !== '') { want = el.options[oj].value; break; }
+            }
+          }
+          if (want !== '') el.value = want;
+        }
         else el.value = v == null ? '' : String(v);
       }
     );
@@ -24418,7 +24461,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.63',
+    version: '1.64',
     enter: enter,
     leave: leave,
     getState: function () {
