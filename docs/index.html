@@ -2480,15 +2480,21 @@ body.particle-active .sidebar { display: none !important; }
 #pt-right .pt-field.pt-trail-tex-row .pt-field-thumb-wide {
   width: calc(100% - 12px); height: 36px; border-radius: 5px;
 }
-/* 第 2 行：标签在左，值格 + ▾ + 清除贴图**整体靠右**排。
-   值格给固定 78px（和别的输入框同宽），不能让它 1fr 撑满 ——
-   撑满之后右边缘就跑到中间去了，看着不靠右（用户要的是右边对齐）。 */
+/* 第 2 行：标签「贴图旋转」在左，**输入框（值格 + ▾）靠右**（2026-12-08 按用户要求）。
+   值格固定 78px（和别的输入框同宽），不能 1fr 撑满 —— 撑满右边缘就跑到中间去了。
+   .pt-inline 自带外边距要清掉，否则值格和 ▾ 之间多出 24px。 */
 #pt-right .pt-field.pt-trail-rot-row {
   display: flex; align-items: center; gap: 5px;
 }
 #pt-right .pt-field.pt-trail-rot-row > .pt-label { flex: none; margin-right: auto; }
 #pt-right .pt-field.pt-trail-rot-row > .pt-inline { flex: none; width: 78px; margin-right: 0; }
-#pt-right .pt-field.pt-trail-rot-row > .pt-field-clear {
+/* 第 3 行：清除贴图单独一行、**右对齐**。
+   要和上面「值格 + ▾」那一组的**右边缘**对齐 —— ▾ 占 18px，
+   所以这里留一个 18px 的右边距（不然后边缘停在值格位置，比 ▾ 右边缘还靠右 18px）。 */
+#pt-right .pt-field.pt-trail-clear-row {
+  display: flex; justify-content: flex-end; padding: 0 23px 0 0;
+}
+#pt-right .pt-field.pt-trail-clear-row > .pt-field-clear {
   flex: none; width: auto; padding: 0 8px; height: 25px;
   box-sizing: border-box; white-space: nowrap;
 }
@@ -3029,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.87</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.88</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3157,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.87</span>
+          <span class="version">v1.88</span>
         </div>
       </div>
     </aside>
@@ -18124,6 +18130,15 @@ window.addEventListener('unhandledrejection', function (event) {
          标题行不带 head 样式（用户嫌重），开关打开就展开、关闭就收起来。 */
       fCheck('拖尾贴图', 'modifiers.trail.texOn', W) +
       fTrailImageRow(tr) +
+      /* 关闭粒子渲染（2026-12-08 按用户要求放到**贴图旋转下面**）：
+         它属于拖尾本身、不受「拖尾贴图」开关影响，所以紧跟贴图那几行、
+         且不带 texOn 条件。勾上只画拖尾、不画粒子本体。 */
+      fCheck('关闭粒子渲染', 'modifiers.trail.hideParticle', W) +
+      /* 形状曲线挪到「长度」**上面**（2026-12-08 按用户要求）：
+         它控制「同一时刻带子从头到尾怎么变」，和长度/宽度是一组形状参数，
+         摆在长度前面读起来更顺。 */
+      fCycle('形状曲线', 'modifiers.trail.profileMode2', [['fixed', '固定'], ['curve', '曲线']], W, true) +
+      fTrailCurveBox('shape', '形状曲线', W + ';modifiers.trail.profileMode2=curve', 0.1) +
       /* 长度分两行（2026-12-08 按用户要求拆开）：
            「长度」—— 一个值 = 固定、两个值 = 随机（那颗 ▾ 只管这两态）
            「生命周期内长度」—— 独立的一个开关，开了才用下面的曲线
@@ -18160,21 +18175,16 @@ window.addEventListener('unhandledrejection', function (event) {
           '<span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
       '</div>' +
       fTrailCurveBox('color', '拖尾颜色', W + ';modifiers.trail.colorMode=curve', 0.05) +
-      /* 形状曲线（2026-12-08 按用户要求改名，原「形状」）：
-         控制「拖尾首段 → 尾端」的宽度轮廓。 */
-      fCycle('形状曲线', 'modifiers.trail.profileMode2', [['fixed', '固定'], ['curve', '曲线']], W, true) +
-      fTrailCurveBox('shape', '形状曲线', W + ';modifiers.trail.profileMode2=curve', 0.1) +
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
-      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' }) +
-      /* 关闭粒子渲染：勾上只画拖尾、不画粒子本体，用来单独看拖尾形状 */
-      fCheck('关闭粒子渲染', 'modifiers.trail.hideParticle', W);
+      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' });
   }
 
-  /* 拖尾贴图那两行（2026-12-08 按用户要求重排）：
+  /* 拖尾贴图那几行（2026-12-08 按用户要求重排）：
        [======= 贴图选择框，占满整行 =======]      ← 第 1 行
-       贴图旋转            [ 0 ] [▾]  [清除贴图]   ← 第 2 行，控件都靠右
-     开关（拖尾贴图）关掉时这两行**自动收起来**（data-when，不需要额外的展开按钮）。 */
+       贴图旋转                      [ 0 ] [▾]    ← 第 2 行，输入框靠右
+                         [ 清除贴图 ]              ← 第 3 行，和输入框右边缘对齐
+     开关（拖尾贴图）关掉时这几行**自动收起来**（data-when，不需要额外的展开按钮）。 */
   function fTrailImageRow(tr) {
     var has = !!(tr && tr.texUrl);
     var thumb = has ? '<img src="' + tr.texUrl + '" alt="">' : '<span class="pt-field-plus">＋</span>';
@@ -18192,6 +18202,8 @@ window.addEventListener('unhandledrejection', function (event) {
         '<span class="pt-inline"><span class="pt-cycle-val pt-trail-rot" data-trail-rot-val="1">' + rotLabel + '</span></span>' +
         '<button class="pt-cycle-arrow" type="button" data-trail-rot="1" aria-label="贴图旋转：切换到下一档">' +
           '<span class="pt-mode-arrow"></span></button>' +
+      '</div>' +
+      '<div class="pt-field pt-trail-clear-row" data-when="' + showWhen + '">' +
         '<button class="pt-field-clear" type="button" data-trail-clear="1"' +
           (has ? '' : ' disabled') + '>清除贴图</button>' +
       '</div>';
@@ -26839,7 +26851,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.87',
+    version: '1.88',
     enter: enter,
     leave: leave,
     getState: function () {
