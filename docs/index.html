@@ -2468,8 +2468,30 @@ body.particle-active .sidebar { display: none !important; }
    上下各冒出去一截，看着和右边那格没对上。改成 flex-start 之后，
    贴图框的上边和输入框的上边在同一条水平线上。 */
 #pt-right .pt-field.pt-field-pick-row-top { align-items: flex-start; }
-/* 角度值格：在控件列里右对齐，和数字框的文字对齐 */
-#pt-right .pt-field.pt-field-pick-row .pt-inline { justify-content: flex-end; }
+/* 拖尾贴图两行（2026-12-08 按用户要求重排）：
+   第 1 行是选择框、**占满整行**；第 2 行「贴图旋转」标签在左、值格+▾+清除贴图在右。 */
+#pt-right .pt-field.pt-trail-tex-row {
+  display: block; padding: 0;
+}
+#pt-right .pt-field.pt-trail-tex-row .pt-field-drop-wide {
+  display: grid; place-items: center;
+  width: 100%; height: 48px; box-sizing: border-box;
+}
+#pt-right .pt-field.pt-trail-tex-row .pt-field-thumb-wide {
+  width: calc(100% - 12px); height: 36px; border-radius: 5px;
+}
+/* 第 2 行：标签在左，值格 + ▾ + 清除贴图**整体靠右**排。
+   值格给固定 78px（和别的输入框同宽），不能让它 1fr 撑满 ——
+   撑满之后右边缘就跑到中间去了，看着不靠右（用户要的是右边对齐）。 */
+#pt-right .pt-field.pt-trail-rot-row {
+  display: flex; align-items: center; gap: 5px;
+}
+#pt-right .pt-field.pt-trail-rot-row > .pt-label { flex: none; margin-right: auto; }
+#pt-right .pt-field.pt-trail-rot-row > .pt-inline { flex: none; width: 78px; margin-right: 0; }
+#pt-right .pt-field.pt-trail-rot-row > .pt-field-clear {
+  flex: none; width: auto; padding: 0 8px; height: 25px;
+  box-sizing: border-box; white-space: nowrap;
+}
 .pt-trail-rot {
   display: block; width: 100%; text-align: right;
   height: 25px; line-height: 25px; box-sizing: border-box;
@@ -3007,7 +3029,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.85</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.86</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3135,7 +3157,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.85</span>
+          <span class="version">v1.86</span>
         </div>
       </div>
     </aside>
@@ -18097,6 +18119,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
     var W = 'modifiers.trail.enabled=true';
     return fCheck('拖尾', 'modifiers.trail.enabled', null, null, { head: true }) +
+      /* 拖尾贴图整组放在**最上面**（2026-12-08 按用户要求）：
+         它是「这条带子用什么图」的素材设定，比长度/宽度更靠前也更常调。
+         标题行不带 head 样式（用户嫌重），开关打开就展开、关闭就收起来。 */
+      fCheck('拖尾贴图', 'modifiers.trail.texOn', W) +
+      fTrailImageRow(tr) +
       /* 长度分两行（2026-12-08 按用户要求拆开）：
            「长度」—— 一个值 = 固定、两个值 = 随机（那颗 ▾ 只管这两态）
            「生命周期内长度」—— 独立的一个开关，开了才用下面的曲线
@@ -18140,42 +18167,33 @@ window.addEventListener('unhandledrejection', function (event) {
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
       fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' }) +
-      /* 拖尾贴图整组（2026-12-08 按用户要求）：先一个「拖尾贴图」标题行 + 开关
-         （默认打开），下面才是缩略图 / 角度 / 清除贴图。
-         关掉开关时整条拖尾退回纯色，贴图选择留在那儿没丢。 */
-      fCheck('拖尾贴图', 'modifiers.trail.texOn', W, null, { head: true }) +
-      fTrailImageRow(tr) +
       /* 关闭粒子渲染：勾上只画拖尾、不画粒子本体，用来单独看拖尾形状 */
       fCheck('关闭粒子渲染', 'modifiers.trail.hideParticle', W);
   }
 
-  /* 拖尾贴图那一行：缩略图（点了选图）+ 角度 + 清除按钮。
-     角度做成 0 / 90 / 180 / 270 的**循环切换**（2026-12-08 按用户要求）：
-     贴图常用就这四个方向，给个数字框还要自己敲；点一下转 90° 更顺手。 */
+  /* 拖尾贴图那两行（2026-12-08 按用户要求重排）：
+       [======= 贴图选择框，占满整行 =======]      ← 第 1 行
+       贴图旋转            [ 0 ] [▾]  [清除贴图]   ← 第 2 行，控件都靠右
+     开关（拖尾贴图）关掉时这两行**自动收起来**（data-when，不需要额外的展开按钮）。 */
   function fTrailImageRow(tr) {
     var has = !!(tr && tr.texUrl);
     var thumb = has ? '<img src="' + tr.texUrl + '" alt="">' : '<span class="pt-field-plus">＋</span>';
     var rot = Number(tr && tr.texRotation) || 0;
     var rotLabel = ((Math.round(rot / 90) * 90) % 360 + 360) % 360;
-    /* 三列结构（.pt-val-field）：贴图框在控件列，角度值格也在控件列、
-       行尾那颗 ▾ 在最右 18px —— 和别的行完全对齐（2026-12-08 按用户要求）。
-       贴图框是 48 高、输入框只有 25 高，所以整行按**顶边对齐**（见 CSS
-       .pt-field-pick-row-top），不然居中会让贴图框上下各冒出一截。 */
-    return '<div class="pt-field pt-val-field pt-field-pick-row pt-field-pick-row-top" data-when="modifiers.trail.enabled=true" data-off-when="modifiers.trail.texOn=true">' +
-      '<span class="pt-label pt-pick-label">' +
-        '<span class="pt-field-drop" data-trail-pick="1" aria-label="选择拖尾贴图" title="' +
+    var showWhen = 'modifiers.trail.enabled=true;modifiers.trail.texOn=true';
+    return '<div class="pt-field pt-trail-tex-row" data-when="' + showWhen + '">' +
+        '<span class="pt-field-drop pt-field-drop-wide" data-trail-pick="1" aria-label="选择拖尾贴图" title="' +
           escapeHtml(tr && tr.texName ? tr.texName : '选择拖尾贴图') + '">' +
-          '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
+          '<span class="pt-field-thumb pt-field-thumb-wide' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
         '</span>' +
-      '</span>' +
-      '<span class="pt-inline"><span class="pt-cycle-val pt-trail-rot" data-trail-rot-val="1">' + rotLabel + '</span></span>' +
-      '<button class="pt-cycle-arrow" type="button" data-trail-rot="1" aria-label="拖尾贴图角度：切换到下一档">' +
-        '<span class="pt-mode-arrow"></span></button>' +
       '</div>' +
-      '<div class="pt-field pt-val-field" data-when="modifiers.trail.enabled=true">' +
-        '<span class="pt-label"></span>' +
-        '<span class="pt-inline"><button class="pt-field-clear" type="button" data-trail-clear="1"' +
-          (has ? '' : ' disabled') + '>清除贴图</button></span>' +
+      '<div class="pt-field pt-trail-rot-row" data-when="' + showWhen + '">' +
+        '<span class="pt-label">贴图旋转</span>' +
+        '<span class="pt-inline"><span class="pt-cycle-val pt-trail-rot" data-trail-rot-val="1">' + rotLabel + '</span></span>' +
+        '<button class="pt-cycle-arrow" type="button" data-trail-rot="1" aria-label="贴图旋转：切换到下一档">' +
+          '<span class="pt-mode-arrow"></span></button>' +
+        '<button class="pt-field-clear" type="button" data-trail-clear="1"' +
+          (has ? '' : ' disabled') + '>清除贴图</button>' +
       '</div>';
   }
 
@@ -26779,7 +26797,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.85',
+    version: '1.86',
     enter: enter,
     leave: leave,
     getState: function () {
