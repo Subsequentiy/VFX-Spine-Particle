@@ -3029,7 +3029,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.86</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.87</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3157,7 +3157,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.86</span>
+          <span class="version">v1.87</span>
         </div>
       </div>
     </aside>
@@ -24582,7 +24582,12 @@ window.addEventListener('unhandledrejection', function (event) {
           var meshName = info.bone + '_TM';
           var slotName = info.bone + '_TS';
 
-          /* 骨骼定义：T0 挂粒子骨骼，其余依次成链 */
+          /* 骨骼定义：T0 挂粒子骨骼，其余依次成链。
+             记下这串骨骼在**全局 bones 数组**里的起始下标 ——
+             蒙皮顶点里的 boneIndex 指的是全局下标，不是链内序号
+             （2026-12-08 修：之前写的是链内序号 0..bl-1，权重会绑到
+             root / _GEN / 粒子骨骼身上，导入 Spine 后网格整个乱掉或直接被判无效）。 */
+          var boneBase = bones.length;
           for (var bd = 0; bd < bl; bd++) {
             var boneDef2 = { name: boneNames[bd], parent: bd === 0 ? info.bone : boneNames[bd - 1], length: REST_LEN };
             bones.push(boneDef2);
@@ -24618,10 +24623,11 @@ window.addEventListener('unhandledrejection', function (event) {
               var off = (vv - 0.5) * 2 * hR;
               var vx = pR.x + nx * off, vy = pR.y + ny * off;
               var wts = colWeights(cj);
-              /* 蒙皮顶点格式：x, y, boneIndex, weight, [boneIndex, weight], ... */
+              /* 蒙皮顶点格式：x, y, boneIndex, weight, [boneIndex, weight], ...
+                 boneIndex 必须是**全局 bones 数组下标**（boneBase + 链内序号）。 */
               verts.push(spineR4(vx), spineR4(vy));
-              verts.push(wts[0].i, spineR4(wts[0].w));
-              if (wts[1].w > 1e-6) verts.push(wts[1].i, spineR4(wts[1].w));
+              verts.push(boneBase + wts[0].i, spineR4(wts[0].w));
+              if (wts[1].w > 1e-6) verts.push(boneBase + wts[1].i, spineR4(wts[1].w));
               uvs.push(spineR4(uu), spineR4(1 - vv));
             }
           }
@@ -24663,6 +24669,17 @@ window.addEventListener('unhandledrejection', function (event) {
             }
           }
           var mMax = Math.max(1, Math.max(trailTex.w || 1, trailTex.h || 1));
+          /* hull（凸包顶点数）**必须给真实值**，这是导入失败的原因所在
+             （2026-12-08 用户报「导出后到导入 Spine 报错：请务必选择一个有效的骨架 JSON」）：
+             Spine 的 mesh attachment 要拿 hull 去建命中测试用的凸包，
+             最早这里写的是 `hull: 0` —— 0 个顶点的凸包，Spine 3.8 直接判整个 JSON 无效。
+             hull 计的是**顶点个数**（不是 vertices 数组长度，加权顶点一个占好几项）。
+             这里把全部顶点都算进 hull：网格的顶点本来就围出这条带子，
+             全给进去最省事也最安全（Spine 只拿它做粗略的 hit test）。 */
+          var vCount = verts ? 0 : 0;
+          /* 数顶点：加权顶点是 [x,y,b0,w0(,b1,w1)] 的变长数组，
+             用 UV 的对数反推最稳 —— uvs 每 2 项对应 1 个顶点。 */
+          vCount = Math.floor(uvs.length / 2);
           var meshAtt = {
             type: 'mesh',
             /* width / height 是贴图尺寸（Spine 用它算 UV 对应的像素大小） */
@@ -24674,9 +24691,7 @@ window.addEventListener('unhandledrejection', function (event) {
             uvs: uvs,
             triangles: tris,
             vertices: verts,
-            /* hull / edges 是命中测试用的凸包；网格自带三角面片，
-                这里不写（Spine 编辑器会按顶点重建显示） */
-            hull: 0
+            hull: vCount
           };
           skinAtt[slotName] = {};
           skinAtt[slotName][meshName] = meshAtt;
@@ -25035,8 +25050,35 @@ window.addEventListener('unhandledrejection', function (event) {
     var dropped = 0;
     var duration = 0;
     parts.forEach(function (one2) {
+      /* 合并前先记下这个系统的骨骼在**全局 bones 数组**里的起始下标，
+         再把它网格顶点里的 boneIndex 整体加上这个偏移（2026-12-08 修导入报错）。
+         ⚠️ 这是「导出后 Spine 报『请务必选择一个有效的骨架 JSON』」的真正原因：
+         每个系统内部算 boneIndex 时只按自己的 bones 数组（从 0 起），
+         可合并时 `root` 和前面系统的骨骼都会插到前面 ——
+         索引于是全部偏移，指向 root / _GEN / 别的系统的骨骼。
+         Spine 校验蒙皮顶点时会发现索引越界或权重绑到了不该绑的骨骼，
+         直接判整份 JSON 无效。（之前还顺手修了 hull:0 → 真实顶点数。） */
+      var boneOffset = bones.length;
       for (var b = 0; b < one2.bones.length; b++) bones.push(one2.bones[b]);
-      Object.keys(one2.skinAtt).forEach(function (sn) { skinAtt[sn] = one2.skinAtt[sn]; });
+      Object.keys(one2.skinAtt).forEach(function (sn) {
+        var atts = one2.skinAtt[sn];
+        Object.keys(atts).forEach(function (an2) {
+          var at = atts[an2];
+          if (!at || at.type !== 'mesh' || !Array.isArray(at.vertices)) return;
+          /* 加权顶点是 [x, y, boneIndex, weight, (boneIndex, weight)] 的变长数组：
+             逐顶点推进，只改 index 那两项。 */
+          var i2 = 0;
+          while (i2 < at.vertices.length) {
+            var two = (i2 + 6 <= at.vertices.length) &&
+              Number.isInteger(at.vertices[i2 + 4]) &&
+              Math.abs(at.vertices[i2 + 5]) <= 1.0001;
+            if (typeof at.vertices[i2 + 2] === 'number') at.vertices[i2 + 2] += boneOffset;
+            if (two && typeof at.vertices[i2 + 4] === 'number') at.vertices[i2 + 4] += boneOffset;
+            i2 += two ? 6 : 4;
+          }
+        });
+        skinAtt[sn] = atts;
+      });
       keyCount.frames += one2.keyCount.frames;
       keyCount.tracks += one2.keyCount.tracks;
       keyCount.curves += one2.keyCount.curves;
@@ -26797,7 +26839,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.86',
+    version: '1.87',
     enter: enter,
     leave: leave,
     getState: function () {
