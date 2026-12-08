@@ -2472,17 +2472,21 @@ body.particle-active .sidebar { display: none !important; }
   /* 标签列默认有 82px 宽（文字用），这里要放 48px 的贴图块，靠左即可 */
   width: auto;
 }
+/* 贴图缩略图（2026-12-08 按用户要求加宽）：
+   拖尾贴图基本都是长条，方框里只能缩成一小块，看不出是什么。
+   方框按 96×48、图槽 84×36 —— 长条图能铺满横向。
+   用 contain（不是 cover）：长条图完整可见，不被裁掉两端。 */
 .pt-field-drop {
   display: grid; place-items: center;      /* 内框在格子里居中 */
   padding: 0; box-sizing: border-box;
-  width: 48px; height: 48px;
+  width: 96px; height: 48px;
   border: 1px dashed #3c4351; border-radius: 7px;
   background: #0f1218; cursor: pointer; flex: none;
   transition: border-color .12s ease, background .12s ease;
 }
 .pt-field-drop:hover { border-color: var(--accent); background: #141822; }
 .pt-field-thumb {
-  width: 36px; height: 36px; border-radius: 5px;
+  width: 84px; height: 36px; border-radius: 5px;
   display: grid; place-items: center;      /* ＋ 号也在槽里居中 */
   background: #171b23; border: 1px solid #2a3040;
   overflow: hidden;
@@ -2983,7 +2987,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.82</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.83</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3111,7 +3115,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.82</span>
+          <span class="version">v1.83</span>
         </div>
       </div>
     </aside>
@@ -13632,7 +13636,11 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 透明度曲线的纵轴范围（2026-12-08 跟着图 4 的「范围」那一行加） */
           opacityCurveMin: 0,
           opacityCurveMax: 1,
-          opacityCurve: [{ t: 0, v: 0 }, { t: 0.1, v: 1 }, { t: 0.9, v: 1 }, { t: 1, v: 0 }],
+          /* 生命周期内透明度的曲线默认是**一条水平直线**（2026-12-08 按用户要求）。
+             原先默认是一条两头低中间平的四点折线（0→1→1→0），
+             用户一打开「透明度 = 曲线」就看到一个梯形，以为坏了。
+             现在默认倍率 1（完全不透明），和「固定」看起来一致，再自己拉点。 */
+          opacityCurve: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
           /* 颜色：固定色 / 曲线（2026-12-08 按用户要求把「渐变」改叫「曲线」） */
           colorMode: 'fixed',
           color: '#ffffff',
@@ -16746,12 +16754,15 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 预览的绘制分段数（2026-12-08 修「形状曲线是台阶」）：
        形状曲线是按列取宽度的，列数就是 `网格列`（默认 5）—— 于是宽度只分 5 级，
        画出来是一串方台阶，不是平滑的锥形（用户给的图 1）。
-       预览这边按**更细的分段**画（纯色时至少 48 段），形状曲线就顺了；
+       预览这边按**更细的分段**画，形状曲线就顺了；
        导出的网格仍然按用户设的 `网格列`走，不擅自改用户的数据。
-       贴图模式下不再加密：贴图本身有图案，台阶看不出来，
-       而每段都要 clip + drawImage，加密会明显拖慢预览。 */
+
+       贴图模式也加密（至少 16 段）：先前只给纯色加密，贴图仍按 5 段画，
+       结果贴图拖尾的边缘是一条条折线、硬邦邦的（用户拿参考站对比的图 7）。
+       贴图每段要多一次 clip + drawImage，所以加密幅度比纯色小一些（16 vs 48），
+       在「边缘够顺」和「别拖垮预览」之间取个平衡。 */
     var hasTex = !!cfg.texUrl;
-    var cols = hasTex ? colsCfg : Math.max(colsCfg, 48);
+    var cols = hasTex ? Math.max(colsCfg, 16) : Math.max(colsCfg, 48);
     var geo = trailGeometry(p, cfg, cols, rows);
     if (!geo) return;
     var w = trailWidthAt(p, cfg, uAge, lifeSF);
@@ -18045,22 +18056,32 @@ window.addEventListener('unhandledrejection', function (event) {
       fCycle('透明度', 'modifiers.trail.opacityMode', [['follow', '跟随'], ['fixed', '固定'], ['curve', '曲线']], W, true) +
       /* 「固定」不再给输入框：固定就是不透明 1 */
       fTrailCurveBox('opacity', '拖尾透明度', W + ';modifiers.trail.opacityMode=curve', 0.05) +
-      fCycle('颜色', 'modifiers.trail.colorMode', [['fixed', '固定'], ['curve', '曲线']], W, true) +
-      /* 固定色：不写「拖尾颜色」这行文字，取色器与其它输入框同列右对齐 */
-      '<div class="pt-field pt-val-field" data-when="' + W + ';modifiers.trail.colorMode=fixed">' +
-        '<span class="pt-label"></span>' +
-        '<span class="pt-inline"><input class="pt-color" type="color" data-path="modifiers.trail.color" value="' +
-          escapeHtml(tr.color || '#ffffff') + '" aria-label="拖尾颜色"></span>' +
+      /* 颜色（2026-12-08 按用户要求改法）：
+         值那一格**不再是「固定 / 曲线」的文字**，而是一个取色输入框；
+         行尾那颗 ▾ 负责在「固定 ↔ 曲线」之间切（点箭头切模式，不占值格）。
+         所以这一行不走 fCycle，自己拼：取色器 + ▾ 按钮。 */
+      '<div class="pt-field pt-mode-field" data-when="' + W + '">' +
+        '<span class="pt-label">颜色</span>' +
+        '<div class="pt-mode-inputs">' +
+          '<input class="pt-color" type="color" data-path="modifiers.trail.color" value="' +
+            escapeHtml(tr.color || '#ffffff') + '" data-when="' + W + ';modifiers.trail.colorMode=fixed" aria-label="拖尾颜色">' +
+        '</div>' +
+        '<button class="pt-mode-toggle" type="button" data-mode-toggle="modifiers.trail.colorMode"' +
+          ' data-mode-cycle="fixed,curve" aria-label="拖尾颜色：点击切换 固定 / 曲线">' +
+          '<span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
       '</div>' +
       fTrailCurveBox('color', '拖尾颜色', W + ';modifiers.trail.colorMode=curve', 0.05) +
       /* 形状曲线（2026-12-08 按用户要求改名，原「形状」）：
          控制「拖尾首段 → 尾端」的宽度轮廓。 */
       fCycle('形状曲线', 'modifiers.trail.profileMode2', [['fixed', '固定'], ['curve', '曲线']], W, true) +
       fTrailCurveBox('shape', '形状曲线', W + ';modifiers.trail.profileMode2=curve', 0.1) +
-      fTrailImageRow(tr) +
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
-      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' });
+      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' }) +
+      /* 拖尾贴图整组放到**最下面**（2026-12-08 按用户要求）：
+         它是「这张带子用什么图」的素材设定，和上面那些数值参数不是一类，
+         夹在中间容易和「宽度 / 颜色」混在一起看。 */
+      fTrailImageRow(tr);
   }
 
   /* 拖尾贴图那一行：缩略图（点了选图）+ 角度 + 清除按钮。
@@ -18617,17 +18638,12 @@ window.addEventListener('unhandledrejection', function (event) {
     var ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    /* 背景 + 网格 */
-    ctx.fillStyle = '#0c0e13';
+    /* 背景 + 网格（2026-12-08 按用户要求改成和「基础属性 → 生命周期曲线」**完全一致**的
+       观感：同一个底色、同一套网格密度与边框、曲线用绿色 #4ade80、
+       选中点套一圈橙色光环）。下面每一处颜色都对着 drawLifeCanvas 抄，
+       两边长得不一样用户一眼就看出来了。 */
+    ctx.fillStyle = '#0a0c11';
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = 'rgba(255,255,255,.07)';
-    ctx.lineWidth = 1;
-    for (var gx = 1; gx < 4; gx++) {
-      ctx.beginPath(); ctx.moveTo(W * gx / 4, 0); ctx.lineTo(W * gx / 4, H); ctx.stroke();
-    }
-    for (var gy = 1; gy < 2; gy++) {
-      ctx.beginPath(); ctx.moveTo(0, H * gy / 2); ctx.lineTo(W, H * gy / 2); ctx.stroke();
-    }
     var pts = trailCurvePoints(tr, ch);
     var spec = TRAIL_CURVE_CH[ch];
     var rng = trailCurveRange(tr, ch);
@@ -18637,7 +18653,22 @@ window.addEventListener('unhandledrejection', function (event) {
        内边距留出来之后，两端和四角都是完整的圆点。
        命中共用同一个映射，保证点哪儿中哪儿。 */
     var map = trailCurveMap(W, H, rng);
-    var PAD = map.pad, PW = map.plotW;
+    var PAD = map.pad, PW = map.plotW, PH = map.plotH;
+    /* 网格：竖 5 格、横 2 格，边框一圈（和生命曲线同一套） */
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(255,255,255,.055)';
+    ctx.beginPath();
+    for (var gi = 0; gi <= 4; gi++) {
+      var gxx = Math.round(PAD + PW * gi / 4) + .5;
+      ctx.moveTo(gxx, PAD); ctx.lineTo(gxx, PAD + PH);
+    }
+    for (var gj = 0; gj <= 2; gj++) {
+      var gyy = Math.round(PAD + PH * gj / 2) + .5;
+      ctx.moveTo(PAD, gyy); ctx.lineTo(PAD + PW, gyy);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.12)';
+    ctx.strokeRect(PAD - .5, PAD - .5, PW + 1, PH + 1);
     if (spec.isColor) {
       /* 颜色通道：画一条渐变色条 + 色标圆点（2026-12-08 按用户要求
          改成和「基础属性 → 生命周期内颜色」一致的样子）：
@@ -18691,9 +18722,9 @@ window.addEventListener('unhandledrejection', function (event) {
       });
       return;
     }
-    /* 折线 */
+    /* 折线：绿色，和生命曲线同一支颜色 */
     if (pts.length >= 2) {
-      ctx.strokeStyle = '#a78bfa';
+      ctx.strokeStyle = '#4ade80';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       for (var pi = 0; pi < pts.length; pi++) {
@@ -18703,17 +18734,27 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       ctx.stroke();
     }
-    /* 控制点 */
-    pts.forEach(function (pp) {
+    /* 控制点：绿色实心 + 深色描边；选中的套一圈橙色光环、放大、描白边
+       （照 drawLifeCanvas 的做法，用户给的图 1 就是那个样子）。 */
+    var selIdx = trailPtSel[ch] | 0;
+    pts.forEach(function (pp, idx2) {
       var x = map.xOf(pp.t);
       var y = map.yOf(pp.v);
-      ctx.fillStyle = '#c4b5fd';
+      var isSel = (idx2 === selIdx);
+      var isEnd = (idx2 === 0 || idx2 === pts.length - 1);
+      if (isSel) {
+        ctx.beginPath();
+        ctx.arc(x, y, 8.2, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(251, 146, 60, .95)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
       ctx.beginPath();
-      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+      ctx.arc(x, y, isSel ? 5 : (isEnd ? 4 : 3.2), 0, Math.PI * 2);
+      ctx.fillStyle = '#4ade80';
       ctx.fill();
-      /* 描一圈深色边：贴到网格线/色条上时也看得清（首尾两个点最容易被背景吞掉） */
-      ctx.strokeStyle = 'rgba(10,12,18,.85)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = isSel ? '#fff' : 'rgba(0,0,0,.6)';
+      ctx.lineWidth = isSel ? 1.6 : 1;
       ctx.stroke();
     });
   }
@@ -26670,7 +26711,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.82',
+    version: '1.83',
     enter: enter,
     leave: leave,
     getState: function () {
