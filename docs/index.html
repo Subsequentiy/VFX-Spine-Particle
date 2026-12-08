@@ -2453,12 +2453,19 @@ body.particle-active .sidebar { display: none !important; }
    用面板通用的 .pt-val-field 三列结构（这两个类定义见别处）。
    （原来自绘的 .pt-field-force-nums / -cell / -cap 已随改版删除。） */
 .pt-field-force { display: grid; gap: 6px; margin-top: 4px; }
-/* 拖放区 + 清除按钮并排（2026-12-07 按用户要求收小、清除按钮移到右边）：
-   贴图块 = 48×48 的虚线外框，里面**居中**放 36×36 的实线缩略图槽；
-   右边是「清除贴图」，高度和贴图块对齐。 */
-.pt-field-pick-row { display: flex; align-items: center; gap: 8px; }
+/* 贴图块 + 清除按钮（2026-12-08 按用户要求重排）：
+   整行用 `.pt-val-field` 的三列网格（标签 1fr / 控件列 / 18px 行尾）——
+   贴图块放进标签列、清除按钮放进控件列，于是按钮和下面「缩放」的数字框
+   同宽（78px）、右边缘也落在同一条线上。
+   贴图块 = 48×48 虚线外框，里面居中放 36×36 实线缩略图槽。 */
+.pt-field-pick-row { align-items: center; }
+.pt-pick-label {
+  display: flex; align-items: center;
+  /* 标签列默认有 82px 宽（文字用），这里要放 48px 的贴图块，靠左即可 */
+  width: auto;
+}
 .pt-field-drop {
-  display: grid; place-items: center;      /* 内框在格子里居中（修正内外框不齐） */
+  display: grid; place-items: center;      /* 内框在格子里居中 */
   padding: 0; box-sizing: border-box;
   width: 48px; height: 48px;
   border: 1px dashed #3c4351; border-radius: 7px;
@@ -2474,8 +2481,9 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-field-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pt-field-plus { font-size: 15px; color: var(--dim); line-height: 1; }
+/* 清除按钮：和 `.pt-num` 同宽同位（78px / 右边缘 1843），高度也取 25px */
 .pt-field-clear {
-  flex: none; height: 26px; padding: 0 10px;
+  width: 100%; height: 25px; padding: 0 6px;
   border: 1px solid var(--line); border-radius: 6px;
   background: #14171d; color: var(--text-2);
   font-size: 10.5px; cursor: pointer;
@@ -2964,7 +2972,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.65</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.66</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3092,7 +3100,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.65</span>
+          <span class="version">v1.66</span>
         </div>
       </div>
     </aside>
@@ -13136,31 +13144,6 @@ window.addEventListener('unhandledrejection', function (event) {
     return d1 > 1e-9 && d2 > 1e-9 && d3 > 1e-9;
   }
 
-  /* 轨道总长度（世界单位）——「跟随轨道」要用它把「已走距离」换算成进度 t。
-     按 64 段折线累加，够准也够快（轨道是平滑曲线，64 段误差在千分位）。
-     结果按轨道对象缓存：节点没变就不用重算。 */
-  function trackLength(track) {
-    if (!track || !track.nodes || track.nodes.length < 2) return 0;
-    if (track._lenCache != null && track._lenNodes === track.nodes.length) return track._lenCache;
-    var steps = 64;
-    var total = 0;
-    var prev = trackPointAt(track, 0);
-    for (var i = 1; i <= steps; i++) {
-      var cur = trackPointAt(track, i / steps);
-      total += Math.hypot(cur.x - prev.x, cur.y - prev.y);
-      prev = cur;
-    }
-    track._lenCache = total;
-    track._lenNodes = track.nodes.length;
-    return total;
-  }
-
-  /* 轨道某一端的单位切线（dx, dy）。ang 是角度制，这里换成单位向量。 */
-  function trackTangentUnit(track, u) {
-    var a = trackPointAt(track, u).ang * Math.PI / 180;
-    return { x: Math.cos(a), y: Math.sin(a) };
-  }
-
   /* 把轨道采样成一串点，供画布描边用（每段固定 24 步，够顺滑也不贵）。
      闭合轨道会多采一段，画出来首尾相接。 */
   function trackPolyline(track, steps) {
@@ -13323,22 +13306,11 @@ window.addEventListener('unhandledrejection', function (event) {
            而不是从某个形状的体积里冒出来。
              trackId        用哪条轨道（项目级 tracks[]，和「发射器跟随」同一个池子）
              trackEmitLoc   发射位置：on_path（沿轨道曲线）/ in_area（轨道围成的区域）
-             trackAngleMode 发射方向：outward（由区域中心朝外，默认）/ random（随机）/ fixed（固定角度）
-                            / **follow（跟随轨道）** —— 见下面那段说明
+             trackAngleMode 发射方向：outward（由轨道质心朝外，默认）/ random（随机）/ fixed（固定角度）
              trackEmitAngle 固定角度时用的角度
-             trackFollowId  「跟随轨道」跟的是哪条轨道；空 = 同 trackId（参考站的「同生成轨道」）
-             trackOriginX/Y 朝外发射时用的「中心」偏移；不填则用轨道节点的质心
+             trackOriginX/Y 朝外发射时用的「中心」偏移（界面上已不再暴露，默认 0 = 用轨道质心）
 
-          关于 follow（2026-12-08 按参考站补齐）：
-           它不是「换个方向的直线飞」，而是**让粒子本身沿着轨道曲线走** ——
-           粒子的初始速度变成「沿轨道前进的速率」，位置由轨道形状决定，
-           走完轨道后按末端切线继续直行（不突兀停住）。
-           和参考站的 follow 语义逐条对齐：
-              traveledDist += effectiveSpeed * dt
-              t = min(1, traveledDist / trackLen)
-              pos = 出生点 + (轨道在 t 处的点 − 轨道起点)
-              超过末端 → 末端点 + 切线 * (traveledDist − trackLen)
-           重力 / 风 / 力场 / 噪声照旧叠加在这条轨道轨迹之上。
+          发射方向只有那三项（2026-12-08 按用户要求删掉了参考站的 follow「跟随轨道」）。
           世界 / 局部：轨道节点存的是世界坐标，和「发射器跟随」一样，
            这里减去系统位置、按系统旋转逆变换回**局部**，粒子就和其它形状一样
            以局部坐标存，导出时由 _GEN 承担整体位移。 */
@@ -13346,8 +13318,6 @@ window.addEventListener('unhandledrejection', function (event) {
         trackEmitLoc: 'on_path',
         trackAngleMode: 'outward',
         trackEmitAngle: 0,
-        /* 「跟随轨道」跟哪条轨道；空 = 同 trackId（对应参考站的「同生成轨道」选项）。 */
-        trackFollowId: '',
         trackOriginX: 0, trackOriginY: 0
       },
       base: {
@@ -13959,11 +13929,6 @@ window.addEventListener('unhandledrejection', function (event) {
       spinRand: p.spinRand, gravRand: p.gravRand,
       nx: p.nx, ny: p.ny,
       fvx: p.fvx, fvy: p.fvy,
-      /* 跟随轨道的状态也要克隆（2026-12-08）：不然首尾循环预热出来的粒子
-         会丢掉「沿轨道走到哪儿了」，接缝处轨道粒子会跳回起点。 */
-      ftk: p.ftk, fsp: p.fsp, fdist: p.fdist,
-      fbx: p.fbx, fby: p.fby, flen: p.flen,
-      fox: p.fox, foy: p.foy,
       img: p.img, baseSize: p.baseSize, aw: p.aw, ah: p.ah, gid: p.gid
     };
   }
@@ -14439,33 +14404,16 @@ window.addEventListener('unhandledrejection', function (event) {
     }
 
     var a = rad(emitAng);
-    /* 「跟随轨道」的每粒子状态（2026-12-08 按参考站补齐）：
-       follow 模式下粒子不是按角度直线飞，而是**沿轨道曲线走** ——
-       所以出生时把「走哪条轨道、走多快、从哪儿起算」记在粒子上，
-       每帧由 updateParticles 用这些量推位置。
-         ftk    跟随的轨道对象
-         fsp    沿轨道前进的速率 = 粒子初始速度（速度曲线还能再乘倍率）
-         fdist  已经沿轨道走了多远（世界单位）
-         fbx/fby 出生点（**局部**坐标）—— 最终位置 = 出生点 + 轨道相对位移
-         f0x/f0y 轨道起点的**局部**坐标（用同一套换算，才能和轨道点相减）
-         flen   轨道总长
-       ⚠️ 关键：trackPointAt 返回的是**世界**坐标，而粒子位置是**局部**坐标。
-       所以每帧拿到轨道点后必须先 worldToLocal 再相减，否则两套坐标混用，
-       粒子会被推到一个完全不相干的位置（实测跑到 x=525，轨道只到 ±187）。 */
-    var followTrk = null, followLen = 0;
+    /* 「跟随轨道」的每粒子状态块已删除（2026-12-08 按用户要求去掉该功能）。
+       发射方向现在只有 朝外 / 随机 / 固定，粒子照常按角度直线飞。
+       模型里的 trackFollowId 字段保留着（不再出现在界面上，也不参与模拟），
+       这样老工程读进来不会缺字段。 */
     var eCfg = s.emitter || {};
-    if (eCfg.type === 'track' && String(eCfg.trackAngleMode || 'outward') === 'follow') {
-      followTrk = resolveTrack(eCfg.trackFollowId || eCfg.trackId);
-      if (followTrk && followTrk.nodes && followTrk.nodes.length >= 2) {
-        followLen = trackLength(followTrk);
-      } else {
-        followTrk = null;      /* 没有可用轨道 → 退回普通直线飞，不至于把粒子冻住 */
-      }
-    }
+    void eCfg;
     sim.particles.push({
       x: emitX, y: emitY,
-      vx: followTrk ? 0 : Math.cos(a) * speed,
-      vy: followTrk ? 0 : Math.sin(a) * speed,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
       age: 0,
       life: life,
       scale: scale,
@@ -14498,17 +14446,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 本周期里的第几次发射。两个周期同序号的粒子参数完全一样，
          导出时认成同一根骨骼，绕回段才有地方落。 */
       gid: sim.emitSeq++,
-      alias: false,
-      /* 跟随轨道（follow 模式才有；其余情况 ftk 为 null，updateParticles 直接跳过）：
-         fsp = 沿轨道前进的速率（= 出生速度），fdist = 已走距离，
-         fbx/fby = 出生点，f0x/f0y = 轨道起点的局部坐标，flen = 轨道总长，
-         fox/foy = 额外力（重力 / 风 / 力场 / 噪声）累积出的偏移。 */
-      ftk: followTrk,
-      fsp: followTrk ? speed : 0,
-      fdist: 0,
-      fbx: emitX, fby: emitY,
-      flen: followLen,
-      fox: 0, foy: 0
+      alias: false
     });
   }
 
@@ -14791,11 +14729,8 @@ window.addEventListener('unhandledrejection', function (event) {
         var fddx = p.fvx * dt, fddy = p.fvy * dt;
         /* 位移直接写进 p.x / p.y：下一帧接着算，轨迹才连贯。
            （参考站另外还累进一份 baseX/baseY 给自己内部的噪波采样用；
-           我们这边噪波直接读 p.x，所以一份就够，不用再存第二份。）
-           **跟随轨道时不能直接写 p.x**（2026-12-08）：那时 p.x 的基准是轨道位置，
-           每帧会被轨道覆盖掉；所以改累进 fox/foy 这个偏移，让它叠在轨道轨迹上。 */
-        if (p.ftk) { p.fox = (Number(p.fox) || 0) + fddx; p.foy = (Number(p.foy) || 0) + fddy; }
-        else { p.x += fddx; p.y += fddy; }
+           我们这边噪波直接读 p.x，所以一份就够，不用再存第二份。） */
+        p.x += fddx; p.y += fddy;
       }
 
       p.vx += ax * dt;
@@ -14807,57 +14742,8 @@ window.addEventListener('unhandledrejection', function (event) {
         p.vy *= dragF;
       }
       var sf = lifeValue(lifeCfg.speed, p.age / p.life);
-      /* 跟随轨道（2026-12-08 按参考站补齐）：位置由**轨道**决定，不是速度积分。
-         逐条对齐参考站的 updateParticle：
-           traveledDist += effectiveSpeed * dt
-           t = min(1, traveledDist / trackLen)
-           pos = 出生点 + (轨道在 t 处的点 − 轨道起点)
-           超过末端 → 末端点 + 末端切线 * (traveledDist − trackLen)
-         额外力（重力 / 风 / 力场 / 噪声）照旧走 p.vx/p.vy，但它们的位移累积到
-         fox/foy 这个偏移里，再叠在轨道位置上 —— 否则会直接改 p.x、把轨道位置冲掉。 */
-      if (p.ftk) {
-        p.fdist = (Number(p.fdist) || 0) + Math.abs(Number(p.fsp) || 0) * dt * Math.abs(sf);
-        var tlen = Number(p.flen) || 0;
-        var relx = 0, rely = 0;
-        if (tlen > 1e-6) {
-          /* 轨道点是**世界**坐标，粒子是**局部**坐标 —— 先统一换算再取用。 */
-          var tpu = Math.min(1, p.fdist / tlen);
-          var over = Math.max(0, p.fdist - tlen);
-          var sp0 = systemPosAt(sys());
-          var rot0 = rad(Number(sys().rotation) || 0);
-          var c0 = Math.cos(rot0), s0 = Math.sin(rot0);
-          var toLocal = function (wx, wy) {
-            var dxw = wx - sp0.x, dyw = wy - sp0.y;
-            return rot0 ? [dxw * c0 + dyw * s0, -dxw * s0 + dyw * c0] : [dxw, dyw];
-          };
-          /* 位置**就是**轨道上的那一点（不是「出生点 + 相对位移」）。
-             跟随轨道的语义是「粒子从轨道起点出发、沿轨道走」，
-             所以 t=0 时它应当在轨道起点，而不是在出生点再叠一层相对量。
-             （早先写成 bxx + rel 会把出生点的偏移重复加一次，
-             粒子被推到轨道外 —— 实测 fdist=47 时 x 已经是 229。） */
-          var wpNow = trackPointAt(p.ftk, tpu);
-          var ln = toLocal(wpNow.x, wpNow.y);
-          relx = ln[0];
-          rely = ln[1];
-          if (over > 0) {
-            /* 走完轨道：按末端切线继续直线（切线是方向，长度不变，
-               但方向要转到局部坐标里） */
-            var tanU = trackTangentUnit(p.ftk, 1);
-            var tlx = rot0 ? tanU.x * c0 + tanU.y * s0 : tanU.x;
-            var tly = rot0 ? -tanU.x * s0 + tanU.y * c0 : tanU.y;
-            relx += tlx * over;
-            rely += tly * over;
-          }
-        }
-        /* 额外力的位移：p.vx/p.vy 里是重力 / 风 / 力场累积出的速度 */
-        p.fox = (Number(p.fox) || 0) + p.vx * dt;
-        p.foy = (Number(p.foy) || 0) + p.vy * dt;
-        p.x = relx + p.fox;
-        p.y = rely + p.foy;
-      } else {
-        p.x += p.vx * dt * sf;
-        p.y += p.vy * dt * sf;
-      }
+      p.x += p.vx * dt * sf;
+      p.y += p.vy * dt * sf;
       /* 「面向运动」开着时，角度完全由速度方向决定：面板上「初始角度」和
          「生命周期内旋转」两个控件是灰的、点不动，这里也就不再读它们 —— 否则
          那些拨不动的曲线还在偷偷改画面，等于骗人。速度接近 0 时保留上一帧的
@@ -15620,43 +15506,25 @@ window.addEventListener('unhandledrejection', function (event) {
 
   /* ---- 发射器跟随的面板（2026-12-05） ---- */
 
-  /* 轨道下拉：列出所有轨道，值存 trackId。第二条之后的空 id 统一指向第一条
-     （见 followActive），所以下拉里第一项用空值也能生效。
-
-     2026-12-05 按用户要求「大小位置跟移动时长的输入框对齐、一样」：
-     改用 `.pt-val-field` 那套三列布局（标签 1fr / 控件列 / 18px 行尾位），
-     让下拉落在**和数字框同一列**上 —— 之前它用的是 `.pt-field` 两列，
-     下拉会被内容撑成 67px 宽、右边缘顶到行末，和「移动时长」的 78px 数字框
-     既不对齐也不等宽。 */
+  /* 轨道选择行（2026-12-08 按用户要求重做）：
+     原来是原生 <select>，箭头画在框**里面**，和右栏其它「值格 + 行尾 ▾」的控件不统一。
+     现在改成和 fCycle 同一套结构：
+       · 值格：只显示当前轨道名（纯显示，点它不切换）
+       · 行尾 ▾：落在第三列那 18px 上，点一下切到**下一条**轨道（到底绕回第一条）
+     「大小位置跟移动时长的输入框对齐、一样」这条 2026-12-05 的要求继续满足 ——
+     值格仍在 `.pt-val-field` 的控件列，宽度/右边缘和数字框完全一致。 */
   function fTrackSelect(label, path, when) {
-    /* 选出「界面上该显示哪一条」（2026-12-08 修）：
-       模型里的 trackId 可能是空串 / 指向已删除的轨道，而这里的下拉没有空值项，
-       浏览器会把第一项当成选中 —— 界面与模型就此脱节（用户看到选了轨道、
-       实际粒子还在原地）。所以这里显式解析一次，并给那一项打上 selected，
-       保证「看到的 = 生效的」。 */
+    /* 解析一次，保证「看到的 = 生效的」（空 id / 指向已删除的轨道都落到第一条）。 */
     var cur = resolveTrack(pathGet(sys(), path));
-    var curId = cur ? cur.id : '';
-    var opts = tracks.map(function (t) {
-      return '<option value="' + t.id + '"' + (t.id === curId ? ' selected' : '') + '>' +
-        escapeHtml(t.name) + '</option>';
-    }).join('');
-    /* 一条轨道都没有时这个下拉**不可选**（2026-12-05 按用户要求）：
-       没有轨道可跟，下拉里空着只会让人以为能点开挑一个。
-       同时给提示说清楚先去上面「轨道」卡片新建。 */
-    var empty = !tracks.length;
-    if (empty) {
-      /* 占位文案 2026-12-07 按用户要求从「（还没有轨道）」缩成「无轨道」——
-         下拉只有 78px 宽，原来那串 6 个全角字被截成「（还没有…」，
-         看着像字没显示全。三个字放得下。 */
-      opts = '<option value="">无轨道</option>';
-    }
-    return '<div class="pt-field pt-val-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
+    var curName = cur ? cur.name : '无轨道';
+    var disabled = !tracks.length;
+    return '<div class="pt-field pt-val-field pt-track-row"' + (when ? ' data-when="' + when + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
-      '<span class="pt-inline"><select class="pt-select pt-track-select" data-path="' + path + '" data-kind="str"' +
-      (empty ? ' disabled' : '') +
-      ' aria-label="' + label + '"' +
-      (empty ? '' : '') + '>' +
-      opts + '</select></span>' +
+      '<span class="pt-inline"><span class="pt-cycle-val pt-track-val" data-track-val="' + path + '"' +
+      ' aria-label="' + label + '">' + escapeHtml(curName) + '</span></span>' +
+      '<button class="pt-cycle-arrow" type="button" data-track-arrow="' + path + '"' +
+      (disabled ? ' disabled' : '') +
+      ' aria-label="' + label + '：切换到下一条"><span class="pt-mode-arrow"></span></button>' +
       '</div>';
   }
 
@@ -15688,21 +15556,20 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     var tr = trackById(trackSel) || tracks[0];
     trackSel = tr.id;
-    var opts = tracks.map(function (t) {
-      return '<option value="' + t.id + '"' + (t.id === tr.id ? ' selected' : '') + '>' +
-        escapeHtml(t.name) + '</option>';
-    }).join('');
     var color = trackColor(tr);
     box.innerHTML =
-      /* 2026-12-05 按用户要求：「当前轨道」下拉要和「混合模式」那颗按钮
+      /* 2026-12-05 按用户要求：「当前轨道」要和「混合模式」那颗按钮
          对齐、大小一样。混合模式用的是 `.pt-field.pt-mode-field.pt-half-field`
-         （82px 标签 / 半宽控件列 / 18px 行尾位，实测 78px 宽、右边缘 1843），
-         所以这里两个类都带上 —— 少一个 `pt-half-field` 就会变成全宽 161px。 */
-      '<div class="pt-field pt-mode-field pt-half-field">' +
-        /* 双击这一格直接改名（2026-12-05 按用户要求）：原来那颗「改名」按钮删掉了 */
+         （82px 标签 / 半宽控件列 / 18px 行尾位，实测 78px 宽、右边缘 1843）。
+         2026-12-08 按用户要求：去掉原生下拉框里的箭头，改成
+         「值格 + 行尾 ▾ 切换按钮」—— 和 fCycle 那套控件统一。
+         双击值格仍然直接改名。 */
+      '<div class="pt-field pt-mode-field pt-half-field pt-track-row">' +
         '<span class="pt-label">当前轨道</span>' +
-        '<select class="pt-select pt-track-select" data-track-pick aria-label="当前轨道"' +
-          '>' + opts + '</select>' +
+        '<span class="pt-cycle-val pt-track-val" data-track-pick aria-label="当前轨道">' +
+          escapeHtml(tr.name || '') + '</span>' +
+        '<button class="pt-cycle-arrow" type="button" data-track-pick-arrow aria-label="当前轨道：切换到下一条">' +
+          '<span class="pt-mode-arrow"></span></button>' +
       '</div>' +
       fTrackBar() +
       /* 显示 / 隐藏（2026-12-05 按用户要求新增）：只影响画布上画不画这条轨道，
@@ -15929,9 +15796,10 @@ window.addEventListener('unhandledrejection', function (event) {
       var want = f.trackId && trackById(f.trackId) ? f.trackId : (tracks[0] ? tracks[0].id : '');
       if (want && sel.value !== want) sel.value = want;
     }
-    /* 轨道卡片里的「当前轨道」下拉（「N 个节点」那一行已按用户要求删掉） */
+    /* 轨道卡片里的「当前轨道」值格（2026-12-08 起是值格 + ▾，不再是下拉） */
     var pick = dom.right.querySelector('[data-track-pick]');
-    if (pick && trackSel) pick.value = trackSel;
+    var trNow0 = trackById(trackSel);
+    if (pick && trNow0) pick.textContent = trNow0.name || '';
     var trNow = trackById(trackSel);
     var vis = dom.right.querySelector('[data-track-visible]');
     if (vis && trNow) vis.checked = trNow.visible !== false;
@@ -19008,13 +18876,13 @@ window.addEventListener('unhandledrejection', function (event) {
          「发射位置」= 沿轨道 / 在区域内；「发射方向」= 朝外（由质心指向粒子）/
          随机 / 固定。朝外的「中心」可以用 X / Y 覆盖，都填 0 就用轨道质心。 */
       fTrackSelect('轨道', 'emitter.trackId', 'emitter.type=track') +
-      fCycle('发射位置', 'emitter.trackEmitLoc', [['on_path', '沿轨道'], ['in_area', '在区域内']], 'emitter.type=track', true) +
-      fCycle('发射方向', 'emitter.trackAngleMode', [['outward', '朝外'], ['random', '随机'], ['fixed', '固定'], ['follow', '跟随轨道']], 'emitter.type=track', true) +
+      /* 2026-12-08 按用户要求：
+         · 「在区域内」改叫「轨道内」
+         · 「发射方向」删掉「跟随轨道」那一项，只留 朝外 / 随机 / 固定
+         · 「朝外」不再多出「中心 X / 中心 Y」两行 —— 中心固定用轨道质心 */
+      fCycle('发射位置', 'emitter.trackEmitLoc', [['on_path', '沿轨道'], ['in_area', '轨道内']], 'emitter.type=track', true) +
+      fCycle('发射方向', 'emitter.trackAngleMode', [['outward', '朝外'], ['random', '随机'], ['fixed', '固定']], 'emitter.type=track', true) +
       fNum('固定角度', 'emitter.trackEmitAngle', { step: 1, when: 'emitter.type=track;emitter.trackAngleMode=fixed' }) +
-      /* 「跟随轨道」还要选跟哪条轨道：空 = 同上面那条（参考站的「同生成轨道」）。 */
-      fTrackSelect('跟随轨道', 'emitter.trackFollowId', 'emitter.type=track;emitter.trackAngleMode=follow') +
-      fNum('中心 X', 'emitter.trackOriginX', { step: 10, when: 'emitter.type=track;emitter.trackAngleMode=outward' }) +
-      fNum('中心 Y', 'emitter.trackOriginY', { step: 10, when: 'emitter.type=track;emitter.trackAngleMode=outward' }) +
       /* 首尾循环 / 两个衔接动画原来都带 `data-when="emission.mode=stream"`，
          爆发模式下整行隐藏 —— 用户报「开启后不生效」的真正原因就在这里：
          他的粒子是爆发发射，这三行压根没出现在界面上，自然无从开启。
@@ -19260,6 +19128,12 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       el.value = v == null ? '' : String(v);
     });
+    /* 轨道选择行的值格（2026-12-08）：它不是 data-path 控件（显示的是轨道**名字**、
+       存的却是 id），所以上面那一轮查不到它，这里单独刷一遍。 */
+    Array.prototype.forEach.call(document.querySelectorAll('#particle-view [data-track-val]'), function (el) {
+      var tv = resolveTrack(pathGet(s, el.getAttribute('data-track-val')));
+      el.textContent = tv ? (tv.name || '') : '无轨道';
+    });
     Array.prototype.forEach.call(document.querySelectorAll('#particle-view [data-seg]'), function (seg) {
       var v = pathGet(s, seg.getAttribute('data-seg'));
       Array.prototype.forEach.call(seg.querySelectorAll('button'), function (btn) {
@@ -19389,6 +19263,12 @@ window.addEventListener('unhandledrejection', function (event) {
            把值写回 "1"，光标和后面的输入就全丢了。 */
         if (el === document.activeElement && el.getAttribute('data-kind') === 'num') return;
         if (el.getAttribute('data-kind') === 'check') el.checked = !!v;
+        else if (el.hasAttribute('data-track-val')) {
+          /* 轨道选择行（2026-12-08 改成值格 + ▾）：值格里显示轨道**名字**，
+             空 / 无效 id 落到第一条 —— 和 resolveTrack 同一套语义。 */
+          var trv = resolveTrack(v);
+          el.textContent = trv ? (trv.name || '') : '无轨道';
+        }
         else if (el.tagName === 'SELECT') {
           /* 下拉（轨道选择）要显式挑一项：模型里的 trackId 可能是空串 /
              指向已删除的轨道，而列表里没有空值项 —— 直接写 value 会静默失败，
@@ -19533,6 +19413,15 @@ window.addEventListener('unhandledrejection', function (event) {
        矩形 / 锥形 / 轨道一律钉成随机 —— 轨道的方向由它自己那一行
        「发射方向」（朝外 / 随机 / 固定）控制，见 sampleEmitter 的 track 分支。 */
     if (s.emitter.type === 'rect' || s.emitter.type === 'cone' || s.emitter.type === 'track') s.emitter.angleOrder = 'random';
+    /* 轨道的「发射方向」只有 朝外 / 随机 / 固定 三种（2026-12-08 按用户要求删掉了
+       「跟随轨道」）。老工程里存着 follow 的，这里收回到「朝外」，
+       免得出现「模型是 follow、界面显示朝外」的脱节。 */
+    if (s.emitter.type === 'track') {
+      var tam2 = String(s.emitter.trackAngleMode || 'outward');
+      if (tam2 !== 'outward' && tam2 !== 'random' && tam2 !== 'fixed') {
+        s.emitter.trackAngleMode = 'outward';
+      }
+    }
     /* 时间轴时长是算出来的：改它没用，任何路径进来都重新算一遍。 */
     if (path === 'timeline.duration') {
       syncTimelineDuration();
@@ -20665,18 +20554,19 @@ window.addEventListener('unhandledrejection', function (event) {
         '<span class="pt-label">背景中预览</span>' +
         '<label class="pt-switch"><input type="checkbox" data-path="modifiers.noise.fieldPreview" data-kind="check"><i></i></label>' +
       '</div>' +
-      /* ② 贴图块 + 清除按钮（2026-12-07 按用户要求收小、并把清除按钮移到右侧）
-            贴图块：虚线外框里要**居中**放一个实线小方块（缩略图槽）。
-            之前内外两个框没对齐 —— 外框有 6px padding 但内框是固定 36px，
-            行高又被 flex 的 align-items:center 影响，看起来偏上偏左。
-            现在外框改成 `display:grid; place-items:center`（内框在格子正中），
-            内框不再参与行内排版，居中只由这一条决定。
-            清除按钮放到贴图块**右边**，和贴图块垂直居中对齐、高度对齐 48px。 */
-      '<div class="pt-field-pick-row">' +
-        '<div class="pt-field-drop" data-field-pick="1" aria-label="选择力场贴图">' +
-          '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
-        '</div>' +
-        '<button class="pt-field-clear" type="button" data-field-clear="1"' + (has ? '' : ' disabled') + '>清除贴图</button>' +
+      /* ② 贴图块 + 清除按钮（2026-12-08 按用户要求再调：清除按钮移到右边，
+             和下面「缩放」输入框**同宽同位**）。
+             用 `.pt-val-field` 的三列结构：贴图块在标签列、按钮在控件列 ——
+             于是按钮和 `缩放` 的数字框一样宽（78px）、右边缘也落在同一条线上。
+             贴图块本身仍是「虚线外框 + 居中实线缩略图槽」。 */
+      '<div class="pt-field pt-val-field pt-field-pick-row">' +
+        '<span class="pt-label pt-pick-label">' +
+          '<span class="pt-field-drop" data-field-pick="1" aria-label="选择力场贴图">' +
+            '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
+          '</span>' +
+        '</span>' +
+        '<span class="pt-inline"><button class="pt-field-clear" type="button" data-field-clear="1"' +
+          (has ? '' : ' disabled') + '>清除贴图</button></span>' +
       '</div>' +
       /* ③ 缩放 / 力场强度（2026-12-07 按用户要求改成「标签在左、输入框在右」）。
          用 `.pt-val-field` 的三列结构，所以两个输入框的宽度和右边缘
@@ -23821,6 +23711,46 @@ window.addEventListener('unhandledrejection', function (event) {
       if (cycle) {
         return;
       }
+      /* 轨道选择行的行尾 ▾（2026-12-08 按用户要求新增）：
+         点一下切到下一条轨道，到底绕回第一条。
+         两个地方用到：轨道发射器的「轨道」、轨道卡片的「当前轨道」。
+           · 发射器那条 —— 写模型的 emitter.trackId（会重算时间轴 + 记历史）
+           · 当前轨道 —— 只改 trackSel（纯视图状态），并进入绘制模式 */
+      var trArrow = event.target.closest('[data-track-arrow]');
+      if (trArrow) {
+        if (!tracks.length) return;
+        var trPath = trArrow.getAttribute('data-track-arrow');
+        var curT = resolveTrack(pathGet(sys(), trPath));
+        var curIdx = curT ? tracks.findIndex(function (t) { return t.id === curT.id; }) : -1;
+        var nextT = tracks[(curIdx + 1) % tracks.length];
+        if (nextT) {
+          /* 走和 onFieldInput 同一条路：pathSet → enforceEmissionRules → 刷新。
+             （这里不能用 setParam —— 那是对外 API 层的方法名，控件回调这层没有它，
+             早先写错过一次，点了箭头直接抛 ReferenceError。） */
+          pathSet(sys(), trPath, nextT.id);
+          enforceEmissionRules(trPath);
+          if (time > duration()) { time = duration(); stepTo(time); }
+          syncControls();
+          scheduleResim();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
+      var pickArrow = event.target.closest('[data-track-pick-arrow]');
+      if (pickArrow) {
+        if (!tracks.length) return;
+        var pi2 = tracks.findIndex(function (t) { return t.id === trackSel; });
+        var nt2 = tracks[(pi2 + 1) % tracks.length];
+        if (nt2) {
+          trackSel = nt2.id;
+          trackNodeSel = -1;
+          syncTrackUI();
+          setTrackEdit(true);
+          draw();
+        }
+        return;
+      }
       /* 行尾 ▾ 箭头（2026-12-07）：和点值那一格是同一个动作 ——
          找到同一行里的 .pt-cycle-val，交给同一个处理函数切下一个值。 */
       var cyArrow = event.target.closest('[data-cycle-arrow]');
@@ -23896,17 +23826,8 @@ window.addEventListener('unhandledrejection', function (event) {
         }
         return;
       }
-      /* 「当前轨道」下拉：切换正在编辑 / 绘制的轨道。
-         它只改 trackSel（纯视图状态），不写模型、不进历史。
-         2026-12-05：既然没有「绘制轨道」按钮了，切到另一条轨道就直接进入
-         绘制模式 —— 否则用户在绘制模式下换轨道，反而退出了编辑，
-         还得再想办法进来。 */
-      if (!el.closest('[data-track-pick]')) return;
-      trackSel = el.value;
-      trackNodeSel = -1;
-      syncTrackUI();
-      setTrackEdit(true);
-      draw();
+      /* 「当前轨道」不再是下拉了（2026-12-08）：切换走行尾那颗 ▾，
+         由下面的点击委托处理，这里不再需要 change 分支。 */
     });
     /* 双击「当前轨道」下拉 = 改名（2026-12-05 按用户要求，
        替代原来那颗「改名」按钮）。 */
@@ -24593,7 +24514,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.65',
+    version: '1.66',
     enter: enter,
     leave: leave,
     getState: function () {
