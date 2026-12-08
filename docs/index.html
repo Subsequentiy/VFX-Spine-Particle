@@ -2980,7 +2980,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.78</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.79</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3108,7 +3108,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.78</span>
+          <span class="version">v1.79</span>
         </div>
       </div>
     </aside>
@@ -17821,7 +17821,19 @@ window.addEventListener('unhandledrejection', function (event) {
     if (shared) {
       inputs += input(minPath, '', '值', ariaName);
     } else {
-      inputs += input(fixedPath, modePath + '=fixed', '值', ariaName + ' 固定值');
+      /* opts.keepFixedOnCycle（2026-12-08 按用户要求）：
+         三态行（拖尾长度）切到「曲线」时，**值那一格还要留着** ——
+         曲线是乘在这个基准长度上的，不是替代它；把值藏起来就没处改基准了。
+         普通两态行不传这个开关，条件仍是 `=fixed`，显隐行为一个字没变。 */
+      var fixedWhen = modePath + '=fixed';
+      var fixedAria = ariaName + ' 固定值';
+      if (opts.keepFixedOnCycle) {
+        fixedWhen = modePath + '!=random';
+        /* 这一格在「固定」和「曲线」下都在：曲线模式下它是**基准值**，
+           读屏念「固定值」就不对了。 */
+        fixedAria = ariaName + ' 值（曲线模式下为基准）';
+      }
+      inputs += input(fixedPath, fixedWhen, '值', fixedAria);
       inputs += input(minPath, modePath + '=random', '最小', ariaName + ' 最小');
     }
     inputs += input(maxPath, modePath + '=random', '最大', ariaName + ' 最大');
@@ -17882,7 +17894,7 @@ window.addEventListener('unhandledrejection', function (event) {
          行标题也改回「长度」：三种模式都在这一行里，「初始」二字反而多余。 */
       fModeRow('长度', 'modifiers.trail.lengthMode', 'modifiers.trail.lengthMin', 'modifiers.trail.lengthMax', {
         step: 10, min: 0, fixedPath: 'modifiers.trail.length', when: W, ariaName: '拖尾长度',
-        cycle: ['fixed', 'random', 'curve']
+        cycle: ['fixed', 'random', 'curve'], keepFixedOnCycle: true
       }) +
       fTrailCurveBox('length', '拖尾长度', W + ';modifiers.trail.lengthMode=curve', 10) +
       fModeRow('初始宽度', 'modifiers.trail.widthMode', 'modifiers.trail.widthMin', 'modifiers.trail.widthMax', {
@@ -26388,7 +26400,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.78',
+    version: '1.79',
     enter: enter,
     leave: leave,
     getState: function () {
