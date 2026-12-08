@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.88</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.89</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.88</span>
+          <span class="version">v1.89</span>
         </div>
       </div>
     </aside>
@@ -24635,11 +24635,22 @@ window.addEventListener('unhandledrejection', function (event) {
               var off = (vv - 0.5) * 2 * hR;
               var vx = pR.x + nx * off, vy = pR.y + ny * off;
               var wts = colWeights(cj);
-              /* 蒙皮顶点格式：x, y, boneIndex, weight, [boneIndex, weight], ...
-                 boneIndex 必须是**全局 bones 数组下标**（boneBase + 链内序号）。 */
-              verts.push(spineR4(vx), spineR4(vy));
-              verts.push(boneBase + wts[0].i, spineR4(wts[0].w));
-              if (wts[1].w > 1e-6) verts.push(boneBase + wts[1].i, spineR4(wts[1].w));
+              /* 蒙皮顶点格式（Spine 3.8 JSON，**官方解析器的顺序**）：
+                   [ 骨骼数, (骨骼全局下标, x, y, 权重) × 骨骼数 ]
+                 注意两点，都是踩过的坑（用户报「导入报错」、日志里
+                 `ArrayIndexOutOfBoundsException: 90`）：
+                 ① 每个顶点要**以骨骼数量开头** —— 解析器第一步就是
+                    `int boneCount = (int)vertices[i++]`，然后按 boneCount×4 往后跳。
+                    以前写成 [x, y, boneIndex, weight]，解析器把 x 当成骨骼数量，
+                    一跳就飞出数组 → 整个 JSON 被判无效。
+                 ② x / y 在**每一组里都要重复**（不是只写一次），
+                    因为解析器是按 `(index, x, y, weight)` 四元组逐个读的。
+                 骨骼下标用**全局 bones 数组下标**（boneBase + 链内序号）。 */
+              var wtsUse = (wts[1].w > 1e-6) ? [wts[0], wts[1]] : [wts[0]];
+              verts.push(wtsUse.length);
+              for (var wi = 0; wi < wtsUse.length; wi++) {
+                verts.push(boneBase + wtsUse[wi].i, spineR4(vx), spineR4(vy), spineR4(wtsUse[wi].w));
+              }
               uvs.push(spineR4(uu), spineR4(1 - vv));
             }
           }
@@ -25077,16 +25088,16 @@ window.addEventListener('unhandledrejection', function (event) {
         Object.keys(atts).forEach(function (an2) {
           var at = atts[an2];
           if (!at || at.type !== 'mesh' || !Array.isArray(at.vertices)) return;
-          /* 加权顶点是 [x, y, boneIndex, weight, (boneIndex, weight)] 的变长数组：
-             逐顶点推进，只改 index 那两项。 */
+          /* 加权顶点格式：[骨骼数, (骨骼下标, x, y, 权重) × 骨骼数]
+             —— 逐顶点推进，把每组的**第 1 项**（骨骼下标）加上偏移。 */
           var i2 = 0;
           while (i2 < at.vertices.length) {
-            var two = (i2 + 6 <= at.vertices.length) &&
-              Number.isInteger(at.vertices[i2 + 4]) &&
-              Math.abs(at.vertices[i2 + 5]) <= 1.0001;
-            if (typeof at.vertices[i2 + 2] === 'number') at.vertices[i2 + 2] += boneOffset;
-            if (two && typeof at.vertices[i2 + 4] === 'number') at.vertices[i2 + 4] += boneOffset;
-            i2 += two ? 6 : 4;
+            var bc = at.vertices[i2] | 0;
+            i2 += 1;
+            for (var k2 = 0; k2 < bc && i2 + 3 < at.vertices.length; k2++) {
+              if (typeof at.vertices[i2] === 'number') at.vertices[i2] += boneOffset;
+              i2 += 4;                       /* 跳到下一组的骨骼下标 */
+            }
           }
         });
         skinAtt[sn] = atts;
@@ -26851,7 +26862,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.88',
+    version: '1.89',
     enter: enter,
     leave: leave,
     getState: function () {
