@@ -2972,7 +2972,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.66</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.67</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3100,7 +3100,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.66</span>
+          <span class="version">v1.67</span>
         </div>
       </div>
     </aside>
@@ -13463,7 +13463,8 @@ window.addEventListener('unhandledrejection', function (event) {
                惯性飞更远 —— 这是它形成「来回螺旋」的关键；
              · 位移累进 baseX/baseY，轨迹才连贯。
           字段命名与参考站对齐，方便对照：
-             mode            attract（吸力）/ repel（斥力）
+             mode            attract（吸力）/ repel（斥力）/ **swirl（漩涡，绕圈打转）**
+             swirlDir        漩涡方向：1 = 逆时针（默认）/ -1 = 顺时针
              x / y           力场中心（相对系统 position 的**局部**偏移）
              radius          影响半径，**0 或非有限值 = 无限范围（全局力场）**（默认 0）
              strengthMode    强度取值方式：fixed / random
@@ -13473,6 +13474,12 @@ window.addEventListener('unhandledrejection', function (event) {
         force: {
           enabled: false,
           mode: 'attract',
+          swirlDir: 1,
+          /* 方向可视化（2026-12-08 按用户要求加）：在画布上按格画出每个位置的
+             受力箭头，开到编辑辅助 —— 只画不导出，录制时也不画。
+             density 是箭头间距（世界单位），越小越密。 */
+          showArrows: false,
+          arrowDensity: 70,
           x: 0,
           y: 0,
           radius: 0,
@@ -13929,6 +13936,9 @@ window.addEventListener('unhandledrejection', function (event) {
       spinRand: p.spinRand, gravRand: p.gravRand,
       nx: p.nx, ny: p.ny,
       fvx: p.fvx, fvy: p.fvy,
+      /* 漩涡的累积角度（2026-12-08）：不克隆的话首尾循环预热出来的粒子
+         会从角度 0 重新开始转，接缝处会跳一下。 */
+      fang: p.fang,
       img: p.img, baseSize: p.baseSize, aw: p.aw, ah: p.ah, gid: p.gid
     };
   }
@@ -14446,7 +14456,15 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 本周期里的第几次发射。两个周期同序号的粒子参数完全一样，
          导出时认成同一根骨骼，绕回段才有地方落。 */
       gid: sim.emitSeq++,
-      alias: false
+      alias: false,
+      /* 漩涡的累积角度（2026-12-08）：出生时就按「相对力场中心的位置」定好初值，
+         否则第一帧会从角度 0 开始算、粒子瞬移到中心的右侧。
+         力场关着 / 不是漩涡时没人读它，留 0 即可。 */
+      fang: (function () {
+        var mf0 = sys().modifiers && sys().modifiers.force;
+        if (!mf0 || !mf0.enabled || String(mf0.mode || '') !== 'swirl') return 0;
+        return Math.atan2((Number(mf0.y) || 0) - emitY, (Number(mf0.x) || 0) - emitX);
+      })()
     });
   }
 
@@ -14713,13 +14731,31 @@ window.addEventListener('unhandledrejection', function (event) {
         var fdist = Math.sqrt(fdx * fdx + fdy * fdy);
         if (fdist > 0.5 && fdist < fRadius) {
           var fux = fdx / fdist, fuy = fdy / fdist;
+          var fMode = String(mForce.mode || 'attract');
           var falloff = String(mForce.falloff || 'linear');
           var mag;
           if (falloff === 'constant') mag = fStr;
           else if (falloff === 'inverse') mag = fStr / Math.max(fdist, 1);
           else if (infiniteField) mag = fStr;           /* 无限范围 + linear：退化成恒定力 */
           else mag = fStr * (1 - fdist / fRadius);
-          var sign = (String(mForce.mode || 'attract') === 'repel') ? -1 : 1;
+          /* 漩涡：**绕中心的旋转位移**（2026-12-08）。
+             不是「持续加切向速度」——那样粒子每圈做的功都会让半径越滚越大
+             （实测 0.8 秒就从半径 200 飞到 450，加阻力也拦不住，因为力一直在
+             沿速度方向做功）。参考图那种效果是「绕圆心转」：
+             半径不变、角度随时间推进，这才是「旋转位移」。
+             所以漩涡单独走一套：直接按角度推进位置，不加进 p.vx/p.vy。 */
+          if (fMode === 'swirl') {
+            /* 角速度：让「线速度」≈ strength（和径向模式的强度量级一致，好调）。
+               半径越大角速度越小，保持线速度恒定。 */
+            var spin2 = (Number(mForce.swirlDir) === -1) ? -1 : 1;
+            var rad0 = Math.max(1, fdist);
+            p.fang = (Number(p.fang) || 0) + spin2 * (mag / rad0) * dt;
+            /* 保持「离中心的距离」不变，只改角度 —— 这就是刚性旋转 */
+            p.x = fx - Math.cos(p.fang) * rad0;
+            p.y = fy - Math.sin(p.fang) * rad0;
+            continue;                                /* 跳过后面那套加速度累加 */
+          }
+          var sign = (fMode === 'repel') ? -1 : 1;
           p.fvx += sign * mag * fux * dt;
           p.fvy += sign * mag * fuy * dt;
           /* 速度上限 = 当前强度（和参考站一致） */
@@ -16394,22 +16430,28 @@ window.addEventListener('unhandledrejection', function (event) {
     forceHandle.sx = sx;
     forceHandle.sy = sy;
     forceHandle.r = K;
-    var repel = String(mf.mode || 'attract') === 'repel';
-    /* 吸力青色、斥力橙色；悬停 / 拖拽时提亮成黄色，反馈「抓住了」 */
-    var col = forceHandle.drag ? '#ffe066' : (forceHandle.hover ? '#ffd166' : (repel ? '#fb923c' : '#22d3ee'));
+    var fModeG = String(mf.mode || 'attract');
+    var repel = fModeG === 'repel';
+    var swirlG = fModeG === 'swirl';
+    /* 吸力青色、斥力橙色、漩涡紫色；悬停 / 拖拽时提亮成黄色，反馈「抓住了」 */
+    var modeCol = swirlG ? '#a78bfa' : (repel ? '#fb923c' : '#22d3ee');
+    var col = forceHandle.drag ? '#ffe066' : (forceHandle.hover ? '#ffd166' : modeCol);
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
     /* 影响半径圈 */
     if (!infinite && radius > 0) {
-      ctx.strokeStyle = repel ? 'rgba(251,146,60,.55)' : 'rgba(34,211,238,.55)';
+      ctx.strokeStyle = modeCol;
+      ctx.globalAlpha = .55;
       ctx.lineWidth = 1.2 * dpr;
       ctx.beginPath();
       ctx.arc(sx, sy, radius * zoom, 0, Math.PI * 2);
       ctx.stroke();
       /* 圈内极淡的底色，让「影响范围」有个面感 */
-      ctx.fillStyle = repel ? 'rgba(251,146,60,.07)' : 'rgba(34,211,238,.07)';
+      ctx.globalAlpha = .07;
+      ctx.fillStyle = modeCol;
       ctx.fill();
+      ctx.globalAlpha = 1;
     } else {
       /* 无限范围：不画半径圈（会绕出画布），改在画布四角画角标提示「全局」 */
       ctx.strokeStyle = col;
@@ -16452,6 +16494,79 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+    /* 方向可视化（2026-12-08 按用户要求加）：
+       在力场覆盖范围内按格画出**每个位置的受力箭头** —— 吸力朝向中心、
+       斥力背离中心、漩涡绕着中心打转。和实际施力用同一套公式算方向与衰减，
+       所以看到的就是粒子真正会往哪儿走。
+       箭头长度按「衰减后的力大小」缩放，于是近处箭头长、远处箭头短
+       （漩涡 + 线性衰减时，就是参考图那种长短不一的环绕箭头）。
+       这是编辑辅助：不导出、录制时也不画（走 overlays === false 那条路就不进这里）。 */
+    if (mf.showArrows) drawForceArrows(ctx, s, mf, cx, cy, zoom, sx, sy, radius, infinite, modeCol);
+  }
+
+  /* 画力场的方向箭头网格。参数里的 sx/sy 是力场中心的屏幕坐标。 */
+  function drawForceArrows(ctx, s, mf, cx, cy, zoom, sx, sy, radius, infinite, modeCol) {
+    var dpr = canvasMetrics().dpr;
+    /* 格距按**屏幕像素**算（不乘 zoom）：这样不管画布缩放多少，看到的箭头密度都一样。
+       （早先写成 `arrowDensity * zoom`，默认 60 时在 2.7 倍缩放下变成 163px 一格，
+       整个力场里只有十几个箭头，看着像没生效。） */
+    var gap = Math.max(12, Number(mf.arrowDensity) || 60);
+    if (gap * dpr < 10) return;                                    /* 太密就不画，省性能 */
+    var W = ctx.canvas.width, H = ctx.canvas.height;
+    var fMode = String(mf.mode || 'attract');
+    var spin = (Number(mf.swirlDir) === -1) ? -1 : 1;
+    var falloff = String(mf.falloff || 'linear');
+    var R = infinite ? Math.max(W, H) : radius * zoom;
+    /* 只画力场覆盖到的格子：以中心为圆心、半径 R 的圆外跳过 */
+    var nx = Math.floor(W / gap) + 1, ny = Math.floor(H / gap) + 1;
+    if (nx * ny > 2600) return;                                    /* 上限保护：别画上万个箭头 */
+    var headLen = Math.max(5, 9 * dpr);
+    ctx.save();
+    ctx.strokeStyle = modeCol;
+    ctx.fillStyle = modeCol;
+    ctx.lineWidth = Math.max(1.2, 1.6 * dpr);
+    ctx.globalAlpha = 1;
+    for (var iy = 0; iy < ny; iy++) {
+      for (var ix = 0; ix < nx; ix++) {
+        var px = ix * gap + gap / 2;
+        var py = iy * gap + gap / 2;
+        var dx = sx - px, dy = sy - py;                            /* 指向中心的向量（屏幕系） */
+        var d = Math.sqrt(dx * dx + dy * dy);
+        if (!infinite && d > R) continue;
+        if (d < 1e-3) continue;
+        /* 衰减：和物理那边**同一套公式**（物理用的是世界距离，这里换算回去） */
+        var worldD = d / Math.max(1e-6, zoom);
+        var mag;
+        if (falloff === 'constant') mag = 1;
+        else if (falloff === 'inverse') mag = 1 / Math.max(worldD, 1);
+        else if (infinite) mag = 1;
+        else mag = Math.max(0, 1 - worldD / Math.max(1e-6, radius));
+        var len = gap * 0.85 * Math.min(1, mag);                   /* 箭头长度随力大小变化 */
+        if (len < 3) continue;
+        /* 单位径向向量 → 按模式换成实际受力方向（和 updateParticles 完全一致）。
+           注意屏幕 y 朝下、世界 y 朝上，所以把屏幕向量 (dx, -dy) 当作「局部坐标下的
+           指向中心向量」，这样算出来的方向才和粒子实际受力一致。 */
+        var wux = dx / d, wuy = -dy / d;
+        var axd, ayd;
+        if (fMode === 'swirl') { axd = -wuy * spin; ayd = wux * spin; }
+        else { var sg = (fMode === 'repel') ? -1 : 1; axd = sg * wux; ayd = sg * wuy; }
+        /* 换回屏幕方向（y 再翻回去）再画 */
+        var ex = px + axd * len, ey = py - ayd * len;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        /* 箭头头部：两条短线，方向沿 axd/ayd */
+        var ang = Math.atan2(ayd, axd);
+        ctx.beginPath();
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex - Math.cos(ang - 0.45) * headLen, ey - Math.sin(ang - 0.45) * headLen);
+        ctx.moveTo(ex, ey);
+        ctx.lineTo(ex - Math.cos(ang + 0.45) * headLen, ey - Math.sin(ang + 0.45) * headLen);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -19031,7 +19146,11 @@ window.addEventListener('unhandledrejection', function (event) {
       fModeRow('强度', 'modifiers.force.strengthMode', 'modifiers.force.strengthMin', 'modifiers.force.strengthMax', {
         step: 50, fixedPath: 'modifiers.force.strength', when: 'modifiers.force.enabled=true', ariaName: '力场强度'
       }) +
-      fCycle('模式', 'modifiers.force.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.force.enabled=true', true) +
+      fCycle('模式', 'modifiers.force.mode', [['attract', '吸力'], ['repel', '斥力'], ['swirl', '漩涡']], 'modifiers.force.enabled=true', true) +
+      /* 漩涡方向只在「漩涡」模式下才有意义 */
+      fCycle('旋转方向', 'modifiers.force.swirlDir', [['1', '逆时针'], ['-1', '顺时针']], 'modifiers.force.enabled=true;modifiers.force.mode=swirl', true) +
+      /* 方向可视化：在画布上按格画出受力箭头（只画不导出） */
+      fCheck('方向可视化', 'modifiers.force.showArrows', 'modifiers.force.enabled=true') +
       /* 「影响半径」按用户要求改叫「半径」，默认 **0**（= 无限范围，全局力场）。
          参考站那边也是 radius=0 表示无限。 */
       fNum('半径', 'modifiers.force.radius', { step: 10, min: 0, when: 'modifiers.force.enabled=true', ariaName: '力场半径' }) +
@@ -24514,7 +24633,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.66',
+    version: '1.67',
     enter: enter,
     leave: leave,
     getState: function () {
