@@ -2972,7 +2972,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.68</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.69</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3100,7 +3100,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.68</span>
+          <span class="version">v1.69</span>
         </div>
       </div>
     </aside>
@@ -13487,18 +13487,19 @@ window.addEventListener('unhandledrejection', function (event) {
           falloff: 'linear'
         },
         /* 漩涡（2026-12-08 按用户要求拆成**独立影响器模块**，不再挂在力场的 mode 里）：
-           绕一个中心旋转位移。两种模式：
-             mode = 'rotate'   原地旋转：半径不变，只转角度（"原地旋转"）
-             mode = 'spread'   一边扩散一边旋转：角度在转、半径同时往外长
+           绕一个中心旋转位移。两种模式（按用户命名）：
+             mode = 'rotate' 「静止」：半径不变，只转角度
+             mode = 'spread' 「运动」：一边扩散一边旋转（半径同时往外长）
            之前旋涡挤在力场的「模式」下拉里，和吸力/斥力共用一组参数，
            可它要的「扩散速度」和径向力不是一回事，所以独立出来。
            字段：
              spinDir     1 = 逆时针（默认）/ -1 = 顺时针
              spinSpeed   旋转线速度（世界单位 / 秒）—— 半径越大角速度越小，保持线速度恒定
-             spreadSpeed 扩散速度（世界单位 / 秒），只有 spread 模式用；0 = 原地转
+             spreadSpeed 扩散速度（世界单位 / 秒），只有「运动」模式用；0 = 退回静止
              x / y       漩涡中心（相对系统 position 的**局部**偏移）
-             radius      影响半径，0 = 无限（不限范围）
-             falloff     same as force */
+             radius      **已废弃**（2026-12-08 按用户要求删掉了界面上的「半径」）：
+                         漩涡恒为无限范围。字段留着只为老工程不缺字段，不参与计算。
+             falloff     恒定 / 反比（1/d）；「线性」已无半径可依，按恒定处理 */
         swirl: {
           enabled: false,
           mode: 'rotate',
@@ -13508,7 +13509,7 @@ window.addEventListener('unhandledrejection', function (event) {
           x: 0,
           y: 0,
           radius: 0,
-          falloff: 'linear',
+          falloff: 'constant',
           showArrows: false,
           arrowDensity: 70
         },
@@ -13962,6 +13963,8 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 漩涡的极坐标状态（2026-12-08）：不克隆的话首尾循环预热出来的粒子
          会从「当前位置」重新起算角度，接缝处会跳一下。 */
       swA: p.swA, swR: p.swR,
+      swOx: p.swOx, swOy: p.swOy,
+      isx: p.isx, isy: p.isy,
       /* 漩涡的累积角度（2026-12-08）：不克隆的话首尾循环预热出来的粒子
          会从角度 0 重新开始转，接缝处会跳一下。 */
       fang: p.fang,
@@ -14497,7 +14500,14 @@ window.addEventListener('unhandledrejection', function (event) {
         var cx0 = sw0 ? (Number(sw0.x) || 0) : 0;
         var cy0 = sw0 ? (Number(sw0.y) || 0) : 0;
         return Math.sqrt((emitX - cx0) * (emitX - cx0) + (emitY - cy0) * (emitY - cy0));
-      })()
+      })(),
+      /* 漩涡下「额外力」的偏移（2026-12-08）：重力 / 风 / 力场 / 噪波的位移
+         叠在极坐标位置上，不然它们会全部失效。 */
+      swOx: 0, swOy: 0,
+      /* 出生时的速度分量（2026-12-08）：漩涡要用它把「初始速度」从
+         p.vx/p.vy 里扣掉 —— 极坐标下转速由 spinSpeed 决定，速度不该再推动位置。 */
+      isx: Math.cos(a) * speed,
+      isy: Math.sin(a) * speed
     });
   }
 
@@ -14784,8 +14794,16 @@ window.addEventListener('unhandledrejection', function (event) {
         var fddx = p.fvx * dt, fddy = p.fvy * dt;
         /* 位移直接写进 p.x / p.y：下一帧接着算，轨迹才连贯。
            （参考站另外还累进一份 baseX/baseY 给自己内部的噪波采样用；
-           我们这边噪波直接读 p.x，所以一份就够，不用再存第二份。） */
-        p.x += fddx; p.y += fddy;
+           我们这边噪波直接读 p.x，所以一份就够，不用再存第二份。）
+           **漩涡开启时不能直接写 p.x**（2026-12-08）：它的位置由极坐标决定、
+           每帧都会被覆盖，直接写就白写了（实测「漩涡 + 力场吸引」半径仍恒为 200）。
+           所以改累进 swOx/swOy，让它和重力 / 风 / 噪波一样叠在极坐标位置上。 */
+        if (mSwirl && mSwirl.enabled) {
+          p.swOx = (Number(p.swOx) || 0) + fddx;
+          p.swOy = (Number(p.swOy) || 0) + fddy;
+        } else {
+          p.x += fddx; p.y += fddy;
+        }
       }
 
       p.vx += ax * dt;
@@ -14799,45 +14817,50 @@ window.addEventListener('unhandledrejection', function (event) {
       var sf = lifeValue(lifeCfg.speed, p.age / p.life);
       var swirlOwns = false;
       /* 漩涡（2026-12-08 拆成独立影响器模块）：绕中心旋转位移。
-         两种模式：
-           rotate 原地旋转 —— 半径不变，只转角度；
-           spread 一边扩散一边旋转 —— 角度在转、半径同时按 spreadSpeed 往外长。
+         两种模式（2026-12-08 按用户要求改名）：
+           rotate「静止」—— 半径不变，只转角度；
+           spread「运动」—— 角度在转、半径同时按 spreadSpeed 往外长（螺旋扩散）。
          为什么用「直接写位置」而不是切向加速度：切向力会一直沿速度方向做功，
          半径越滚越大（实测 0.8 秒从 200 飞到 450，加阻力也拦不住）。
          参考图那种是「绕圆心转」，所以这里按极坐标推进：角度 + 半径。
-         每颗粒子各存一份 p.swA（角度）/ p.swR（半径），出生时按初始位置定好。 */
+         每颗粒子各存一份 p.swA（角度）/ p.swR（半径），出生时按初始位置定好。
+
+         ⚠️ 半径这一项 2026-12-08 按用户要求删掉：漩涡恒为**无限范围**。
+         所以「线性」衰减已经没有半径可依 —— 统一按「恒定」处理（下面的 swMag = 1），
+         只剩「反比」（1/d）还有意义：离中心越远转得越慢。 */
       if (mSwirl && mSwirl.enabled) {
         var swx = Number(mSwirl.x) || 0;
         var swy = Number(mSwirl.y) || 0;
-        var swRawR = (mSwirl.radius === undefined) ? 0 : Number(mSwirl.radius);
-        var swInfinite = !isFinite(swRawR) || swRawR <= 0;
-        var swRadius = swInfinite ? Infinity : Math.max(1, swRawR);
         /* 每颗粒子的极坐标：第一次进来时按「相对中心的当前位置」初始化 */
         if (p.swR === undefined || p.swA === undefined) {
           var sdr = p.x - swx, sdy = p.y - swy;
           p.swR = Math.sqrt(sdr * sdr + sdy * sdy);
           p.swA = Math.atan2(sdy, sdr);
         }
-        if (p.swR > 0.5 && p.swR < swRadius) {
+        if (p.swR > 0.5) {
           var swDir = (Number(mSwirl.spinDir) === -1) ? -1 : 1;
           /* 角速度 = 线速度 / 半径：半径越大转得越慢，保证「线速度」恒定好调 */
           var swSpeed = Math.max(0, Number(mSwirl.spinSpeed) || 0);
           var swFall = String(mSwirl.falloff || 'linear');
-          var swMag;
-          if (swFall === 'constant') swMag = 1;
-          else if (swFall === 'inverse') swMag = 1 / Math.max(p.swR, 1);
-          else if (swInfinite) swMag = 1;
-          else swMag = Math.max(0, 1 - p.swR / swRadius);
+          var swMag = (swFall === 'inverse') ? (1 / Math.max(p.swR, 1)) : 1;
           p.swA += swDir * (swSpeed * swMag / Math.max(1, p.swR)) * dt;
-          /* 扩散模式：半径同时往外长 */
+          /* 「运动」模式：半径同时往外长 */
           if (String(mSwirl.mode || 'rotate') === 'spread') {
             p.swR += Math.max(0, Number(mSwirl.spreadSpeed) || 0) * dt;
           }
-          /* 极坐标 → 直角坐标（注意模型 y 朝上，和屏幕无关） */
-          p.x = swx + Math.cos(p.swA) * p.swR;
-          p.y = swy + Math.sin(p.swA) * p.swR;
-          /* 位置已被漩涡接管：下面那句速度积分要跳过，
-             否则「初始速度 + 重力」的位移又会把半径顶大，原地旋转就散开了。 */
+          /* 极坐标 → 直角坐标（注意模型 y 朝上，和屏幕无关）。
+             再叠加「额外力」的偏移 p.swOx / p.swOy —— 见下面那段说明。 */
+          p.x = swx + Math.cos(p.swA) * p.swR + (Number(p.swOx) || 0);
+          p.y = swy + Math.sin(p.swA) * p.swR + (Number(p.swOy) || 0);
+          /* 位置由漩涡接管：下面那句「速度积分」不能直接加到 p.x 上（会把半径顶大）。
+             但**重力 / 风 / 力场 / 噪波**的位移也走 p.vx/p.vy，不能整段丢掉 ——
+             那样它们就全失效了（实测：漩涡 + 重力 1000 时半径仍恒为 200）。
+             所以把它们的位移累积到 swOx/swOy 这个**偏移**里，再叠到极坐标位置上。
+             注意要**扣掉粒子自己的初始速度**：极坐标下转速由 spinSpeed 决定，
+             初始速度不该再额外推动位置（否则和转速打架）。
+             初始速度那份存在 p.isx / p.isy 里（见 spawnOne）。 */
+          p.swOx = (Number(p.swOx) || 0) + (p.vx - (Number(p.isx) || 0)) * dt * sf;
+          p.swOy = (Number(p.swOy) || 0) + (p.vy - (Number(p.isy) || 0)) * dt * sf;
           swirlOwns = true;
         }
       }
@@ -16580,9 +16603,10 @@ window.addEventListener('unhandledrejection', function (event) {
     var ms = s.modifiers && s.modifiers.swirl;
     if (!ms || !ms.enabled) { swirlHandle.r = 0; return; }
     var dpr = canvasMetrics().dpr;
-    var rawR = (ms.radius === undefined) ? 0 : Number(ms.radius);
-    var infinite = !isFinite(rawR) || rawR <= 0;
-    var radius = infinite ? Infinity : Math.max(0, rawR);
+    /* 半径 2026-12-08 按用户要求删除：漩涡恒为无限范围，所以不画半径圈，
+       箭头铺满整个画布（口径和物理那边一致 —— 所有粒子都参与）。 */
+    var infinite = true;
+    var radius = Infinity;
     var wp = worldFromLocal(s, Number(ms.x) || 0, Number(ms.y) || 0, time);
     var sx = cx + wp[0] * zoom;
     var sy = cy - wp[1] * zoom;
@@ -16594,18 +16618,6 @@ window.addEventListener('unhandledrejection', function (event) {
     var col = swirlHandle.drag ? '#ffe066' : (swirlHandle.hover ? '#ffd166' : modeCol);
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
-    if (!infinite && radius > 0) {
-      ctx.strokeStyle = modeCol;
-      ctx.globalAlpha = .55;
-      ctx.lineWidth = 1.2 * dpr;
-      ctx.beginPath();
-      ctx.arc(sx, sy, radius * zoom, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.globalAlpha = .07;
-      ctx.fillStyle = modeCol;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
     /* 中心标记：外圈 + 十字 + 实心点（和力场同款，颜色不同） */
     ctx.strokeStyle = col;
     ctx.lineWidth = 1.6 * dpr;
@@ -19315,12 +19327,13 @@ window.addEventListener('unhandledrejection', function (event) {
          参数和力场那组同构（强度 / 半径 / 衰减 / X / Y / 方向可视化），
          另外多两项：旋转方向、扩散速度（仅扩散模式）。 */
       fCheck('漩涡', 'modifiers.swirl.enabled', null, null, { head: true }) +
-      fCycle('漩涡模式', 'modifiers.swirl.mode', [['rotate', '原地旋转'], ['spread', '一边扩散一边旋转']], 'modifiers.swirl.enabled=true', true) +
+      fCycle('漩涡模式', 'modifiers.swirl.mode', [['rotate', '静止'], ['spread', '运动']], 'modifiers.swirl.enabled=true', true) +
       fNum('旋转速度', 'modifiers.swirl.spinSpeed', { step: 10, min: 0, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡旋转速度' }) +
       fCycle('旋转方向', 'modifiers.swirl.spinDir', [['1', '逆时针'], ['-1', '顺时针']], 'modifiers.swirl.enabled=true', true) +
       fNum('扩散速度', 'modifiers.swirl.spreadSpeed', { step: 10, min: 0, when: 'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread', ariaName: '漩涡扩散速度' }) +
-      fNum('半径', 'modifiers.swirl.radius', { step: 10, min: 0, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡半径' }) +
-      fCycle('衰减', 'modifiers.swirl.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.swirl.enabled=true', true) +
+      /* 衰减只剩两项：半径删掉后「线性」（1−d/r）已经没有 r 可用。
+         实际算法见 updateParticles：非「反比」一律按恒定处理（老工程存着 linear 也不会出错）。 */
+      fCycle('衰减', 'modifiers.swirl.falloff', [['constant', '恒定'], ['inverse', '反比']], 'modifiers.swirl.enabled=true', true) +
       fNum('X', 'modifiers.swirl.x', {
         step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心 X',
         extra: '<button class="pt-pos-reset" type="button" data-swirl-reset="x" aria-label="漩涡中心 X 归零">&#8635;</button>'
@@ -24862,7 +24875,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.68',
+    version: '1.69',
     enter: enter,
     leave: leave,
     getState: function () {
