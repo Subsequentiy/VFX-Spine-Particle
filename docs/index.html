@@ -2980,7 +2980,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.76</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.77</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3108,7 +3108,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.76</span>
+          <span class="version">v1.77</span>
         </div>
       </div>
     </aside>
@@ -13553,51 +13553,59 @@ window.addEventListener('unhandledrejection', function (event) {
              绘制/导出时按 age 往回取 cols 个采样点 → 求中心线 → 求法线 → 生成网格。
            拖尾长度本质是**时间窗**：trailTime = 长度 ÷ 初速度，
            所以快慢不同的粒子拖尾视觉长度才一致。
-           字段：
-             enabled        总开关
-             lengthMode     长度取值：fixed（读 length）/ random（在 lengthMin~lengthMax 之间抽）
-             length         固定长度（世界单位）
-             lengthMin/Max  随机区间
-             lengthCurveOn  长度随**生命进度**变化的曲线开关（对应参考站 lengthTimeline）
-             lengthCurve/...  曲线数据 + 范围 + 插值
-             widthMode      宽度取值：fixed / random
-             width          固定宽度
-             widthMin/Max   随机区间
-             widthScaleMode 宽度怎么跟随：follow（跟粒子大小，默认）/ fixed（固定宽度）/ curve（曲线控制）
-             widthCurveOn   宽度随生命进度变化的曲线开关
-             widthProfileOn 宽度沿**拖尾方向**的轮廓（头粗尾细）—— 和上面那条是不同维度
-             opacityMode    透明度：follow（跟粒子）/ fixed / curve
-             opacity / opacityCurveOn / opacityCurve
-             colorMode      颜色：fixed（单色）/ gradient（沿生命进度渐变）
-             color / colorKeys
-             rows / cols    网格分辨率（行 / 列）
-             bones          导出时切成几根骨骼（骨骼链长度）
-             texId          拖尾自己的贴图（空 = 用粒子的贴图） */
+            字段（2026-12-08 按用户要求重命名过一轮）：
+              enabled          总开关
+              lengthMode       初始长度取值：fixed（读 length）/ random（lengthMin~lengthMax）
+              length           初始长度（世界单位）
+              lengthMin/Max    随机区间（默认 50~100）
+              lengthCurveMode2 长度模式：fixed（用初始长度）/ curve（生命周期内长度）
+              lengthCurve/...  长度曲线 + 范围（自变量 = 生命进度）
+              widthMode        初始宽度取值：fixed / random
+              width            初始宽度
+              widthMin/Max     随机区间
+              widthScaleMode   宽度缩放：follow（跟随粒子缩放）/ fixed（保持初始宽度）/ curve（生命周期内宽度）
+              widthCurve/...   宽度曲线 + 范围
+              profileMode2     形状模式：fixed（等宽）/ curve（形状曲线）
+              widthProfile/... 形状曲线 + 范围（自变量 = 沿拖尾方向的 u，0=尾端 1=首段）
+              opacityMode      透明度：follow（跟随粒子）/ fixed（=1）/ curve（生命周期内）
+              opacityCurve/... 透明度曲线 + 范围
+              colorMode        颜色：fixed（单色）/ curve（沿生命进度取色）
+              color / colorKeys
+              rows / cols      网格分辨率（行 / 列）
+              bones            导出时切成几根骨骼（骨骼链长度）
+              texUrl/texName/texRotation  拖尾自己的贴图 + 绕中心旋转（空 = 用粒子的贴图） */
         trail: {
           enabled: false,
+          /* 初始长度 / 初始宽度（2026-12-08 按用户要求改名）：
+             各自可固定、可随机。 */
           lengthMode: 'fixed',
           length: 100,
           /* 随机区间默认 50~100（2026-12-08 按用户要求） */
           lengthMin: 50,
           lengthMax: 100,
-          lengthCurveOn: false,
-          lengthCurve: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+          /* 长度的「固定 / 曲线」开关（lengthCurveMode2，2026-12-08 按用户要求加）：
+               fixed = 用上面的初始长度；curve = 按 lengthCurve 走生命周期内长度。
+             字段名带 2 是为了不和 lengthMode（初始长度的固定/随机）撞车。 */
+          lengthCurveMode2: 'fixed',
+          lengthCurve: [{ t: 0, v: 0 }, { t: 0.15, v: 1 }, { t: 1, v: 1 }],
           lengthCurveMin: 0,
-          lengthCurveMax: 3,
+          lengthCurveMax: 1,
           widthMode: 'fixed',
           width: 20,
           widthMin: 20,
           widthMax: 40,
+          /* 宽度缩放（2026-12-08 按用户要求，原「宽度跟随」）：
+               follow = 跟随粒子的缩放
+               fixed  = 生命期内一直保持初始宽度
+               curve  = 按 widthCurve 走生命周期内宽度 */
           widthScaleMode: 'follow',
-          /* 「固定」模式用的绝对宽度（2026-12-08 按用户要求补）：
-             选固定时不再跟粒子大小走，用这个值。 */
-          widthFixed: 20,
-          /* 宽度曲线（widthScaleMode=curve 时用）：自变量是**生命进度**，
-             乘在宽度上；范围 min~max 是纵轴刻度（和生命曲线同一套约定）。 */
-          widthCurveOn: false,
           widthCurve: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
           widthCurveMin: 0,
           widthCurveMax: 2,
+          /* 形状曲线（profileMode2，2026-12-08 按用户要求加）：
+               自变量是**沿拖尾方向的 u**（0 = 尾端，1 = 首段），控制宽度轮廓。
+               fixed 时用 1（等宽）。 */
+          profileMode2: 'fixed',
           widthProfileOn: false,
           widthProfile: [{ t: 0, v: 1 }, { t: 1, v: 0 }],
           widthProfileMin: 0,
@@ -13607,12 +13615,10 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 透明度曲线的纵轴范围（2026-12-08 跟着图 4 的「范围」那一行加） */
           opacityCurveMin: 0,
           opacityCurveMax: 1,
-          opacityCurveOn: false,
           opacityCurve: [{ t: 0, v: 0 }, { t: 0.1, v: 1 }, { t: 0.9, v: 1 }, { t: 1, v: 0 }],
           /* 颜色：固定色 / 曲线（2026-12-08 按用户要求把「渐变」改叫「曲线」） */
           colorMode: 'fixed',
           color: '#ffffff',
-          colorCurveOn: true,
           colorKeys: [{ t: 0, color: '#ffffff' }, { t: 1, color: '#ffffff' }],
           /* 拖尾自己的贴图（2026-12-08 按用户要求新增，可以独立于粒子贴图）：
                texUrl/texName 是选的图，texRotation 是贴图绕自身中心旋转的角度。
@@ -13620,7 +13626,6 @@ window.addEventListener('unhandledrejection', function (event) {
           texUrl: '',
           texName: '',
           texRotation: 0,
-          texId: '',
           rows: 2,
           cols: 5,
           bones: 3
@@ -16579,12 +16584,16 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 长度的随机值在出生时就定好了（p.trailLength），没有就用配置的固定值 */
     var baseLen = (p.trailLength != null) ? p.trailLength
       : ((cfg.lengthMode === 'random') ? (Number(cfg.lengthMin) || 0) : (Number(cfg.length) || 0));
-    /* 长度随生命进度变化的曲线（参考站 lengthTimeline） */
-    if (cfg.lengthCurveOn && cfg.lengthCurve && cfg.lengthCurve.length >= 2) {
-      baseLen *= lerp(
-        Number(cfg.lengthCurveMin) || 0, Number(cfg.lengthCurveMax) || 1,
-        curveAt(cfg.lengthCurve, clamp(p.age / p.life, 0, 1), 'linear')
-      );
+    /* 长度随生命进度变化的曲线（2026-12-08 按用户要求：长度的「曲线」模式）。
+       ⚠️ 判断的是 lengthCurveMode2，不是 lengthMode ——
+       lengthMode 已经被「初始长度」的固定/随机占用了；
+       一开始这里写成 lengthMode，于是切到「曲线」长度毫无反应。 */
+    if (String(cfg.lengthCurveMode2 || 'fixed') === 'curve') {
+      var lcv = trailCurveValue(cfg.lengthCurve, clamp(p.age / p.life, 0, 1));
+      if (lcv != null) {
+        var lk = trailCurveNorm(lcv, cfg.lengthCurveMin, cfg.lengthCurveMax);
+        if (lk != null) baseLen *= lk;
+      }
     }
     /* 时间窗 = 长度 ÷ 速度；速度为 0 时退回「整个生命」——
        粒子不动就没有拖尾可言，退回生命期等于让整条带子收在一点上，不会画出怪东西。 */
@@ -16628,34 +16637,83 @@ window.addEventListener('unhandledrejection', function (event) {
     return { pts: pts, normals: normals, cols: cols, rows: rows };
   }
 
-  /* 拖尾在某一列的宽度（世界单位）。三种「跟谁走」的模式：
-       follow  跟粒子大小走（默认，和参考站一致）
-       fixed   固定宽度
-       curve   按曲线控制（曲线自变量是生命进度，和「长度曲线」同一维度） */
+  /* 拖尾曲线的取值（2026-12-08）。
+     ⚠️ 这里踩过一个坑，记下来：拖尾曲线存的是 **对象 {t, v}**，
+     而通用的 curveAt() 期望的是 **数组 [t, v]**（生命曲线那套）。
+     直接把对象喂给 curveAt，`pts[0][0]` 是 undefined，整条曲线恒等于
+     第一个点的 undefined → 归一化后变成 0 或 NaN ——
+     **表面上「曲线不生效」**，实际上是从没读对过。
+     所以拖尾这里自己求值：先把 {t,v} 归一成排序好的数值对，再线性插值。 */
+  function trailCurveValue(keys, u) {
+    if (!keys || keys.length < 2) return null;
+    var arr = [];
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (!k) continue;
+      var t = Number(k.t);
+      var v = Number(k.v);
+      if (!isFinite(t)) t = 0;
+      if (!isFinite(v)) v = 0;
+      arr.push([clamp(t, 0, 1), v]);
+    }
+    if (arr.length < 2) return null;
+    arr.sort(function (a, b) { return a[0] - b[0]; });
+    var x = clamp(u, 0, 1);
+    if (x <= arr[0][0]) return arr[0][1];
+    for (var j = 1; j < arr.length; j++) {
+      if (x <= arr[j][0]) {
+        var a = arr[j - 1], b = arr[j];
+        var span = b[0] - a[0];
+        if (span <= 1e-6) return b[1];
+        return a[1] + (b[1] - a[1]) * ((x - a[0]) / span);
+      }
+    }
+    return arr[arr.length - 1][1];
+  }
+
+  /* 把「曲线值」按范围归一化回 0~1（曲线点存的是绝对值，范围是纵轴刻度） */
+  function trailCurveNorm(val, lo, hi) {
+    if (val == null) return null;
+    var a = Number(lo), b = Number(hi);
+    if (!isFinite(a)) a = 0;
+    if (!isFinite(b)) b = 1;
+    if (b === a) b = a + 1;
+    if (b < a) { var t = a; a = b; b = t; }
+    return clamp((val - a) / (b - a), 0, 1);
+  }
+
+  /* 拖尾在某一时刻的宽度（世界单位）。「宽度缩放」三种模式（2026-12-08 按用户要求）：
+       follow  跟随：宽度跟着**粒子的缩放**走（base × p.scale）
+       fixed   固定：生命期内**一直保持初始宽度**，不额外弹 UI
+       curve   曲线：按「生命周期内宽度」曲线走（自变量是生命进度 u）
+     曲线用 trailCurveValue 求值（不能喂 curveAt —— 格式不同，见那个函数的说明）。 */
   function trailWidthAt(p, cfg, uAge) {
     var baseW = (p.trailWidth != null) ? p.trailWidth
       : ((cfg.widthMode === 'random') ? (Number(cfg.widthMin) || 0) : (Number(cfg.width) || 0));
     var mode = String(cfg.widthScaleMode || 'follow');
-    /* 固定：用一个绝对值（不再跟粒子大小走）。字段缺省时退回基础宽度，
-       老工程不会因为没这个字段就变成 0 宽。 */
-    if (mode === 'fixed') {
-      var fw = Number(cfg.widthFixed);
-      return isFinite(fw) ? fw : baseW;
+    if (mode === 'fixed') return baseW;          /* 固定 = 保持初始宽度 */
+    if (mode === 'curve') {
+      var cv = trailCurveValue(cfg.widthCurve, clamp(uAge, 0, 1));
+      if (cv == null) return baseW;
+      /* 曲线点存绝对值，按范围归一化回 0~1，再乘基础宽度 */
+      var k = trailCurveNorm(cv, cfg.widthCurveMin, cfg.widthCurveMax);
+      if (k == null) k = 1;
+      return baseW * k;
     }
-    if (mode === 'curve' && cfg.widthCurve && cfg.widthCurve.length >= 2) {
-      var cv = curveAt(cfg.widthCurve, clamp(uAge, 0, 1), 'linear');
-      return baseW * lerp(Number(cfg.widthCurveMin) || 0, Number(cfg.widthCurveMax) || 1, cv);
-    }
-    /* follow：跟着粒子当前缩放走 */
+    /* follow：跟随粒子的缩放 */
     var pScale = Number(p.scale) || 1;
     return baseW * pScale;
   }
 
-  /* 沿拖尾方向的宽度轮廓倍率（头粗尾细），自变量是 u（0=尾 1=头） */
+  /* 沿拖尾方向的宽度轮廓倍率（形状曲线），自变量是 u（0=尾端 1=首段） */
   function trailWidthProfile(cfg, u) {
-    if (!cfg.widthProfileOn || !cfg.widthProfile || cfg.widthProfile.length < 2) return 1;
-    var v = curveAt(cfg.widthProfile, clamp(u, 0, 1), 'linear');
-    return lerp(Number(cfg.widthProfileMin) || 0, Number(cfg.widthProfileMax) || 1, v);
+    /* 形状的「固定」= 等宽（倍率 1），不再读曲线（2026-12-08 按用户要求） */
+    if (String(cfg.profileMode2 || 'fixed') !== 'curve') return 1;
+    if (!cfg.widthProfile || cfg.widthProfile.length < 2) return 1;
+    var v = trailCurveValue(cfg.widthProfile, clamp(u, 0, 1));
+    if (v == null) return 1;
+    var k = trailCurveNorm(v, cfg.widthProfileMin, cfg.widthProfileMax);
+    return k == null ? 1 : k;
   }
 
   /* 在画布上画一条拖尾带（2026-12-08）。
@@ -16674,15 +16732,14 @@ window.addEventListener('unhandledrejection', function (event) {
     var a = clamp(lifeValue((s.life || {}).opacity, uAge), 0, 1) * cs.a * ramp;
     var opMode = String(cfg.opacityMode || 'follow');
     if (opMode === 'fixed') a = 1;      /* 固定 = 完全不透明（2026-12-08 按用户要求） */
-    else if (opMode === 'curve' && cfg.opacityCurve && cfg.opacityCurve.length >= 2) {
-      /* 曲线点存的是**绝对值**，按「范围」归一化回 0~1（和生命曲线同一套约定） */
-      var oLo = Number(cfg.opacityCurveMin), oHi = Number(cfg.opacityCurveMax);
-      if (!isFinite(oLo)) oLo = 0;
-      if (!isFinite(oHi)) oHi = 1;
-      if (oHi === oLo) oHi = oLo + 1;
-      if (oHi < oLo) { var ot = oLo; oLo = oHi; oHi = ot; }
-      var ocv = curveAt(cfg.opacityCurve, clamp(uAge, 0, 1), 'linear');
-      a = clamp((ocv - oLo) / (oHi - oLo), 0, 1);
+    else if (opMode === 'curve') {
+      /* 生命周期内透明度（2026-12-08）：曲线点存绝对值，按范围归一化回 0~1。
+         以前这里喂给 curveAt 的是 {t,v} 对象（格式不对），所以「切到曲线没反应」。 */
+      var ocv = trailCurveValue(cfg.opacityCurve, clamp(uAge, 0, 1));
+      if (ocv != null) {
+        var ok2 = trailCurveNorm(ocv, cfg.opacityCurveMin, cfg.opacityCurveMax);
+        a = (ok2 == null) ? a : ok2;
+      }
     }
     if (a <= 0.002) return;
 
@@ -17810,19 +17867,24 @@ window.addEventListener('unhandledrejection', function (event) {
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
     var W = 'modifiers.trail.enabled=true';
     return fCheck('拖尾', 'modifiers.trail.enabled', null, null, { head: true }) +
-      fModeRow('长度', 'modifiers.trail.lengthMode', 'modifiers.trail.lengthMin', 'modifiers.trail.lengthMax', {
-        step: 10, min: 0, fixedPath: 'modifiers.trail.length', when: W, ariaName: '拖尾长度'
+      /* 「长度 / 宽度」→「初始长度 / 初始宽度」（2026-12-08 按用户要求） */
+      fModeRow('初始长度', 'modifiers.trail.lengthMode', 'modifiers.trail.lengthMin', 'modifiers.trail.lengthMax', {
+        step: 10, min: 0, fixedPath: 'modifiers.trail.length', when: W, ariaName: '拖尾初始长度'
       }) +
-      fModeRow('宽度', 'modifiers.trail.widthMode', 'modifiers.trail.widthMin', 'modifiers.trail.widthMax', {
-        step: 1, min: 0, fixedPath: 'modifiers.trail.width', when: W, ariaName: '拖尾宽度'
+      /* 长度的「曲线」模式：按生命周期内长度曲线走 */
+      fCycle('长度', 'modifiers.trail.lengthCurveMode2', [['fixed', '固定'], ['curve', '曲线']], W, true) +
+      fTrailCurveBox('length', '拖尾长度', W + ';modifiers.trail.lengthCurveMode2=curve', 10) +
+      fModeRow('初始宽度', 'modifiers.trail.widthMode', 'modifiers.trail.widthMin', 'modifiers.trail.widthMax', {
+        step: 1, min: 0, fixedPath: 'modifiers.trail.width', when: W, ariaName: '拖尾初始宽度'
       }) +
-      fCycle('宽度跟随', 'modifiers.trail.widthScaleMode', [['follow', '跟随'], ['fixed', '固定'], ['curve', '曲线']], W, true) +
-      fNum('固定宽度', 'modifiers.trail.widthFixed', { step: 1, min: 0, when: W + ';modifiers.trail.widthScaleMode=fixed', ariaName: '拖尾固定宽度' }) +
-      /* 曲线块照生命曲线的样式做（2026-12-08 按用户给的图 4）：
-         范围 + 预设行（预设下拉 / 线性·贝塞尔 / 复制粘贴）+ 曲线画布 + 选中点那一行。
-         选了「曲线」就直接展开，不再套一层开关。 */
+      /* 「宽度跟随」→「宽度缩放」（2026-12-08 按用户要求）：
+           跟随 = 跟着粒子的缩放走
+           固定 = 生命期内一直保持初始宽度（不弹 UI）
+           曲线 = 生命周期内宽度曲线 */
+      fCycle('宽度缩放', 'modifiers.trail.widthScaleMode', [['follow', '跟随'], ['fixed', '固定'], ['curve', '曲线']], W, true) +
       fTrailCurveBox('width', '拖尾宽度', W + ';modifiers.trail.widthScaleMode=curve', 0.1) +
       fCycle('透明度', 'modifiers.trail.opacityMode', [['follow', '跟随'], ['fixed', '固定'], ['curve', '曲线']], W, true) +
+      /* 「固定」不再给输入框：固定就是不透明 1 */
       fTrailCurveBox('opacity', '拖尾透明度', W + ';modifiers.trail.opacityMode=curve', 0.05) +
       fCycle('颜色', 'modifiers.trail.colorMode', [['fixed', '固定'], ['curve', '曲线']], W, true) +
       /* 固定色：不写「拖尾颜色」这行文字，取色器与其它输入框同列右对齐 */
@@ -17832,6 +17894,9 @@ window.addEventListener('unhandledrejection', function (event) {
           escapeHtml(tr.color || '#ffffff') + '" aria-label="拖尾颜色"></span>' +
       '</div>' +
       fTrailCurveBox('color', '拖尾颜色', W + ';modifiers.trail.colorMode=curve', 0.05) +
+      /* 形状曲线（2026-12-08 按用户要求新增）：控制「拖尾首段 → 尾端」的宽度轮廓 */
+      fCycle('形状', 'modifiers.trail.profileMode2', [['fixed', '固定'], ['curve', '曲线']], W, true) +
+      fTrailCurveBox('shape', '拖尾形状', W + ';modifiers.trail.profileMode2=curve', 0.1) +
       fTrailImageRow(tr) +
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
@@ -17873,16 +17938,18 @@ window.addEventListener('unhandledrejection', function (event) {
        第 n/m 点  [t]  [v]  ✕
      颜色通道的点是「色标」，它的 v 那一格换成取色器。 */
   function fTrailCurveBox(ch, title, when, step) {
-    var isColor = (ch === 'color');
+    var spec = TRAIL_CURVE_CH[ch] || {};
+    var isColor = !!spec.isColor;
+    /* 范围字段按通道表取（length / shape 是新加的两条，别再写死成 width/opacity） */
+    var minPath = spec.min ? 'modifiers.trail.' + spec.min : '';
+    var maxPath = spec.max ? 'modifiers.trail.' + spec.max : '';
     return '<div class="pt-life pt-trail-curve-box" data-trail-box="' + ch + '" data-when="' + when + '">' +
       /* 范围（颜色通道不需要） */
       (isColor ? '' :
         '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
-        '<input class="pt-num" type="number" step="' + step + '" data-path="modifiers.trail.' +
-          (ch === 'width' ? 'widthCurveMin' : 'opacityCurveMin') + '" data-kind="num" aria-label="' + title + '范围下限">' +
+        '<input class="pt-num" type="number" step="' + step + '" data-path="' + minPath + '" data-kind="num" aria-label="' + title + '范围下限">' +
         '<span class="pt-life-dash">-</span>' +
-        '<input class="pt-num" type="number" step="' + step + '" data-path="modifiers.trail.' +
-          (ch === 'width' ? 'widthCurveMax' : 'opacityCurveMax') + '" data-kind="num" aria-label="' + title + '范围上限">' +
+        '<input class="pt-num" type="number" step="' + step + '" data-path="' + maxPath + '" data-kind="num" aria-label="' + title + '范围上限">' +
         '<button class="pt-life-reset" type="button" data-trail-curve-reset="' + ch + '">&#8635;</button></div>') +
       /* 预设行：颜色通道只有复制 / 粘贴 */
       '<div class="pt-life-preset-row"><span class="pt-life-range-label">预设</span>' +
@@ -18341,10 +18408,16 @@ window.addEventListener('unhandledrejection', function (event) {
      和生命曲线那套（life.*）是**两条独立的路**：拖尾曲线的点只存 {t, v}，
      不需要生命曲线那套「范围重算 / 预设 / 复制粘贴 / 双曲线」，
      所以这里自己画一份精简的：网格 + 折线 + 圆点。 */
+  /* 拖尾曲线通道表（2026-12-08）：
+       width / opacity / length 的自变量是**生命进度**；
+       shape 的自变量是**沿拖尾方向的 u**（0=尾端，1=首段），控制宽度轮廓；
+       color 画的是色标渐变色条。 */
   var TRAIL_CURVE_CH = {
-    width: { keys: 'widthCurve', min: 'widthCurveMin', max: 'widthCurveMax', on: 'widthCurveOn' },
-    opacity: { keys: 'opacityCurve', min: null, max: null, on: 'opacityCurveOn', fixedRange: [0, 1] },
-    color: { keys: 'colorKeys', min: null, max: null, on: 'colorCurveOn', isColor: true }
+    width: { keys: 'widthCurve', min: 'widthCurveMin', max: 'widthCurveMax', path: 'widthCurve' },
+    opacity: { keys: 'opacityCurve', min: 'opacityCurveMin', max: 'opacityCurveMax', path: 'opacityCurve' },
+    length: { keys: 'lengthCurve', min: 'lengthCurveMin', max: 'lengthCurveMax', path: 'lengthCurve' },
+    shape: { keys: 'widthProfile', min: 'widthProfileMin', max: 'widthProfileMax', path: 'widthProfile' },
+    color: { keys: 'colorKeys', min: null, max: null, isColor: true, path: 'colorKeys' }
   };
 
   /* 取某个通道的曲线点数组（颜色通道存的是 {t, color}，这里返回 {t,v} 便于画） */
@@ -19520,12 +19593,15 @@ window.addEventListener('unhandledrejection', function (event) {
      还在，负责速度 / 大小 / 旋转 / 不透明度四条曲线之间的互搬。 */
 
   /* 拖尾曲线：选中了哪个点（每个通道各记一个下标） */
-  var trailPtSel = { width: 0, opacity: 0, color: 0 };
+  var trailPtSel = { width: 0, opacity: 0, length: 0, shape: 0, color: 0 };
   var trailCurveClip = null;
+  /* 统一查 TRAIL_CURVE_CH，别再写一份 if-else（加通道时最容易漏掉这里） */
   function trailCurveSpecOf(ch) {
-    if (ch === 'width') return { arr: 'widthCurve', min: 'widthCurveMin', max: 'widthCurveMax' };
-    if (ch === 'opacity') return { arr: 'opacityCurve', min: 'opacityCurveMin', max: 'opacityCurveMax' };
-    return { arr: 'colorKeys', min: null, max: null };
+    var spec = TRAIL_CURVE_CH[ch] || TRAIL_CURVE_CH.color;
+    return { arr: spec.keys, min: spec.min, max: spec.max, isColor: !!spec.isColor };
+  }
+  function trailCurveChannels() {
+    return ['length', 'width', 'opacity', 'shape', 'color'];
   }
   function trailCurveArr(ch) {
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
@@ -19559,7 +19635,7 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function syncTrailCurveBoxes() {
     if (!dom.right) return;
-    ['width', 'opacity', 'color'].forEach(function (ch) {
+    trailCurveChannels().forEach(function (ch) {
       syncTrailPtRow(ch);
       var seg = dom.right.querySelector('[data-trail-curve-interp="' + ch + '"]');
       if (seg) {
@@ -19689,22 +19765,24 @@ window.addEventListener('unhandledrejection', function (event) {
     var lo = Number(tr[spec.min]), hi = Number(tr[spec.max]);
     if (!isFinite(lo)) lo = 0;
     if (!isFinite(hi)) hi = ch === 'width' ? 2 : 1;
-    /* 预设按「范围」换算成绝对值的两个端点 */
+    /* 预设按「范围」换算成绝对值。ease 用三点做出「先快后慢」的弯。 */
+    var mid = hi + (lo - hi) * 0.15;      /* 前 15% 就走到八成，后面慢慢收 */
     var shapes = {
       'linear-up': [[0, lo], [1, hi]],
       'linear-down': [[0, hi], [1, lo]],
-      'ease': [[0, lo], [1, hi]]
+      'ease': [[0, lo], [0.15, mid], [1, hi]]
     };
     var shape = shapes[name];
     if (!shape) return;
     arr.length = 0;
     if (ch === 'color') {
       /* 颜色通道的预设只动位置，不动颜色（颜色是色标自己的事） */
-      arr.push({ t: 0, color: (arr[0] && arr[0].color) || '#ffffff' });
+      arr.push({ t: 0, color: '#ffffff' });
       arr.push({ t: 1, color: '#ffffff' });
     } else {
-      arr.push({ t: shape[0][0], v: shape[0][1] });
-      arr.push({ t: shape[1][0], v: shape[1][1] });
+      for (var si = 0; si < shape.length; si++) {
+        arr.push({ t: shape[si][0], v: shape[si][1] });
+      }
     }
     trailPtSel[ch] = 0;
   }
@@ -26275,7 +26353,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.76',
+    version: '1.77',
     enter: enter,
     leave: leave,
     getState: function () {
