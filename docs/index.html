@@ -2972,7 +2972,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.71</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.72</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3100,7 +3100,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.71</span>
+          <span class="version">v1.72</span>
         </div>
       </div>
     </aside>
@@ -13495,6 +13495,11 @@ window.addEventListener('unhandledrejection', function (event) {
            字段：
              spinDir     1 = 逆时针（默认）/ -1 = 顺时针
              spinSpeed   旋转线速度（世界单位 / 秒）—— 半径越大角速度越小，保持线速度恒定
+             spinSpeedMode / spinSpeedMin / spinSpeedMax
+                         旋转速度的「固定 / 随机」三件套（2026-12-08 按用户要求加）：
+                         fixed 读 spinSpeed，random 每颗粒子在 [Min, Max] 之间取一个
+                         （默认 150~300）。随机系数沿用 p.gravRand，不额外抽随机数
+                         —— 和重力 / 风 / 噪波同一套做法，首尾循环预热才对得上。
              spreadSpeed 半径变化速度（世界单位 / 秒），只有「运动」模式用；
                          **正 = 向外扩散，负 = 向内吸**（内吸收到 0 停住）；0 = 退回静止
              x / y       漩涡中心（相对系统 position 的**局部**偏移）
@@ -13508,6 +13513,10 @@ window.addEventListener('unhandledrejection', function (event) {
           mode: 'spread',
           spinDir: 1,
           spinSpeed: 300,
+          /* 旋转速度的固定 / 随机（2026-12-08 按用户要求）：随机默认 150~300。 */
+          spinSpeedMode: 'fixed',
+          spinSpeedMin: 150,
+          spinSpeedMax: 300,
           spreadSpeed: 120,
           x: 0,
           y: 0,
@@ -13965,6 +13974,9 @@ window.addEventListener('unhandledrejection', function (event) {
          会从「当前位置」重新起算角度，接缝处会跳一下。 */
       swA: p.swA, swR: p.swR,
       swOx: p.swOx, swOy: p.swOy,
+      /* 阻力对漩涡的累积阻尼指数（2026-12-08）：不克隆的话首尾循环预热出来的
+         粒子会从「没被阻力衰减」重新起算，接缝处转速会跳一格。 */
+      swDamp: p.swDamp,
       isx: p.isx, isy: p.isy,
       /* 漩涡的累积角度（2026-12-08）：不克隆的话首尾循环预热出来的粒子
          会从角度 0 重新开始转，接缝处会跳一下。 */
@@ -14505,6 +14517,8 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 漩涡下「额外力」的偏移（2026-12-08）：重力 / 风 / 力场 / 噪波的位移
          叠在极坐标位置上，不然它们会全部失效。 */
       swOx: 0, swOy: 0,
+      /* 阻力对漩涡生效用的累积阻尼指数（2026-12-08），出生时从 0 起算。 */
+      swDamp: 0,
       /* 出生时的速度分量（2026-12-08）：漩涡要用它把「初始速度」从
          p.vx/p.vy 里扣掉 —— 极坐标下转速由 spinSpeed 决定，速度不该再推动位置。 */
       isx: Math.cos(a) * speed,
@@ -14845,11 +14859,37 @@ window.addEventListener('unhandledrejection', function (event) {
            半径 0 时 cos/sin 不参与定位，粒子正好落在中心。 */
         if (p.swR >= 0) {
           var swDir = (Number(mSwirl.spinDir) === -1) ? -1 : 1;
-          /* 角速度 = 线速度 / 半径：半径越大转得越慢，保证「线速度」恒定好调 */
-          var swSpeed = Math.max(0, Number(mSwirl.spinSpeed) || 0);
+          /* 旋转线速度：固定 / 随机（2026-12-08 按用户要求加）。
+             随机模式每颗粒子一个系数，沿用 p.gravRand，**不额外抽随机数** ——
+             和重力 / 风 / 噪波同一套做法，首尾循环预热与重放才逐帧一致。 */
+          var swSpeed;
+          if (String(mSwirl.spinSpeedMode || 'fixed') === 'random') {
+            var swSMin = Number(mSwirl.spinSpeedMin);
+            var swSMax = Number(mSwirl.spinSpeedMax);
+            if (!isFinite(swSMin)) swSMin = 150;
+            if (!isFinite(swSMax)) swSMax = 300;
+            var swRnd = (p.gravRand == null) ? 0.5 : p.gravRand;
+            swSpeed = swSMin + swRnd * (swSMax - swSMin);
+          } else {
+            swSpeed = Number(mSwirl.spinSpeed) || 0;
+          }
+          swSpeed = Math.max(0, swSpeed);
+          /* 阻力对漩涡生效（2026-12-08 修）：阻力原来是靠 p.vx/p.vy 衰减实现的，
+             而漩涡的位置由极坐标直接算、根本不走速度积分 —— 所以以前开不开阻力
+             对漩涡毫无影响（用户报「阻力对漩涡无效」就是这个）。
+             这里给每颗粒子记一个「已累积的阻尼指数」p.swDamp = ∫k·dt，
+             再用 e^(-p.swDamp) 缩放旋转与扩散速度：
+               · 阻力关着时 p.swDamp 不增长 → 系数恒为 1，行为和以前**完全一样**；
+               · 阻力开着时旋转/扩散都按 e^(-k·t) 衰减，旋涡会慢慢"泄劲"转停。
+             用累积指数而不是每帧乘 dragF，是为了让改阻力强度立刻生效、
+             而且和帧率无关（∫k dt 与步长无关）。 */
+          if (dragOn) {
+            p.swDamp = (Number(p.swDamp) || 0) + Math.max(0, Number(mDrag.strength) || 0) * dt;
+          }
+          var swDecay = dragOn ? Math.exp(-(Number(p.swDamp) || 0)) : 1;
           var swFall = String(mSwirl.falloff || 'linear');
           var swMag = (swFall === 'inverse') ? (1 / Math.max(p.swR, 1)) : 1;
-          p.swA += swDir * (swSpeed * swMag / Math.max(1, p.swR)) * dt;
+          p.swA += swDir * (swSpeed * swDecay * swMag / Math.max(1, p.swR)) * dt;
           /* 「运动」模式：半径按扩散速度变化。
              **正 = 向外扩散，负 = 向内收（内吸漩涡）** —— 2026-12-08 按用户选定方案 A。
              「内吸」特意放在这里，而不是让「旋转速度」的负号兼任：
@@ -14860,7 +14900,7 @@ window.addEventListener('unhandledrejection', function (event) {
              （角度在半径 0 处不影响位置），叠加的额外力照样生效。 */
           if (String(mSwirl.mode || 'rotate') === 'spread') {
             var swSpread = Number(mSwirl.spreadSpeed) || 0;
-            p.swR = Math.max(0, p.swR + swSpread * dt);
+            p.swR = Math.max(0, p.swR + swSpread * swDecay * dt);
           }
           /* 极坐标 → 直角坐标（注意模型 y 朝上，和屏幕无关）。
              再叠加「额外力」的偏移 p.swOx / p.swOy —— 见下面那段说明。 */
@@ -19195,7 +19235,12 @@ window.addEventListener('unhandledrejection', function (event) {
          和「速度」一样的「值 + ▾」开关行：点一下直接换，不用先展开。
          2026-11-02 第十三轮：行末那颗 ▾ 按用户要求去掉，只剩值那一格。 */
       fCycle('混合模式', 'appearance.blend', [['normal', '正常'], ['add', '相加']], '', true) +
-      fModeRow('速度', 'base.speedMode', 'base.speedMin', 'base.speedMax', { step: 1 }) +
+      /* 速度行在「漩涡」开启时置灰、不可选（2026-12-08 按用户要求）：
+         漩涡的位置由极坐标直接决定（半径 + 角度），粒子的初始速度不参与移动，
+         留着可点只会让人以为它还在起作用。offWhen 存的是「什么时候能用」，
+         这里写成「漩涡没开」—— 开了就整行 pt-off + 控件 disabled。
+         值照常显示，方便关掉漩涡之后恢复原样。 */
+      fModeRow('速度', 'base.speedMode', 'base.speedMin', 'base.speedMax', { step: 1, offWhen: 'modifiers.swirl.enabled!=true' }) +
       fModeRow('生命', 'base.lifeMode', 'base.lifeMin', 'base.lifeMax', { step: 0.1, min: 0.02, max: TIMELINE_MAX }) +
       /* 「大小」固定 / 随机各有各的默认值（1 / 0.5~1），固定值走单独的
          base.scale 字段，所以这里要把 fixedPath 指过去。
@@ -19322,7 +19367,11 @@ window.addEventListener('unhandledrejection', function (event) {
          另外多两项：旋转方向、扩散速度（仅扩散模式）。 */
       fCheck('漩涡', 'modifiers.swirl.enabled', null, null, { head: true }) +
       fCycle('漩涡模式', 'modifiers.swirl.mode', [['rotate', '静止'], ['spread', '运动']], 'modifiers.swirl.enabled=true', true) +
-      fNum('旋转速度', 'modifiers.swirl.spinSpeed', { step: 10, min: 0, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡旋转速度' }) +
+      /* 旋转速度：固定 / 随机（2026-12-08 按用户要求加，随机默认 150~300）。
+         用和重力 / 风同一套「值 + ▾ 切固定随机」的控件。 */
+      fModeRow('旋转速度', 'modifiers.swirl.spinSpeedMode', 'modifiers.swirl.spinSpeedMin', 'modifiers.swirl.spinSpeedMax', {
+        step: 10, fixedPath: 'modifiers.swirl.spinSpeed', when: 'modifiers.swirl.enabled=true', ariaName: '漩涡旋转速度'
+      }) +
       fCycle('旋转方向', 'modifiers.swirl.spinDir', [['1', '逆时针'], ['-1', '顺时针']], 'modifiers.swirl.enabled=true', true) +
       /* 扩散速度支持负数（2026-12-08 按用户选定的方案 A）：
          正 = 向外扩散（运动）、负 = 向内收（内吸漩涡）。
@@ -24874,7 +24923,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.71',
+    version: '1.72',
     enter: enter,
     leave: leave,
     getState: function () {
