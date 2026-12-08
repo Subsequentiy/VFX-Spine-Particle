@@ -2972,7 +2972,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.74</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.75</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3100,7 +3100,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.74</span>
+          <span class="version">v1.75</span>
         </div>
       </div>
     </aside>
@@ -3527,6 +3527,8 @@ body.particle-active .sidebar { display: none !important; }
   <!-- 噪波「贴图力场」专用（2026-12-07）：单独一个 input，绝不能和粒子贴图 /
        背景图那两个混用，否则选来的灰度图会被当成一张粒子贴图参与抽样。 -->
   <input type="file" id="pt-field-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" hidden>
+  <!-- 拖尾专用贴图（2026-12-08）：单独一个 input，和力场贴图互不干扰 -->
+  <input type="file" id="pt-trail-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" hidden>
   <input type="file" id="pt-project-input" accept=".json,application/json" hidden>
   <!-- 录制进度（2026-11-13）：录几十上百帧要几秒，没有进度条会以为卡死。
        和序列帧导出那个 overlay 分开，因为那个带「取消」，语义不一样。 -->
@@ -13578,6 +13580,11 @@ window.addEventListener('unhandledrejection', function (event) {
           widthMin: 20,
           widthMax: 40,
           widthScaleMode: 'follow',
+          /* 「固定」模式用的绝对宽度（2026-12-08 按用户要求补）：
+             选固定时不再跟粒子大小走，用这个值。 */
+          widthFixed: 20,
+          /* 宽度曲线（widthScaleMode=curve 时用）：自变量是**生命进度**，
+             乘在宽度上；范围 min~max 是纵轴刻度（和生命曲线同一套约定）。 */
           widthCurveOn: false,
           widthCurve: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
           widthCurveMin: 0,
@@ -13590,13 +13597,21 @@ window.addEventListener('unhandledrejection', function (event) {
           opacity: 1,
           opacityCurveOn: false,
           opacityCurve: [{ t: 0, v: 0 }, { t: 0.1, v: 1 }, { t: 0.9, v: 1 }, { t: 1, v: 0 }],
+          /* 颜色：固定色 / 曲线（2026-12-08 按用户要求把「渐变」改叫「曲线」） */
           colorMode: 'fixed',
           color: '#ffffff',
+          colorCurveOn: true,
           colorKeys: [{ t: 0, color: '#ffffff' }, { t: 1, color: '#ffffff' }],
+          /* 拖尾自己的贴图（2026-12-08 按用户要求新增，可以独立于粒子贴图）：
+               texUrl/texName 是选的图，texRotation 是贴图绕自身中心旋转的角度。
+               空 = 用粒子的贴图。 */
+          texUrl: '',
+          texName: '',
+          texRotation: 0,
+          texId: '',
           rows: 2,
           cols: 5,
-          bones: 3,
-          texId: ''
+          bones: 3
         },
         /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
            让发射器沿一条轨道移动，出生位置随之改变 —— 拖尾、卷曲、绕圈的
@@ -16609,8 +16624,13 @@ window.addEventListener('unhandledrejection', function (event) {
     var baseW = (p.trailWidth != null) ? p.trailWidth
       : ((cfg.widthMode === 'random') ? (Number(cfg.widthMin) || 0) : (Number(cfg.width) || 0));
     var mode = String(cfg.widthScaleMode || 'follow');
-    if (mode === 'fixed') return baseW;
-    if (mode === 'curve' && cfg.widthCurveOn && cfg.widthCurve && cfg.widthCurve.length >= 2) {
+    /* 固定：用一个绝对值（不再跟粒子大小走）。字段缺省时退回基础宽度，
+       老工程不会因为没这个字段就变成 0 宽。 */
+    if (mode === 'fixed') {
+      var fw = Number(cfg.widthFixed);
+      return isFinite(fw) ? fw : baseW;
+    }
+    if (mode === 'curve' && cfg.widthCurve && cfg.widthCurve.length >= 2) {
       var cv = curveAt(cfg.widthCurve, clamp(uAge, 0, 1), 'linear');
       return baseW * lerp(Number(cfg.widthCurveMin) || 0, Number(cfg.widthCurveMax) || 1, cv);
     }
@@ -16642,14 +16662,14 @@ window.addEventListener('unhandledrejection', function (event) {
     var a = clamp(lifeValue((s.life || {}).opacity, uAge), 0, 1) * cs.a * ramp;
     var opMode = String(cfg.opacityMode || 'follow');
     if (opMode === 'fixed') a = clamp(Number(cfg.opacity), 0, 1);
-    else if (opMode === 'curve' && cfg.opacityCurveOn && cfg.opacityCurve && cfg.opacityCurve.length >= 2) {
+    else if (opMode === 'curve' && cfg.opacityCurve && cfg.opacityCurve.length >= 2) {
       a = clamp(curveAt(cfg.opacityCurve, clamp(uAge, 0, 1), 'linear'), 0, 1);
     }
     if (a <= 0.002) return;
 
-    /* 颜色：固定色 / 沿生命进度渐变 */
+    /* 颜色：固定色 / 曲线（沿生命进度取色，2026-12-08 把「渐变」改叫「曲线」） */
     var col = cs.c;
-    if (String(cfg.colorMode || 'fixed') === 'gradient' && cfg.colorKeys && cfg.colorKeys.length) {
+    if (String(cfg.colorMode || 'fixed') === 'curve' && cfg.colorKeys && cfg.colorKeys.length) {
       col = trailGradientColor(cfg.colorKeys, clamp(uAge, 0, 1));
     } else if (cfg.color) {
       col = cfg.color;
@@ -16661,30 +16681,78 @@ window.addEventListener('unhandledrejection', function (event) {
       return [cx + wq[0] * zoom, cy - wq[1] * zoom];
     }
 
+    /* 拖尾贴图（2026-12-08 按用户要求）：选了就用它铺，没选就用纯色。
+       旋转 = 贴图绕自身中心转（和参考站的 trailRotation 一个意思），
+       做法是把三角形内缩一点再贴图，避免相邻格之间出现接缝里的透明缝。 */
+    var timg = cfg.texUrl ? trailTexImage(cfg.texUrl) : null;
+    var trot = rad(Number(cfg.texRotation) || 0);
+
     ctx.save();
     ctx.globalAlpha = a;
     ctx.fillStyle = col;
-    /* 逐列画四边形：每一格单独填充，于是能按列做宽度轮廓 */
     for (var c = 0; c < cols; c++) {
       var u0 = c / cols, u1 = (c + 1) / cols;
       var w0 = w * trailWidthProfile(cfg, u0) * 0.5;
       var w1 = w * trailWidthProfile(cfg, u1) * 0.5;
       var p0 = geo.pts[c], p1 = geo.pts[c + 1];
       var n0 = geo.normals[c], n1 = geo.normals[c + 1];
-      /* 四角（局部坐标）：上边 + 下边 */
+      /* 四角（屏幕坐标）：上边 + 下边 */
       var a0 = toScreen(p0.x + n0.x * w0, p0.y + n0.y * w0);
       var b0 = toScreen(p0.x - n0.x * w0, p0.y - n0.y * w0);
       var a1 = toScreen(p1.x + n1.x * w1, p1.y + n1.y * w1);
       var b1 = toScreen(p1.x - n1.x * w1, p1.y - n1.y * w1);
-      ctx.beginPath();
-      ctx.moveTo(a0[0], a0[1]);
-      ctx.lineTo(a1[0], a1[1]);
-      ctx.lineTo(b1[0], b1[1]);
-      ctx.lineTo(b0[0], b0[1]);
-      ctx.closePath();
-      ctx.fill();
+      if (timg) {
+        /* 贴图模式：把这一格当作一个四边形来贴。
+           用仿射变换把「单位方块」映射到这一格的四角：
+             原点 a0（左上）→ 上边向量 = a1 - a0，左边向量 = b0 - a0。
+           贴图的 UV 就是整张图铺满这一格（每一格都完整显示一次贴图 ——
+           和参考站的 `uv = (c/cols, r/rows)` 一致：整条带子只贴一张图）。 */
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(a0[0], a0[1]);
+        ctx.lineTo(a1[0], a1[1]);
+        ctx.lineTo(b1[0], b1[1]);
+        ctx.lineTo(b0[0], b0[1]);
+        ctx.closePath();
+        ctx.clip();
+        /* 这一格的中心与两条边向量，用来做仿射映射 */
+        var ex = a1[0] - a0[0], ey = a1[1] - a0[1];
+        var fx = b0[0] - a0[0], fy = b0[1] - a0[1];
+        ctx.transform(ex, ey, fx, fy, a0[0], a0[1]);
+        /* 贴图绕自身中心旋转：先平移到中心、转、再移回 */
+        ctx.translate(0.5, 0.5);
+        ctx.rotate(trot);
+        ctx.translate(-0.5, -0.5);
+        ctx.globalAlpha = a;
+        ctx.drawImage(timg, 0, 0, 1, 1);
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(a0[0], a0[1]);
+        ctx.lineTo(a1[0], a1[1]);
+        ctx.lineTo(b1[0], b1[1]);
+        ctx.lineTo(b0[0], b0[1]);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
     ctx.restore();
+  }
+
+  /* 拖尾贴图的解码图缓存（按 url，2026-12-08）：
+     和 fieldPreviewImg 同一套思路 —— 每帧 new Image 会把预览拖垮。 */
+  var trailTexCache = Object.create(null);
+  function trailTexImage(url) {
+    if (!url) return null;
+    var hit = trailTexCache[url];
+    if (hit) return hit.ok ? hit.img : null;
+    var rec = { ok: false, img: null };
+    trailTexCache[url] = rec;
+    var img = new Image();
+    img.onload = function () { rec.img = img; rec.ok = true; draw(); };
+    img.onerror = function () { rec.ok = false; };
+    img.src = url;
+    return null;
   }
 
   /* 渐变颜色采样：给定色标 [{t, color}]，取 t 处的颜色（线性插值，返回 #rrggbb） */
@@ -17704,6 +17772,86 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
+  /* 拖尾那一整块（2026-12-08 按用户要求做的一组调整）：
+       · 长度 / 宽度各自可固定或随机
+       · 宽度跟随：跟随 / 固定 / 曲线 —— 选固定给输入框、选曲线给开关 + 范围 + 曲线画布
+       · 透明度：跟随 / 固定 / 曲线（同上）
+       · 颜色：固定（只给取色器、不写标签文字）/ 曲线（色标渐变，带开关）
+       · 拖尾自己的贴图：上传 / 旋转 / 清除
+       · 网格列 / 网格行 / 骨骼
+     曲线画布走 `data-trail-curve="<通道>"`，和生命曲线那套是两条独立的路
+     （拖尾曲线只存 {t,v} 点，不需要生命曲线那套范围重算 / 预设 / 复制粘贴）。 */
+  function fTrailBlock() {
+    var tr = (sys().modifiers && sys().modifiers.trail) || {};
+    var W = 'modifiers.trail.enabled=true';
+    return fCheck('拖尾', 'modifiers.trail.enabled', null, null, { head: true }) +
+      fModeRow('长度', 'modifiers.trail.lengthMode', 'modifiers.trail.lengthMin', 'modifiers.trail.lengthMax', {
+        step: 10, min: 0, fixedPath: 'modifiers.trail.length', when: W, ariaName: '拖尾长度'
+      }) +
+      fModeRow('宽度', 'modifiers.trail.widthMode', 'modifiers.trail.widthMin', 'modifiers.trail.widthMax', {
+        step: 1, min: 0, fixedPath: 'modifiers.trail.width', when: W, ariaName: '拖尾宽度'
+      }) +
+      fCycle('宽度跟随', 'modifiers.trail.widthScaleMode', [['follow', '跟随'], ['fixed', '固定'], ['curve', '曲线']], W, true) +
+      fNum('固定宽度', 'modifiers.trail.widthFixed', { step: 1, min: 0, when: W + ';modifiers.trail.widthScaleMode=fixed', ariaName: '拖尾固定宽度' }) +
+      /* 选了「曲线」就直接把曲线画出来（2026-12-08 按用户要求）：
+         原来还多一个「宽度曲线」开关，默认关着 —— 于是切到「曲线」什么也看不到。
+         模式本身已经说明要用曲线，再套一层开关纯属多余，去掉。 */
+      fTrailRangeRow('拖尾宽度', 'modifiers.trail.widthCurveMin', 'modifiers.trail.widthCurveMax', 0.1, W + ';modifiers.trail.widthScaleMode=curve') +
+      '<canvas class="pt-curve pt-trail-curve" data-trail-curve="width"' +
+        ' data-when="' + W + ';modifiers.trail.widthScaleMode=curve" aria-label="拖尾宽度曲线"></canvas>' +
+      fCycle('透明度', 'modifiers.trail.opacityMode', [['follow', '跟随'], ['fixed', '固定'], ['curve', '曲线']], W, true) +
+      fNum('不透明度', 'modifiers.trail.opacity', { step: 0.05, min: 0, max: 1, when: W + ';modifiers.trail.opacityMode=fixed', ariaName: '拖尾不透明度' }) +
+      '<canvas class="pt-curve pt-trail-curve" data-trail-curve="opacity"' +
+        ' data-when="' + W + ';modifiers.trail.opacityMode=curve" aria-label="拖尾透明度曲线"></canvas>' +
+      fCycle('颜色', 'modifiers.trail.colorMode', [['fixed', '固定'], ['curve', '曲线']], W, true) +
+      /* 固定色：不写「拖尾颜色」这行文字，取色器与其它输入框同列右对齐 */
+      '<div class="pt-field pt-val-field" data-when="' + W + ';modifiers.trail.colorMode=fixed">' +
+        '<span class="pt-label"></span>' +
+        '<span class="pt-inline"><input class="pt-color" type="color" data-path="modifiers.trail.color" value="' +
+          escapeHtml(tr.color || '#ffffff') + '" aria-label="拖尾颜色"></span>' +
+      '</div>' +
+      '<canvas class="pt-curve pt-trail-curve" data-trail-curve="color"' +
+        ' data-when="' + W + ';modifiers.trail.colorMode=curve" aria-label="拖尾颜色曲线"></canvas>' +
+      fTrailImageRow(tr) +
+      fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
+      fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
+      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' });
+  }
+
+  /* 拖尾贴图那一行：缩略图（点了选图）+ 旋转角度 + 清除按钮 */
+  function fTrailImageRow(tr) {
+    var has = !!(tr && tr.texUrl);
+    var thumb = has ? '<img src="' + tr.texUrl + '" alt="">' : '<span class="pt-field-plus">＋</span>';
+    return '<div class="pt-field pt-val-field pt-field-pick-row" data-when="modifiers.trail.enabled=true">' +
+      '<span class="pt-label pt-pick-label">' +
+        '<span class="pt-field-drop" data-trail-pick="1" aria-label="选择拖尾贴图" title="' +
+          escapeHtml(tr && tr.texName ? tr.texName : '选择拖尾贴图') + '">' +
+          '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
+        '</span>' +
+      '</span>' +
+      '<span class="pt-inline">' +
+        '<input class="pt-num" type="number" step="1" data-path="modifiers.trail.texRotation" data-kind="num" aria-label="拖尾贴图旋转">' +
+      '</span>' +
+      '</div>' +
+      '<div class="pt-field pt-val-field" data-when="modifiers.trail.enabled=true">' +
+        '<span class="pt-label"></span>' +
+        '<span class="pt-inline"><button class="pt-field-clear" type="button" data-trail-clear="1"' +
+          (has ? '' : ' disabled') + '>清除贴图</button></span>' +
+      '</div>';
+  }
+
+  /* 「范围」那一行（拖尾曲线用）：两个数字框，不带头部开关（开关由 fCheck 给）。 */
+  function fTrailRangeRow(label, minPath, maxPath, step, when) {
+    return '<div class="pt-field pt-val-field" data-when="' + when + '">' +
+      '<span class="pt-label">' + label + '范围</span>' +
+      '<span class="pt-inline">' +
+        '<input class="pt-num" type="number" step="' + step + '" data-path="' + minPath + '" data-kind="num" aria-label="范围下限">' +
+        '<span class="pt-life-dash">-</span>' +
+        '<input class="pt-num" type="number" step="' + step + '" data-path="' + maxPath + '" data-kind="num" aria-label="范围上限">' +
+      '</span>' +
+      '</div>';
+  }
+
   /* 原来这里还有一个 fText(label, path)（单列整行的文本输入框），只有「系统名称」
      用过它。2026-10-31 第四轮「系统名称」整行删掉之后它就没人调了，函数和
      `.pt-input` 那条 CSS 一起删掉 —— 留着一个不用的控件生成器，下次加字段时
@@ -18123,6 +18271,111 @@ window.addEventListener('unhandledrejection', function (event) {
     }
   }
 
+  /* ===== 拖尾曲线（2026-12-08）=====
+     拖尾的宽度 / 透明度 / 颜色各有一条曲线，画在 canvas 上。
+     和生命曲线那套（life.*）是**两条独立的路**：拖尾曲线的点只存 {t, v}，
+     不需要生命曲线那套「范围重算 / 预设 / 复制粘贴 / 双曲线」，
+     所以这里自己画一份精简的：网格 + 折线 + 圆点。 */
+  var TRAIL_CURVE_CH = {
+    width: { keys: 'widthCurve', min: 'widthCurveMin', max: 'widthCurveMax', on: 'widthCurveOn' },
+    opacity: { keys: 'opacityCurve', min: null, max: null, on: 'opacityCurveOn', fixedRange: [0, 1] },
+    color: { keys: 'colorKeys', min: null, max: null, on: 'colorCurveOn', isColor: true }
+  };
+
+  /* 取某个通道的曲线点数组（颜色通道存的是 {t, color}，这里返回 {t,v} 便于画） */
+  function trailCurvePoints(tr, ch) {
+    var spec = TRAIL_CURVE_CH[ch];
+    if (!spec) return [];
+    var arr = tr[spec.keys];
+    if (!Array.isArray(arr) || !arr.length) return [];
+    if (spec.isColor) {
+      return arr.map(function (k) { return { t: Number(k.t) || 0, v: 0.5 }; });
+    }
+    return arr.map(function (k) { return { t: Number(k.t) || 0, v: Number(k.v) || 0 }; });
+  }
+
+  function trailCurveRange(tr, ch) {
+    var spec = TRAIL_CURVE_CH[ch];
+    if (spec.fixedRange) return spec.fixedRange;
+    var lo = Number(tr[spec.min]), hi = Number(tr[spec.max]);
+    if (!isFinite(lo)) lo = 0;
+    if (!isFinite(hi)) hi = 1;
+    if (hi === lo) hi = lo + 1;
+    if (hi < lo) { var tmp = lo; lo = hi; hi = tmp; }
+    return [lo, hi];
+  }
+
+  /* 画一块拖尾曲线画布 */
+  function drawTrailCurve(canvas) {
+    var ch = canvas.getAttribute('data-trail-curve');
+    var tr = (sys().modifiers && sys().modifiers.trail) || {};
+    var dpr = canvasMetrics().dpr;
+    var W = canvas.clientWidth || 220, H = canvas.clientHeight || 64;
+    canvas.width = Math.max(1, Math.round(W * dpr));
+    canvas.height = Math.max(1, Math.round(H * dpr));
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    /* 背景 + 网格 */
+    ctx.fillStyle = '#0c0e13';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(255,255,255,.07)';
+    ctx.lineWidth = 1;
+    for (var gx = 1; gx < 4; gx++) {
+      ctx.beginPath(); ctx.moveTo(W * gx / 4, 0); ctx.lineTo(W * gx / 4, H); ctx.stroke();
+    }
+    for (var gy = 1; gy < 2; gy++) {
+      ctx.beginPath(); ctx.moveTo(0, H * gy / 2); ctx.lineTo(W, H * gy / 2); ctx.stroke();
+    }
+    var pts = trailCurvePoints(tr, ch);
+    var spec = TRAIL_CURVE_CH[ch];
+    var rng = trailCurveRange(tr, ch);
+    if (spec.isColor) {
+      /* 颜色通道：画一条渐变色条（而不是折线），直观表示沿途颜色 */
+      var keys = tr.colorKeys || [];
+      if (keys.length) {
+        var grad = ctx.createLinearGradient(0, 0, W, 0);
+        for (var ki = 0; ki < keys.length; ki++) {
+          var kk = keys[ki];
+          grad.addColorStop(clamp(Number(kk.t) || 0, 0, 1), String(kk.color || '#ffffff'));
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, H * 0.25, W, H * 0.5);
+        ctx.strokeStyle = 'rgba(255,255,255,.25)';
+        ctx.strokeRect(0.5, H * 0.25 + 0.5, W - 1, H * 0.5 - 1);
+      }
+      return;
+    }
+    /* 折线 */
+    if (pts.length >= 2) {
+      ctx.strokeStyle = '#a78bfa';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (var pi = 0; pi < pts.length; pi++) {
+        var x = clamp(pts[pi].t, 0, 1) * W;
+        var y = H - ((clamp(pts[pi].v, rng[0], rng[1]) - rng[0]) / (rng[1] - rng[0])) * H;
+        if (pi === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    /* 控制点 */
+    ctx.fillStyle = '#c4b5fd';
+    pts.forEach(function (pp) {
+      var x = clamp(pp.t, 0, 1) * W;
+      var y = H - ((clamp(pp.v, rng[0], rng[1]) - rng[0]) / (rng[1] - rng[0])) * H;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  function drawTrailCanvases() {
+    if (!dom.right) return;
+    Array.prototype.forEach.call(dom.right.querySelectorAll('canvas[data-trail-curve]'), function (cv) {
+      drawTrailCurve(cv);
+    });
+  }
+
   function drawLifeCanvases() {
     if (!dom.right) return;
     Array.prototype.forEach.call(dom.right.querySelectorAll('canvas[data-curve]'), function (canvas) {
@@ -18145,6 +18398,8 @@ window.addEventListener('unhandledrejection', function (event) {
     syncInterpButtons();
     syncCurveTools();
     syncAllLifePoints();
+    /* 拖尾曲线也走这个公共出口（2026-12-08）：改参数 / 切模式后重画一次 */
+    drawTrailCanvases();
   }
 
   /* 颜色已经不走曲线了（2026-11-03 第二十七轮：渐变 + 色标），所以这里不再有
@@ -19197,6 +19452,109 @@ window.addEventListener('unhandledrejection', function (event) {
      colorClip 就永远空着，留着只会是看不见的死代码。曲线那套 curveClip
      还在，负责速度 / 大小 / 旋转 / 不透明度四条曲线之间的互搬。 */
 
+  /* ===== 拖尾曲线的交互（2026-12-08）=====
+     拖点：改 {t, v}；双击空白：加一个点；双击点：删掉（至少留 2 个）。
+     颜色通道的曲线画的是渐变色条，点没有「纵坐标」可拖，所以只允许横向移动，
+     双击增删色标。 */
+  var trailCurveDrag = null;
+
+  function trailCurveHit(canvas, event, ch, tr) {
+    var rect = canvas.getBoundingClientRect();
+    var pts = trailCurvePoints(tr, ch);
+    var spec = TRAIL_CURVE_CH[ch];
+    var rng = trailCurveRange(tr, ch);
+    var H = rect.height || 1;
+    var best = -1, bestD = 1e9;
+    for (var i = 0; i < pts.length; i++) {
+      var x = clamp(pts[i].t, 0, 1) * rect.width;
+      var y = spec.isColor ? H / 2
+        : H - ((clamp(pts[i].v, rng[0], rng[1]) - rng[0]) / (rng[1] - rng[0])) * H;
+      var d = Math.hypot(event.clientX - rect.left - x, event.clientY - rect.top - y);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return { idx: bestD <= 9 ? best : -1, rect: rect, rng: rng };
+  }
+
+  function trailCurveSetPoint(tr, ch, idx, t, v) {
+    var spec = TRAIL_CURVE_CH[ch];
+    var arr = tr[spec.keys];
+    if (!arr || !arr[idx]) return;
+    arr[idx].t = clamp(t, 0, 1);
+    if (!spec.isColor) arr[idx].v = v;
+  }
+
+  function onTrailCurvePointerDown(event) {
+    var canvas = event.currentTarget;
+    var ch = canvas.getAttribute('data-trail-curve');
+    var tr = (sys().modifiers && sys().modifiers.trail) || {};
+    var hit = trailCurveHit(canvas, event, ch, tr);
+    if (hit.idx < 0) return;                 /* 没点到点：交给双击加 / 什么也不做 */
+    trailCurveDrag = { ch: ch, idx: hit.idx, canvas: canvas, rng: hit.rng };
+    if (canvas.setPointerCapture) { try { canvas.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ } }
+    event.preventDefault();
+  }
+
+  function onTrailCurvePointerMove(event) {
+    if (!trailCurveDrag) return;
+    var d = trailCurveDrag;
+    var canvas = d.canvas;
+    var rect = canvas.getBoundingClientRect();
+    var tr = (sys().modifiers && sys().modifiers.trail) || {};
+    var t = clamp((event.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+    var v = 1;
+    if (!TRAIL_CURVE_CH[d.ch].isColor) {
+      var frac = 1 - clamp((event.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+      v = d.rng[0] + frac * (d.rng[1] - d.rng[0]);
+    }
+    /* 排序不能再拖时乱序：把点按 t 重排，同时跟上被拖的那个点的下标 */
+    var spec = TRAIL_CURVE_CH[d.ch];
+    var arr = tr[spec.keys];
+    trailCurveSetPoint(tr, d.ch, d.idx, t, v);
+    var moved = arr[d.idx];
+    arr.sort(function (a, b) { return (Number(a.t) || 0) - (Number(b.t) || 0); });
+    d.idx = arr.indexOf(moved);
+    drawTrailCurve(canvas);
+    scheduleResim();
+    draw();
+  }
+
+  function onTrailCurvePointerUp(event) {
+    if (!trailCurveDrag) return;
+    var canvas = trailCurveDrag.canvas;
+    if (canvas.releasePointerCapture) { try { canvas.releasePointerCapture(event.pointerId); } catch (e) { /* ignore */ } }
+    trailCurveDrag = null;
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
+  function onTrailCurveDblClick(event) {
+    var canvas = event.currentTarget;
+    var ch = canvas.getAttribute('data-trail-curve');
+    var tr = (sys().modifiers && sys().modifiers.trail) || {};
+    var spec = TRAIL_CURVE_CH[ch];
+    var hit = trailCurveHit(canvas, event, ch, tr);
+    var arr = tr[spec.keys] || [];
+    if (hit.idx >= 0) {
+      /* 至少留两个点，否则曲线不成形 */
+      if (arr.length <= 2) return;
+      arr.splice(hit.idx, 1);
+    } else {
+      var t = clamp((event.clientX - hit.rect.left) / Math.max(1, hit.rect.width), 0, 1);
+      if (spec.isColor) {
+        arr.push({ t: t, color: '#ffffff' });
+      } else {
+        var frac = 1 - clamp((event.clientY - hit.rect.top) / Math.max(1, hit.rect.height), 0, 1);
+        arr.push({ t: t, v: hit.rng[0] + frac * (hit.rng[1] - hit.rng[0]) });
+      }
+      arr.sort(function (a, b) { return (Number(a.t) || 0) - (Number(b.t) || 0); });
+    }
+    tr[spec.keys] = arr;
+    drawTrailCurve(canvas);
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    event.preventDefault();
+  }
+
   function bindLifeEditors() {
     Array.prototype.forEach.call(dom.right.querySelectorAll('canvas[data-curve]'), function (cv) {
       cv.addEventListener('pointerdown', onLifePointerDown);
@@ -19204,6 +19562,14 @@ window.addEventListener('unhandledrejection', function (event) {
       cv.addEventListener('pointerup', onLifePointerUp);
       cv.addEventListener('pointercancel', onLifePointerUp);
       cv.addEventListener('dblclick', onLifeDblClick);
+    });
+    /* 拖尾曲线（2026-12-08）：自己一套拖拽 / 双击增删 */
+    Array.prototype.forEach.call(dom.right.querySelectorAll('canvas[data-trail-curve]'), function (cv) {
+      cv.addEventListener('pointerdown', onTrailCurvePointerDown);
+      cv.addEventListener('pointermove', onTrailCurvePointerMove);
+      cv.addEventListener('pointerup', onTrailCurvePointerUp);
+      cv.addEventListener('pointercancel', onTrailCurvePointerUp);
+      cv.addEventListener('dblclick', onTrailCurveDblClick);
     });
     var gcv = gradCanvas();
     if (gcv) {
@@ -19718,27 +20084,9 @@ window.addEventListener('unhandledrejection', function (event) {
          逐帧记录粒子位置、回溯一段时间窗连成一条带子。
          参数分组和参考站一致：长度 / 宽度（各自可固定或随机）、
          宽度怎么跟随、透明度、颜色、以及网格分辨率与导出骨骼数。 */
-      fCheck('拖尾', 'modifiers.trail.enabled', null, null, { head: true }) +
-      fModeRow('长度', 'modifiers.trail.lengthMode', 'modifiers.trail.lengthMin', 'modifiers.trail.lengthMax', {
-        step: 10, min: 0, fixedPath: 'modifiers.trail.length', when: 'modifiers.trail.enabled=true', ariaName: '拖尾长度'
-      }) +
-      fModeRow('宽度', 'modifiers.trail.widthMode', 'modifiers.trail.widthMin', 'modifiers.trail.widthMax', {
-        step: 1, min: 0, fixedPath: 'modifiers.trail.width', when: 'modifiers.trail.enabled=true', ariaName: '拖尾宽度'
-      }) +
-      /* 宽度怎么跟随：跟粒子大小 / 固定 / 曲线控制（参考站默认「跟随粒子」） */
-      fCycle('宽度跟随', 'modifiers.trail.widthScaleMode', [['follow', '跟随粒子'], ['fixed', '固定宽度'], ['curve', '曲线控制']], 'modifiers.trail.enabled=true', true) +
-      fCycle('透明度', 'modifiers.trail.opacityMode', [['follow', '跟随粒子'], ['fixed', '固定'], ['curve', '曲线']], 'modifiers.trail.enabled=true', true) +
-      fNum('不透明度', 'modifiers.trail.opacity', { step: 0.05, min: 0, max: 1, when: 'modifiers.trail.enabled=true;modifiers.trail.opacityMode=fixed', ariaName: '拖尾不透明度' }) +
-      fCycle('颜色', 'modifiers.trail.colorMode', [['fixed', '固定'], ['gradient', '渐变']], 'modifiers.trail.enabled=true', true) +
-      /* 固定色：直接一个取色器（和「轨道颜色」同款控件） */
-      '<div class="pt-field" data-when="modifiers.trail.enabled=true;modifiers.trail.colorMode=fixed">' +
-        '<span class="pt-label">拖尾颜色</span>' +
-        '<input class="pt-color" type="color" data-path="modifiers.trail.color" value="#ffffff" aria-label="拖尾颜色">' +
-      '</div>' +
-      /* 网格分辨率：列 = 沿拖尾方向的采样数（越大越平滑），行 = 横向分段 */
-      fNum('采样列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: 'modifiers.trail.enabled=true', ariaName: '拖尾采样列数' }) +
-      fNum('采样行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: 'modifiers.trail.enabled=true', ariaName: '拖尾采样行数' }) +
-      fNum('导出骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: 'modifiers.trail.enabled=true', ariaName: '拖尾导出骨骼数' }) +
+      /* 拖尾整块（2026-12-08）：抽成 fTrailBlock()，这样加 / 清拖尾贴图时
+         可以只刷这一块（refreshTrailBlock），不必重建整个右栏。 */
+      '<div class="pt-trail-block">' + fTrailBlock() + '</div>' +
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
          而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
@@ -21177,6 +21525,51 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 贴图力场的图片上传（2026-12-07）。
      和粒子贴图那条路分开：这里只存一张 url + 文件名，不参与粒子抽取。
      旧图如果是 blob url 就顺手释放，避免反复换图把内存吃满。 */
+  /* 拖尾贴图（2026-12-08 按用户要求新增）：拖尾可以有自己的贴图，独立于粒子贴图。
+     查缓存按 url 走（和 grayFieldFor / fieldPreviewImg 同一套思路），
+     这里只负责存 url / 名字，并在缩略图上预览。 */
+  function setTrailImage(file) {
+    if (!file || !/^image\//.test(file.type)) return;
+    var tr = sys().modifiers.trail;
+    var old = tr.texUrl;
+    var url = URL.createObjectURL(file);
+    tr.texUrl = url;
+    tr.texName = file.name;
+    if (old && old.indexOf('blob:') === 0 && old !== url) {
+      try { URL.revokeObjectURL(old); } catch (e) { /* ignore */ }
+    }
+    refreshTrailBlock();
+    syncControls();
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    status('已载入拖尾贴图「' + file.name + '」', 2200);
+  }
+
+  function clearTrailImage() {
+    var tr = sys().modifiers.trail;
+    var old = tr.texUrl;
+    tr.texUrl = '';
+    tr.texName = '';
+    if (old && old.indexOf('blob:') === 0) {
+      try { URL.revokeObjectURL(old); } catch (e) { /* ignore */ }
+    }
+    refreshTrailBlock();
+    syncControls();
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
+  /* 只重建「拖尾」那一块（和 refreshForceBlock 同理：不整块重建右栏，
+     免得折叠组展开状态 / 滚动位置 / 正在编辑的输入框被打断）。 */
+  function refreshTrailBlock() {
+    var box = dom.right && dom.right.querySelector('.pt-trail-block');
+    if (!box) return false;
+    box.innerHTML = fTrailBlock();
+    return true;
+  }
+
   function setFieldImage(file) {
     if (!file || !/^image\//.test(file.type)) return;
     var nz = sys().modifiers.noise;
@@ -23058,6 +23451,28 @@ window.addEventListener('unhandledrejection', function (event) {
     };
   }
 
+  /* 拖尾自己的贴图 → 贴图信息（2026-12-08）。
+     拖尾贴图不挂在粒子贴图清单里（它是独立的一个 URL），所以不能走 textureInfo。
+     结构和 textureInfo 的返回值对齐，好让 texNamer / 网格附件那套逻辑直接复用。
+     图还没解码出来时返回 null，调用方退回粒子贴图。 */
+  function trailTextureInfo(tr) {
+    var img = tr && tr.texUrl ? trailTexImage(tr.texUrl) : null;
+    if (!img) return null;
+    var w = img.naturalWidth || img.width || 0;
+    var h = img.naturalHeight || img.height || 0;
+    if (!w || !h) return null;
+    var m = Math.max(w, h);
+    return {
+      base: Math.max(1, m),
+      w: w, h: h,
+      name: tr.texName || 'trail',
+      pivotX: 0, pivotY: 0,
+      src: tr.texUrl || '',
+      /* 拖尾贴图绕自身中心旋转的角度（度），导出时写进网格 UV 的旋转变换 */
+      rot: Number(tr.texRotation) || 0
+    };
+  }
+
   /* ------------------------------------------------------------------ */
   /* Spine 导出：一个系统一棵 <名字>_GEN 骨骼树                          */
   /*                                                                    */
@@ -23134,10 +23549,24 @@ window.addEventListener('unhandledrejection', function (event) {
         texIndex[allTex[i]] = textures.length;
         textures.push(info);
       }
+      /* 拖尾自己的贴图（2026-12-08）：要在**收集纹理清单时**就登记进来，
+         否则它的 png 不会被导出（网格附件的 path 指向一个没有 atlas 区域的名字）。
+         图还没解码出来时先跳过，本次导出退回粒子贴图。 */
+      var trailOwnTex = null;
+      var trailCfgForTex = (s.modifiers && s.modifiers.trail) || null;
+      if (trailCfgForTex && trailCfgForTex.enabled) {
+        var ownInfo = trailTextureInfo(trailCfgForTex);
+        if (ownInfo) {
+          trailOwnTex = ownInfo;
+          textures.push(ownInfo);
+        }
+      }
       /* 贴图名由外面统一发（plan.texNamer）：同名但不是同一张图时补 _2、_3，
          同一张图被两个系统引用时拿到的是同一个名字、共用一条 atlas 区域。 */
       var texName = [];
       for (var q = 0; q < textures.length; q++) texName.push(plan.texNamer(textures[q], q));
+      /* 拖尾贴图的名字（登记在上面那一轮里，所以下标就在末尾） */
+      var trailTexName = trailOwnTex ? texName[textures.length - 1] : '';
 
       /* 骨骼树：root 下面是整组粒子的父骨骼 _GEN，粒子骨骼挂在 _GEN 下。
            root
@@ -23455,16 +23884,24 @@ window.addEventListener('unhandledrejection', function (event) {
               tris.push(v0, v2, v1, v1, v2, v3);
             }
           }
-          /* 贴图尺寸：拖尾可以指定自己的贴图，没有就用粒子那张 */
+          /* 贴图：拖尾可以有自己的贴图（2026-12-08），没有就用粒子那张。
+             拖尾贴图的 UV 还要按「旋转」绕中心转一下 —— 和预览一致。 */
           var trailTex = info.tex;
-          var texId = String(tc.texId || '');
-          if (texId) {
-            for (var ti2 = 0; ti2 < s.appearance.images.length; ti2++) {
-              if (s.appearance.images[ti2].id === texId && s.appearance.images[ti2].img) {
-                var ti3 = textureInfo('img:' + texId);
-                if (ti3) trailTex = ti3;
-                break;
-              }
+          var trailRotDeg = Number(tc.texRotation) || 0;
+          var ownTex = trailTextureInfo(tc);
+          if (ownTex) { trailTex = ownTex; trailRotDeg = ownTex.rot; }
+          else if (String(tc.texId || '')) {
+            var ti3 = textureInfo('img:' + String(tc.texId));
+            if (ti3) trailTex = ti3;
+          }          /* UV 旋转：绕 (0.5, 0.5) 转 trailRotDeg 度。网格的 UV 是按
+             「整条带子铺满一张图」算的，转 UV 就等于把贴图绕自己中心转。 */
+          if (Math.abs(trailRotDeg) > 1e-6) {
+            var rrad = rad(trailRotDeg);
+            var rcos = Math.cos(rrad), rsin = Math.sin(rrad);
+            for (var ui = 0; ui < uvs.length; ui += 2) {
+              var uu0 = uvs[ui] - 0.5, vv0 = uvs[ui + 1] - 0.5;
+              uvs[ui] = spineR4(0.5 + uu0 * rcos - vv0 * rsin);
+              uvs[ui + 1] = spineR4(0.5 + uu0 * rsin + vv0 * rcos);
             }
           }
           var mMax = Math.max(1, Math.max(trailTex.w || 1, trailTex.h || 1));
@@ -23473,7 +23910,9 @@ window.addEventListener('unhandledrejection', function (event) {
             /* width / height 是贴图尺寸（Spine 用它算 UV 对应的像素大小） */
             width: spineR4(trailTex.base * ((trailTex.w || mMax) / mMax)),
             height: spineR4(trailTex.base * ((trailTex.h || mMax) / mMax)),
-            path: plan.texNamer(trailTex, 0),
+            /* 拖尾有自己贴图时用已登记的名字（它的 png 在纹理清单里）；
+               否则沿用粒子贴图的名字。 */
+            path: (ownTex && trailTexName) ? trailTexName : plan.texNamer(trailTex, 0),
             uvs: uvs,
             triangles: tris,
             vertices: verts,
@@ -24685,6 +25124,15 @@ window.addEventListener('unhandledrejection', function (event) {
         clearFieldImage();
         return;
       }
+      /* 拖尾贴图：点缩略图选图 / 点「清除贴图」移除（2026-12-08） */
+      if (event.target.closest && event.target.closest('[data-trail-pick]')) {
+        if (dom.trailInput) dom.trailInput.click();
+        return;
+      }
+      if (event.target.closest && event.target.closest('[data-trail-clear]')) {
+        clearTrailImage();
+        return;
+      }
       /* 数量模式的 ▾ 箭头（2026-12-05）：点一下在 固定 ↔ 曲线 之间切。
          位置在输入框行尾，和「速度」「生命」那些行的 ▾ 同一个交互。 */
       if (event.target.closest && event.target.closest('[data-count-mode-toggle]')) {
@@ -24935,6 +25383,14 @@ window.addEventListener('unhandledrejection', function (event) {
         dom.fieldInput.value = '';
       });
     }
+    /* 拖尾贴图用一个**单独的** file input（2026-12-08）：
+       和力场贴图、背景层一样各用各的，混用会串味。 */
+    if (dom.trailInput) {
+      dom.trailInput.addEventListener('change', function () {
+        if (dom.trailInput.files && dom.trailInput.files.length) setTrailImage(dom.trailInput.files[0]);
+        dom.trailInput.value = '';
+      });
+    }
 
     /* 背景图层：单独的 file input，绝不能和粒子贴图那个混用，
        否则底图会被当成一张粒子贴图参与抽取。 */
@@ -25007,6 +25463,7 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.bgClear = $('pt-bg-clear');
     dom.bgInput = $('pt-bg-input');
     dom.fieldInput = $('pt-field-input');
+    dom.trailInput = $('pt-trail-input');
     buildProps();
     buildPanels();
     bindGroupFolds();
@@ -25562,7 +26019,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.74',
+    version: '1.75',
     enter: enter,
     leave: leave,
     getState: function () {
