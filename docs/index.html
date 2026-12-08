@@ -2972,7 +2972,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.69</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.70</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3100,7 +3100,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.69</span>
+          <span class="version">v1.70</span>
         </div>
       </div>
     </aside>
@@ -13502,16 +13502,16 @@ window.addEventListener('unhandledrejection', function (event) {
              falloff     恒定 / 反比（1/d）；「线性」已无半径可依，按恒定处理 */
         swirl: {
           enabled: false,
-          mode: 'rotate',
+          /* 默认「运动」（2026-12-08 按用户要求：默认就是边扩散边旋转）。
+             注意这里用的是 value —— 'spread' 在界面上显示为「运动」。 */
+          mode: 'spread',
           spinDir: 1,
           spinSpeed: 300,
           spreadSpeed: 120,
           x: 0,
           y: 0,
           radius: 0,
-          falloff: 'constant',
-          showArrows: false,
-          arrowDensity: 70
+          falloff: 'constant'
         },
         /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
            让发射器沿一条轨道移动，出生位置随之改变 —— 拖尾、卷曲、绕圈的
@@ -16645,13 +16645,12 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.globalAlpha = 1;
     }
     ctx.restore();
-    if (ms.showArrows) drawFieldArrows(ctx, ms, 'swirl', zoom, sx, sy, radius, infinite, modeCol);
   }
 
-  /* 画方向箭头网格。sx/sy 是场中心的屏幕坐标。
-     kind = 'force'（吸力 / 斥力，径向）或 'swirl'（漩涡，切向 + 可选向外）。
-     两种场共用这一套：格子、衰减、箭头头部都一样，只有**方向**不同 ——
-     这样画出来的箭头和 updateParticles 里真正施加的力始终一致。 */
+  /* 画力场的方向箭头网格。sx/sy 是场中心的屏幕坐标。
+     现在只有**力场**用它（2026-12-08 按用户要求删掉了漩涡的方向可视化）：
+     吸力箭头朝中心、斥力背离中心。方向和衰减与 updateParticles 完全一致，
+     所以画出什么、粒子就真的往哪儿走。 */
   function drawFieldArrows(ctx, cfg, kind, zoom, sx, sy, radius, infinite, modeCol) {
     var dpr = canvasMetrics().dpr;
     /* 格距按**屏幕像素**算（不乘 zoom）：这样不管画布缩放多少，看到的箭头密度都一样。
@@ -16666,11 +16665,6 @@ window.addEventListener('unhandledrejection', function (event) {
     if (nx * ny > 2600) return;                                    /* 上限保护：别画上万个箭头 */
     var headLen = Math.max(5, 9 * dpr);
     var fMode = String(cfg.mode || 'attract');
-    var spin = (Number(cfg.spinDir) === -1) ? -1 : 1;
-    /* 漩涡的「扩散」分量：spread 模式下箭头除了切向还有一段朝外 */
-    var spreadOut = (kind === 'swirl' && fMode === 'spread');
-    var spinW = Math.max(0, Number(cfg.spinSpeed) || 0);
-    var spreadW = Math.max(0, Number(cfg.spreadSpeed) || 0);
     ctx.save();
     ctx.strokeStyle = modeCol;
     ctx.fillStyle = modeCol;
@@ -16691,25 +16685,11 @@ window.addEventListener('unhandledrejection', function (event) {
         else if (falloff === 'inverse') mag = 1 / Math.max(worldD, 1);
         else if (infinite) mag = 1;
         else mag = Math.max(0, 1 - worldD / Math.max(1e-6, radius));
-        /* 单位径向向量（局部坐标：屏幕 y 要翻回来） */
+        /* 单位径向向量（局部坐标：屏幕 y 要翻回来）。
+           力场只有径向两种：吸力朝中心、斥力背离中心。 */
         var wux = dx / d, wuy = -dy / d;
-        var axd, ayd;
-        if (kind === 'swirl') {
-          /* 切向 = 径向转 90°；扩散模式再叠一段向外（这里的「向外」是
-             背离中心，所以用 -wux, -wuy）。权重按速度比例，方向才和实际轨迹一致。 */
-          axd = -wuy * spin;
-          ayd = wux * spin;
-          if (spreadOut && spreadW > 0) {
-            var tw = spinW + spreadW;
-            var kSpin = tw > 0 ? spinW / tw : 1;
-            var kSpr = tw > 0 ? spreadW / tw : 0;
-            axd = axd * kSpin - wux * kSpr;
-            ayd = ayd * kSpin - wuy * kSpr;
-          }
-        } else {
-          var sg = (fMode === 'repel') ? -1 : 1;
-          axd = sg * wux; ayd = sg * wuy;
-        }
+        var sg = (fMode === 'repel') ? -1 : 1;
+        var axd = sg * wux, ayd = sg * wuy;
         var len = gap * 0.85 * Math.min(1, mag);                   /* 箭头长度随力大小变化 */
         if (len < 3) continue;
         var ex = px + axd * len, ey = py - ayd * len;
@@ -19342,8 +19322,8 @@ window.addEventListener('unhandledrejection', function (event) {
         step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心 Y',
         extra: '<button class="pt-pos-reset" type="button" data-swirl-reset="y" aria-label="漩涡中心 Y 归零">&#8635;</button>'
       }) +
-      fCheck('方向可视化', 'modifiers.swirl.showArrows', 'modifiers.swirl.enabled=true') +
-      fNum('箭头间距', 'modifiers.swirl.arrowDensity', { step: 10, min: 12, when: 'modifiers.swirl.enabled=true;modifiers.swirl.showArrows=true', ariaName: '漩涡箭头间距' }) +
+      /* 漩涡的「方向可视化」2026-12-08 按用户要求删掉（连同下面的「箭头间距」）——
+         那一套留在**力场**那边继续用，漩涡这边只保留中心标记。 */
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
          而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
@@ -24875,7 +24855,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.69',
+    version: '1.70',
     enter: enter,
     leave: leave,
     getState: function () {
