@@ -2972,7 +2972,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.70</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.71</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3100,7 +3100,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.70</span>
+          <span class="version">v1.71</span>
         </div>
       </div>
     </aside>
@@ -13495,7 +13495,8 @@ window.addEventListener('unhandledrejection', function (event) {
            字段：
              spinDir     1 = 逆时针（默认）/ -1 = 顺时针
              spinSpeed   旋转线速度（世界单位 / 秒）—— 半径越大角速度越小，保持线速度恒定
-             spreadSpeed 扩散速度（世界单位 / 秒），只有「运动」模式用；0 = 退回静止
+             spreadSpeed 半径变化速度（世界单位 / 秒），只有「运动」模式用；
+                         **正 = 向外扩散，负 = 向内吸**（内吸收到 0 停住）；0 = 退回静止
              x / y       漩涡中心（相对系统 position 的**局部**偏移）
              radius      **已废弃**（2026-12-08 按用户要求删掉了界面上的「半径」）：
                          漩涡恒为无限范围。字段留着只为老工程不缺字段，不参与计算。
@@ -14819,7 +14820,9 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 漩涡（2026-12-08 拆成独立影响器模块）：绕中心旋转位移。
          两种模式（2026-12-08 按用户要求改名）：
            rotate「静止」—— 半径不变，只转角度；
-           spread「运动」—— 角度在转、半径同时按 spreadSpeed 往外长（螺旋扩散）。
+           spread「运动」—— 角度在转、半径按 spreadSpeed 变化：
+                            **正 = 向外扩散，负 = 向内吸**（2026-12-08 方案 A，
+                            内吸时半径收到 0 就停住，不穿过中心）。
          为什么用「直接写位置」而不是切向加速度：切向力会一直沿速度方向做功，
          半径越滚越大（实测 0.8 秒从 200 飞到 450，加阻力也拦不住）。
          参考图那种是「绕圆心转」，所以这里按极坐标推进：角度 + 半径。
@@ -14837,16 +14840,27 @@ window.addEventListener('unhandledrejection', function (event) {
           p.swR = Math.sqrt(sdr * sdr + sdy * sdy);
           p.swA = Math.atan2(sdy, sdr);
         }
-        if (p.swR > 0.5) {
+        /* 半径 0 也要进这一段（2026-12-08）：内吸漩涡吸到中心时 swR 会变成 0，
+           若还要求 swR > 0.5 就会跳过位置更新、粒子卡在上一帧。
+           半径 0 时 cos/sin 不参与定位，粒子正好落在中心。 */
+        if (p.swR >= 0) {
           var swDir = (Number(mSwirl.spinDir) === -1) ? -1 : 1;
           /* 角速度 = 线速度 / 半径：半径越大转得越慢，保证「线速度」恒定好调 */
           var swSpeed = Math.max(0, Number(mSwirl.spinSpeed) || 0);
           var swFall = String(mSwirl.falloff || 'linear');
           var swMag = (swFall === 'inverse') ? (1 / Math.max(p.swR, 1)) : 1;
           p.swA += swDir * (swSpeed * swMag / Math.max(1, p.swR)) * dt;
-          /* 「运动」模式：半径同时往外长 */
+          /* 「运动」模式：半径按扩散速度变化。
+             **正 = 向外扩散，负 = 向内收（内吸漩涡）** —— 2026-12-08 按用户选定方案 A。
+             「内吸」特意放在这里，而不是让「旋转速度」的负号兼任：
+             旋转方向已经有独立的「旋转方向」开关，两处都管方向会打架。
+             半径收到 0 就**停住**（夹在 0），不再穿过中心往另一侧飞出去 ——
+             「吸」应该吸到中心为止，穿心会让观感变成「从对面冒出来」。
+             达到 0 之后内侧的极坐标位置就是中心本身，粒子钉在那儿继续转角度
+             （角度在半径 0 处不影响位置），叠加的额外力照样生效。 */
           if (String(mSwirl.mode || 'rotate') === 'spread') {
-            p.swR += Math.max(0, Number(mSwirl.spreadSpeed) || 0) * dt;
+            var swSpread = Number(mSwirl.spreadSpeed) || 0;
+            p.swR = Math.max(0, p.swR + swSpread * dt);
           }
           /* 极坐标 → 直角坐标（注意模型 y 朝上，和屏幕无关）。
              再叠加「额外力」的偏移 p.swOx / p.swOy —— 见下面那段说明。 */
@@ -19310,7 +19324,12 @@ window.addEventListener('unhandledrejection', function (event) {
       fCycle('漩涡模式', 'modifiers.swirl.mode', [['rotate', '静止'], ['spread', '运动']], 'modifiers.swirl.enabled=true', true) +
       fNum('旋转速度', 'modifiers.swirl.spinSpeed', { step: 10, min: 0, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡旋转速度' }) +
       fCycle('旋转方向', 'modifiers.swirl.spinDir', [['1', '逆时针'], ['-1', '顺时针']], 'modifiers.swirl.enabled=true', true) +
-      fNum('扩散速度', 'modifiers.swirl.spreadSpeed', { step: 10, min: 0, when: 'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread', ariaName: '漩涡扩散速度' }) +
+      /* 扩散速度支持负数（2026-12-08 按用户选定的方案 A）：
+         正 = 向外扩散（运动）、负 = 向内收（内吸漩涡）。
+         「内吸」放在这里而不是让「旋转速度」的负号兼任 ——
+         旋转方向已经有独立的「旋转方向」开关，两处都管方向会打架。
+         半径吸到 0 就停住（不再穿过中心往另一侧飞），见 updateParticles。 */
+      fNum('扩散速度', 'modifiers.swirl.spreadSpeed', { step: 10, when: 'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread', title: '正数向外扩散，负数向内吸', ariaName: '漩涡扩散速度' }) +
       /* 衰减只剩两项：半径删掉后「线性」（1−d/r）已经没有 r 可用。
          实际算法见 updateParticles：非「反比」一律按恒定处理（老工程存着 linear 也不会出错）。 */
       fCycle('衰减', 'modifiers.swirl.falloff', [['constant', '恒定'], ['inverse', '反比']], 'modifiers.swirl.enabled=true', true) +
@@ -24855,7 +24874,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.70',
+    version: '1.71',
     enter: enter,
     leave: leave,
     getState: function () {
