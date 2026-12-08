@@ -2202,6 +2202,10 @@ body.particle-active .sidebar { display: none !important; }
 .pt-field.pt-val-field { grid-template-columns: minmax(0, 1fr) calc((100% - 82px - 12px - 18px - 5px) / 2) 18px; }
 #pt-right .pt-field.pt-val-field > .pt-inline { width: 100%; margin-right: 0; }
 #pt-right .pt-field.pt-val-field > .pt-inline .pt-num { width: 100%; }
+/* 控件列里的取色器也撑满整列（2026-12-08 按用户要求）：
+   取色器默认只有 34px 宽，摆进这一列就显得比上面的输入框小一圈。
+   撑满之后它和数字框同宽、同右边缘、同高（25px），一眼就是同一列的东西。 */
+#pt-right .pt-field.pt-val-field > .pt-inline .pt-color { width: 100%; min-width: 0; }
 
 /* 「混合模式」这类只有两三个取值的开关行（2026-10-31 第三轮）：
    原来是下拉，要先点开、再在一列里挑，两个选项不值得一次展开。
@@ -2459,6 +2463,22 @@ body.particle-active .sidebar { display: none !important; }
    同宽（78px）、右边缘也落在同一条线上。
    贴图块 = 48×48 虚线外框，里面居中放 36×36 实线缩略图槽。 */
 .pt-field-pick-row { align-items: center; }
+/* 贴图行按**顶边对齐**（2026-12-08 按用户要求）：
+   贴图框 48 高、同一行的角度输入框只有 25 高，居中对齐会让贴图框
+   上下各冒出去一截，看着和右边那格没对上。改成 flex-start 之后，
+   贴图框的上边和输入框的上边在同一条水平线上。 */
+#pt-right .pt-field.pt-field-pick-row-top { align-items: flex-start; }
+/* 角度值格：在控件列里右对齐，和数字框的文字对齐 */
+#pt-right .pt-field.pt-field-pick-row .pt-inline { justify-content: flex-end; }
+.pt-trail-rot {
+  display: block; width: 100%; text-align: right;
+  height: 25px; line-height: 25px; box-sizing: border-box;
+  padding: 0 6px; border-radius: 6px;
+  background: #0f1218; border: 1px solid #2a3040;
+  font-size: 11px; color: var(--fg);
+  /* 只显示、不可编辑（角度靠行尾那颗 ▾ 切） */
+  cursor: default; user-select: none;
+}
 /* 拖尾块（2026-12-08 按用户要求）：贴图那一组三行（缩略图 / 角度 / 清除）
    原来各自的上下留白很大，看着像三个互不相干的东西。这里把这一块的行距收小，
    让它们读起来是一组。 */
@@ -2987,7 +3007,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.83</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.84</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3115,7 +3135,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.83</span>
+          <span class="version">v1.84</span>
         </div>
       </div>
     </aside>
@@ -16751,18 +16771,20 @@ window.addEventListener('unhandledrejection', function (event) {
   function drawTrailRibbon(ctx, s, p, cfg, cx, cy, zoom, uAge, cs, ramp, lifeSF) {
     var colsCfg = Math.max(1, Math.min(64, Math.round(Number(cfg.cols) || 5)));
     var rows = Math.max(1, Math.min(16, Math.round(Number(cfg.rows) || 2)));
-    /* 预览的绘制分段数（2026-12-08 修「形状曲线是台阶」）：
-       形状曲线是按列取宽度的，列数就是 `网格列`（默认 5）—— 于是宽度只分 5 级，
-       画出来是一串方台阶，不是平滑的锥形（用户给的图 1）。
-       预览这边按**更细的分段**画，形状曲线就顺了；
-       导出的网格仍然按用户设的 `网格列`走，不擅自改用户的数据。
+    /* 预览的绘制分段数（2026-12-08 修「形状曲线是台阶 / 锯齿」）：
+       形状曲线按**列**取宽度，列数就是 `网格列`（默认 5）—— 只有 5 级，
+       画出来是一串方台阶（用户图 1）。参考站那边是**网格顶点 + GPU 逐片元插值**，
+       它的边缘天然是连续的；canvas 这边只能靠加密分段去逼近。
 
-       贴图模式也加密（至少 16 段）：先前只给纯色加密，贴图仍按 5 段画，
-       结果贴图拖尾的边缘是一条条折线、硬邦邦的（用户拿参考站对比的图 7）。
-       贴图每段要多一次 clip + drawImage，所以加密幅度比纯色小一些（16 vs 48），
-       在「边缘够顺」和「别拖垮预览」之间取个平衡。 */
+       所以预览按更细的分段画：
+         · 纯色：至少 48 段（fill 很便宜）
+         · 贴图：至少 48 段，但**粒子多时降级到 24** ——
+           贴图每段都要 clip + drawImage，几百颗粒子 × 48 段会把预览拖垮。
+       导出的网格仍按用户设的 `网格列`走，不擅自改用户的数据。 */
     var hasTex = !!cfg.texUrl;
-    var cols = hasTex ? Math.max(colsCfg, 16) : Math.max(colsCfg, 48);
+    var partCount = (sim.particles && sim.particles.length) || 1;
+    var texSegs = partCount > 40 ? 24 : 48;
+    var cols = Math.max(colsCfg, hasTex ? texSegs : 48);
     var geo = trailGeometry(p, cfg, cols, rows);
     if (!geo) return;
     var w = trailWidthAt(p, cfg, uAge, lifeSF);
@@ -16848,6 +16870,16 @@ window.addEventListener('unhandledrejection', function (event) {
       var b0 = toScreen(p0.x - n0.x * w0, p0.y - n0.y * w0);
       var a1 = toScreen(p1.x + n1.x * w1, p1.y + n1.y * w1);
       var b1 = toScreen(p1.x - n1.x * w1, p1.y - n1.y * w1);
+      /* 每格沿**拖尾方向**向外扩 0.7px，让相邻两格重叠一点点
+         （2026-12-08 修「相邻格之间露出横向细缝」）：
+         逐格绘制时，每格的四边形边界都会被抗锯齿处理，两条边拼在一起就留下
+         一条 1px 的半透明缝 —— 密排几十格之后就是一条条横向细线（用户图 1 里那些）。
+         裁剪 / 填充用外扩后的四个角，仿射矩阵仍用原始四角（贴图采样位置不变）。 */
+      var exs = a1[0] - a0[0], eys = a1[1] - a0[1];
+      var elen = Math.sqrt(exs * exs + eys * eys) || 1;
+      var ox = exs / elen * 0.7, oy = eys / elen * 0.7;
+      var a0e = [a0[0] - ox, a0[1] - oy], b0e = [b0[0] - ox, b0[1] - oy];
+      var a1e = [a1[0] + ox, a1[1] + oy], b1e = [b1[0] + ox, b1[1] + oy];
       if (timg) {
         /* 先按屏幕坐标裁出这一格，再把「贴图像素 → 这一格」的仿射矩阵压上去。
            两次变换按调用顺序复合，几何点先过最后一次调用的变换：
@@ -16856,10 +16888,10 @@ window.addEventListener('unhandledrejection', function (event) {
            角度已经在 trailTexRotated 里把图转好了，这里不再动。 */
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(a0[0], a0[1]);
-        ctx.lineTo(a1[0], a1[1]);
-        ctx.lineTo(b1[0], b1[1]);
-        ctx.lineTo(b0[0], b0[1]);
+        ctx.moveTo(a0e[0], a0e[1]);
+        ctx.lineTo(a1e[0], a1e[1]);
+        ctx.lineTo(b1e[0], b1e[1]);
+        ctx.lineTo(b0e[0], b0e[1]);
         ctx.closePath();
         ctx.clip();
         var ex = a1[0] - a0[0], ey = a1[1] - a0[1];
@@ -16870,10 +16902,10 @@ window.addEventListener('unhandledrejection', function (event) {
         ctx.restore();
       } else {
         ctx.beginPath();
-        ctx.moveTo(a0[0], a0[1]);
-        ctx.lineTo(a1[0], a1[1]);
-        ctx.lineTo(b1[0], b1[1]);
-        ctx.lineTo(b0[0], b0[1]);
+        ctx.moveTo(a0e[0], a0e[1]);
+        ctx.lineTo(a1e[0], a1e[1]);
+        ctx.lineTo(b1e[0], b1e[1]);
+        ctx.lineTo(b0e[0], b0e[1]);
         ctx.closePath();
         ctx.fill();
       }
@@ -18057,15 +18089,14 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 「固定」不再给输入框：固定就是不透明 1 */
       fTrailCurveBox('opacity', '拖尾透明度', W + ';modifiers.trail.opacityMode=curve', 0.05) +
       /* 颜色（2026-12-08 按用户要求改法）：
-         值那一格**不再是「固定 / 曲线」的文字**，而是一个取色输入框；
-         行尾那颗 ▾ 负责在「固定 ↔ 曲线」之间切（点箭头切模式，不占值格）。
-         所以这一行不走 fCycle，自己拼：取色器 + ▾ 按钮。 */
-      '<div class="pt-field pt-mode-field" data-when="' + W + '">' +
+         取色器放在**控件列**（和上面的数字框同一列、同宽、右边缘对齐），
+         行尾那颗 ▾ 负责在「固定 ↔ 曲线」之间切。
+         所以这一行用 .pt-val-field 的三列结构（标签 1fr / 控件列 / 18px 行尾），
+         而不是 .pt-mode-field —— 后者第二列是 1fr，取色器会被拉满整行。 */
+      '<div class="pt-field pt-val-field" data-when="' + W + '">' +
         '<span class="pt-label">颜色</span>' +
-        '<div class="pt-mode-inputs">' +
-          '<input class="pt-color" type="color" data-path="modifiers.trail.color" value="' +
-            escapeHtml(tr.color || '#ffffff') + '" data-when="' + W + ';modifiers.trail.colorMode=fixed" aria-label="拖尾颜色">' +
-        '</div>' +
+        '<span class="pt-inline"><input class="pt-color" type="color" data-path="modifiers.trail.color" value="' +
+          escapeHtml(tr.color || '#ffffff') + '" data-when="' + W + ';modifiers.trail.colorMode=fixed" aria-label="拖尾颜色"></span>' +
         '<button class="pt-mode-toggle" type="button" data-mode-toggle="modifiers.trail.colorMode"' +
           ' data-mode-cycle="fixed,curve" aria-label="拖尾颜色：点击切换 固定 / 曲线">' +
           '<span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
@@ -18092,16 +18123,18 @@ window.addEventListener('unhandledrejection', function (event) {
     var thumb = has ? '<img src="' + tr.texUrl + '" alt="">' : '<span class="pt-field-plus">＋</span>';
     var rot = Number(tr && tr.texRotation) || 0;
     var rotLabel = ((Math.round(rot / 90) * 90) % 360 + 360) % 360;
-    return '<div class="pt-field pt-val-field pt-field-pick-row" data-when="modifiers.trail.enabled=true">' +
+    /* 三列结构（.pt-val-field）：贴图框在控件列，角度值格也在控件列、
+       行尾那颗 ▾ 在最右 18px —— 和别的行完全对齐（2026-12-08 按用户要求）。
+       贴图框是 48 高、输入框只有 25 高，所以整行按**顶边对齐**（见 CSS
+       .pt-field-pick-row-top），不然居中会让贴图框上下各冒出一截。 */
+    return '<div class="pt-field pt-val-field pt-field-pick-row pt-field-pick-row-top" data-when="modifiers.trail.enabled=true">' +
       '<span class="pt-label pt-pick-label">' +
         '<span class="pt-field-drop" data-trail-pick="1" aria-label="选择拖尾贴图" title="' +
           escapeHtml(tr && tr.texName ? tr.texName : '选择拖尾贴图') + '">' +
           '<span class="pt-field-thumb' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
         '</span>' +
       '</span>' +
-      '<span class="pt-inline">' +
-        '<span class="pt-cycle-val pt-trail-rot" data-trail-rot-val="1">' + rotLabel + '</span>' +
-      '</span>' +
+      '<span class="pt-inline"><span class="pt-cycle-val pt-trail-rot" data-trail-rot-val="1">' + rotLabel + '</span></span>' +
       '<button class="pt-cycle-arrow" type="button" data-trail-rot="1" aria-label="拖尾贴图角度：切换到下一档">' +
         '<span class="pt-mode-arrow"></span></button>' +
       '</div>' +
@@ -26711,7 +26744,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.83',
+    version: '1.84',
     enter: enter,
     leave: leave,
     getState: function () {
