@@ -2972,7 +2972,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.73</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.74</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3100,7 +3100,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.73</span>
+          <span class="version">v1.74</span>
         </div>
       </div>
     </aside>
@@ -12655,6 +12655,11 @@ window.addEventListener('unhandledrejection', function (event) {
   var TAU = Math.PI * 2;
   var STEP = 1 / 120;
   var MAX_PARTICLES = 2000;
+  /* 拖尾的每粒子历史点上限（2026-12-08）。
+     拖尾要覆盖的时间窗 = 长度 ÷ 初速度，按 30fps 采样通常几十个点就够；
+     这里给到 600 点（约 20 秒 @30fps）是很宽的上限，只是防止内存无界增长。
+     关着拖尾时一个点都不记。 */
+  var TRAIL_HIST_MAX = 600;
   var BASE_WORLD = 512;
   var GLOW_SIZE = 36;
 
@@ -13531,6 +13536,67 @@ window.addEventListener('unhandledrejection', function (event) {
           y: 0,
           radius: 0,
           falloff: 'constant'
+        },
+        /* 拖尾（2026-12-08 按用户要求新增，照参考站 miaomiaospineparticle 的实现）：
+           不是「把贴图拉长」，而是**逐帧记录粒子位置**，再回溯一段时间窗生成一条带子。
+             每帧往 p.history 压一个 {x, y, age}；
+             绘制/导出时按 age 往回取 cols 个采样点 → 求中心线 → 求法线 → 生成网格。
+           拖尾长度本质是**时间窗**：trailTime = 长度 ÷ 初速度，
+           所以快慢不同的粒子拖尾视觉长度才一致。
+           字段：
+             enabled        总开关
+             lengthMode     长度取值：fixed（读 length）/ random（在 lengthMin~lengthMax 之间抽）
+             length         固定长度（世界单位）
+             lengthMin/Max  随机区间
+             lengthCurveOn  长度随**生命进度**变化的曲线开关（对应参考站 lengthTimeline）
+             lengthCurve/...  曲线数据 + 范围 + 插值
+             widthMode      宽度取值：fixed / random
+             width          固定宽度
+             widthMin/Max   随机区间
+             widthScaleMode 宽度怎么跟随：follow（跟粒子大小，默认）/ fixed（固定宽度）/ curve（曲线控制）
+             widthCurveOn   宽度随生命进度变化的曲线开关
+             widthProfileOn 宽度沿**拖尾方向**的轮廓（头粗尾细）—— 和上面那条是不同维度
+             opacityMode    透明度：follow（跟粒子）/ fixed / curve
+             opacity / opacityCurveOn / opacityCurve
+             colorMode      颜色：fixed（单色）/ gradient（沿生命进度渐变）
+             color / colorKeys
+             rows / cols    网格分辨率（行 / 列）
+             bones          导出时切成几根骨骼（骨骼链长度）
+             texId          拖尾自己的贴图（空 = 用粒子的贴图） */
+        trail: {
+          enabled: false,
+          lengthMode: 'fixed',
+          length: 100,
+          lengthMin: 100,
+          lengthMax: 200,
+          lengthCurveOn: false,
+          lengthCurve: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+          lengthCurveMin: 0,
+          lengthCurveMax: 3,
+          widthMode: 'fixed',
+          width: 20,
+          widthMin: 20,
+          widthMax: 40,
+          widthScaleMode: 'follow',
+          widthCurveOn: false,
+          widthCurve: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+          widthCurveMin: 0,
+          widthCurveMax: 2,
+          widthProfileOn: false,
+          widthProfile: [{ t: 0, v: 1 }, { t: 1, v: 0 }],
+          widthProfileMin: 0,
+          widthProfileMax: 1,
+          opacityMode: 'follow',
+          opacity: 1,
+          opacityCurveOn: false,
+          opacityCurve: [{ t: 0, v: 0 }, { t: 0.1, v: 1 }, { t: 0.9, v: 1 }, { t: 1, v: 0 }],
+          colorMode: 'fixed',
+          color: '#ffffff',
+          colorKeys: [{ t: 0, color: '#ffffff' }, { t: 1, color: '#ffffff' }],
+          rows: 2,
+          cols: 5,
+          bones: 3,
+          texId: ''
         },
         /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
            让发射器沿一条轨道移动，出生位置随之改变 —— 拖尾、卷曲、绕圈的
@@ -14528,6 +14594,30 @@ window.addEventListener('unhandledrejection', function (event) {
       swOx: 0, swOy: 0,
       /* 阻力对漩涡生效用的累积阻尼指数（2026-12-08），出生时从 0 起算。 */
       swDamp: 0,
+      /* 拖尾（2026-12-08）：随机模式下长度/宽度在**出生时**各抽一次，
+         整段不变 —— 否则每帧现抽，同一颗粒子的拖尾会不停抖长度。
+         这里用 rng() 抽是安全的：只有开了拖尾才会多抽这两个数，
+         关着时随机序列和以前完全一致。 */
+      trailLength: (function () {
+        var tc = (s.modifiers && s.modifiers.trail) || {};
+        if (!tc.enabled) return null;
+        if (String(tc.lengthMode || 'fixed') === 'random') {
+          var lo = Number(tc.lengthMin) || 0, hi = Number(tc.lengthMax);
+          if (!isFinite(hi)) hi = lo;
+          return randRange(rng, lo, hi);
+        }
+        return Number(tc.length) || 0;
+      })(),
+      trailWidth: (function () {
+        var tc = (s.modifiers && s.modifiers.trail) || {};
+        if (!tc.enabled) return null;
+        if (String(tc.widthMode || 'fixed') === 'random') {
+          var lo = Number(tc.widthMin) || 0, hi = Number(tc.widthMax);
+          if (!isFinite(hi)) hi = lo;
+          return randRange(rng, lo, hi);
+        }
+        return Number(tc.width) || 0;
+      })(),
       /* 出生时的速度分量（2026-12-08）：漩涡要用它把「初始速度」从
          p.vx/p.vy 里扣掉 —— 极坐标下转速由 spinSpeed 决定，速度不该再推动位置。 */
       isx: Math.cos(a) * speed,
@@ -14635,6 +14725,10 @@ window.addEventListener('unhandledrejection', function (event) {
     var mForce = m.force || {};
     /* 漩涡（2026-12-08 独立模块）：关着时下面整段跳过，零开销。 */
     var mSwirl = m.swirl || {};
+    /* 拖尾（2026-12-08）：开启时每帧给粒子记一个历史点 —— 拖尾是回溯这些点画出来的。
+       放在 modifiers 里（和重力/风/力场同一组），UI 也在影响器那一块。 */
+    var mTrail = m.trail || {};
+    var trailOn = !!mTrail.enabled;
     var gravOn = !!mGrav.enabled;
     var ga = rad(Number(mGrav.angle) || 0);
     var gcos = Math.cos(ga);
@@ -14975,6 +15069,16 @@ window.addEventListener('unhandledrejection', function (event) {
         p.spin = (Number(p.spin) || 0) +
           lifeSpin(lifeCfg.spin, p.age / p.life, p.spinRand) * dt;
         p.rot = (Number(p.rot0) || 0) + p.spin;
+      }
+      /* 拖尾历史采样（2026-12-08）：每帧把当前位置压进 p.history。
+         和参考站的做法一致 —— 拖尾不是「贴图拉长」，而是回溯这些历史点连成带子。
+         只在该系统开了拖尾时才记，关着时零开销。
+         上限保护：每颗粒子最多留 TRAIL_HIST_MAX 个点，
+         拖尾长度能覆盖的时间窗远小于它，多出来的点纯属占内存。 */
+      if (trailOn) {
+        if (!p.history) p.history = [];
+        p.history.push({ x: p.x, y: p.y, age: p.age });
+        if (p.history.length > TRAIL_HIST_MAX) p.history.shift();
       }
     }
   }
@@ -16421,6 +16525,194 @@ window.addEventListener('unhandledrejection', function (event) {
 
   /* 画一个系统的粒子。ctx 的合成模式跟着这个系统自己的「混合模式」走，
      所以每个系统各画各的，外面按层级顺序依次调用。 */
+  /* ======================================================================
+     拖尾几何（2026-12-08 按用户要求，照参考站 miaomiaospineparticle 实现复刻）
+
+     参考站的拖尾不是「把贴图拉长」，而是：
+       ① 每帧把粒子位置压进 p.history = [{x, y, age}, ...]
+       ② 绘制时**沿时间往回**取 cols 个采样点，连成中心线
+       ③ 每个点用「前一点→后一点」求切向、转 90° 得法线
+       ④ 沿法线上下各偏移半个宽度 → (rows+1)×(cols+1) 的网格
+       ⑤ 一次画完（预览）／写成 Spine 网格附件（导出）
+
+     关键一点：**拖尾长度本质是时间窗**，
+        trailTime = 长度 ÷ 初速度
+     所以飞得快和飞得慢的粒子，拖尾的视觉长度才一致。
+     （如果按固定时长回溯，快粒子拖尾会明显更长，看着就散了。）
+
+     下面这个函数被预览和导出**共用**，保证两边算出来的带子一模一样。
+     返回：{ pts:[{x,y}...], normals:[{x,y}...], cols, rows }（cols+1 个点）
+     坐标是**系统局部坐标**（和粒子储存的坐标一致），世界变换由调用方负责。 */
+  function trailGeometry(p, cfg, cols, rows) {
+    var hist = p.history;
+    if (!hist || hist.length < 2) return null;
+    var initialSpeed = Math.sqrt(
+      (Number(p.isx) || 0) * (Number(p.isx) || 0) + (Number(p.isy) || 0) * (Number(p.isy) || 0)
+    );
+    /* 长度的随机值在出生时就定好了（p.trailLength），没有就用配置的固定值 */
+    var baseLen = (p.trailLength != null) ? p.trailLength
+      : ((cfg.lengthMode === 'random') ? (Number(cfg.lengthMin) || 0) : (Number(cfg.length) || 0));
+    /* 长度随生命进度变化的曲线（参考站 lengthTimeline） */
+    if (cfg.lengthCurveOn && cfg.lengthCurve && cfg.lengthCurve.length >= 2) {
+      baseLen *= lerp(
+        Number(cfg.lengthCurveMin) || 0, Number(cfg.lengthCurveMax) || 1,
+        curveAt(cfg.lengthCurve, clamp(p.age / p.life, 0, 1), 'linear')
+      );
+    }
+    /* 时间窗 = 长度 ÷ 速度；速度为 0 时退回「整个生命」——
+       粒子不动就没有拖尾可言，退回生命期等于让整条带子收在一点上，不会画出怪东西。 */
+    var trailTime = (initialSpeed > 1e-4) ? (baseLen / initialSpeed) : p.life;
+    /* 出生初期夹到实际年龄：拖尾从 0 开始逐渐长出来，而不是一出生就有满长一条 */
+    trailTime = Math.min(trailTime, p.age);
+    if (!(trailTime > 1e-5)) return null;
+
+    /* 按年龄在历史点里线性插值取位置（历史点是等帧间隔采的，不是等距，所以要插值） */
+    var n = hist.length;
+    function posAtAge(targetAge) {
+      if (targetAge <= hist[0].age) return { x: hist[0].x, y: hist[0].y };
+      if (targetAge >= hist[n - 1].age) return { x: hist[n - 1].x, y: hist[n - 1].y };
+      for (var i = n - 2; i >= 0; i--) {
+        var h0 = hist[i], h1 = hist[i + 1];
+        if (targetAge >= h0.age && targetAge <= h1.age) {
+          var dt = h1.age - h0.age;
+          var uu = dt > 1e-6 ? (targetAge - h0.age) / dt : 0;
+          return { x: h0.x + (h1.x - h0.x) * uu, y: h0.y + (h1.y - h0.y) * uu };
+        }
+      }
+      return { x: p.x, y: p.y };
+    }
+
+    /* 中心线：u=0 是尾巴末端（最老），u=1 是头（当前位置） */
+    var pts = [];
+    for (var c = 0; c <= cols; c++) {
+      var uCoord = c / cols;
+      pts.push(posAtAge(p.age - uCoord * trailTime));
+    }
+
+    /* 法线：用「前一点→后一点」求切向再转 90°；首尾两点做镜像外插，免得端点法线偏 */
+    var normals = [];
+    for (var d = 0; d <= cols; d++) {
+      var prev = (d > 0) ? pts[d - 1] : { x: pts[0].x - (pts[1].x - pts[0].x), y: pts[0].y - (pts[1].y - pts[0].y) };
+      var next = (d < cols) ? pts[d + 1] : { x: pts[cols].x + (pts[cols].x - pts[cols - 1].x), y: pts[cols].y + (pts[cols].y - pts[cols - 1].y) };
+      var dx = next.x - prev.x, dy = next.y - prev.y;
+      var len = Math.sqrt(dx * dx + dy * dy);
+      normals.push(len > 1e-6 ? { x: -dy / len, y: dx / len } : { x: 0, y: 1 });
+    }
+    return { pts: pts, normals: normals, cols: cols, rows: rows };
+  }
+
+  /* 拖尾在某一列的宽度（世界单位）。三种「跟谁走」的模式：
+       follow  跟粒子大小走（默认，和参考站一致）
+       fixed   固定宽度
+       curve   按曲线控制（曲线自变量是生命进度，和「长度曲线」同一维度） */
+  function trailWidthAt(p, cfg, uAge) {
+    var baseW = (p.trailWidth != null) ? p.trailWidth
+      : ((cfg.widthMode === 'random') ? (Number(cfg.widthMin) || 0) : (Number(cfg.width) || 0));
+    var mode = String(cfg.widthScaleMode || 'follow');
+    if (mode === 'fixed') return baseW;
+    if (mode === 'curve' && cfg.widthCurveOn && cfg.widthCurve && cfg.widthCurve.length >= 2) {
+      var cv = curveAt(cfg.widthCurve, clamp(uAge, 0, 1), 'linear');
+      return baseW * lerp(Number(cfg.widthCurveMin) || 0, Number(cfg.widthCurveMax) || 1, cv);
+    }
+    /* follow：跟着粒子当前缩放走 */
+    var pScale = Number(p.scale) || 1;
+    return baseW * pScale;
+  }
+
+  /* 沿拖尾方向的宽度轮廓倍率（头粗尾细），自变量是 u（0=尾 1=头） */
+  function trailWidthProfile(cfg, u) {
+    if (!cfg.widthProfileOn || !cfg.widthProfile || cfg.widthProfile.length < 2) return 1;
+    var v = curveAt(cfg.widthProfile, clamp(u, 0, 1), 'linear');
+    return lerp(Number(cfg.widthProfileMin) || 0, Number(cfg.widthProfileMax) || 1, v);
+  }
+
+  /* 在画布上画一条拖尾带（2026-12-08）。
+     做法：拿 trailGeometry 的中心线 + 法线，沿法线上下各偏移半个宽度，
+     按列切成一条条四边形依次填充 —— 和导出的 (rows+1)×(cols+1) 网格是同一套几何，
+     只是预览这边逐格 fill 就能画出渐变色，不必真的建网格。 */
+  function drawTrailRibbon(ctx, s, p, cfg, cx, cy, zoom, uAge, cs, ramp) {
+    var cols = Math.max(1, Math.min(64, Math.round(Number(cfg.cols) || 5)));
+    var rows = Math.max(1, Math.min(16, Math.round(Number(cfg.rows) || 2)));
+    var geo = trailGeometry(p, cfg, cols, rows);
+    if (!geo) return;
+    var w = trailWidthAt(p, cfg, uAge);
+    if (!(w > 0)) return;
+
+    /* 透明度：跟随粒子 / 固定 / 曲线 */
+    var a = clamp(lifeValue((s.life || {}).opacity, uAge), 0, 1) * cs.a * ramp;
+    var opMode = String(cfg.opacityMode || 'follow');
+    if (opMode === 'fixed') a = clamp(Number(cfg.opacity), 0, 1);
+    else if (opMode === 'curve' && cfg.opacityCurveOn && cfg.opacityCurve && cfg.opacityCurve.length >= 2) {
+      a = clamp(curveAt(cfg.opacityCurve, clamp(uAge, 0, 1), 'linear'), 0, 1);
+    }
+    if (a <= 0.002) return;
+
+    /* 颜色：固定色 / 沿生命进度渐变 */
+    var col = cs.c;
+    if (String(cfg.colorMode || 'fixed') === 'gradient' && cfg.colorKeys && cfg.colorKeys.length) {
+      col = trailGradientColor(cfg.colorKeys, clamp(uAge, 0, 1));
+    } else if (cfg.color) {
+      col = cfg.color;
+    }
+
+    /* 世界 → 屏幕：局部坐标经系统摆放换算，再按画布缩放/翻转 */
+    function toScreen(lx, ly) {
+      var wq = worldFromLocal(s, lx, ly, time);
+      return [cx + wq[0] * zoom, cy - wq[1] * zoom];
+    }
+
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = col;
+    /* 逐列画四边形：每一格单独填充，于是能按列做宽度轮廓 */
+    for (var c = 0; c < cols; c++) {
+      var u0 = c / cols, u1 = (c + 1) / cols;
+      var w0 = w * trailWidthProfile(cfg, u0) * 0.5;
+      var w1 = w * trailWidthProfile(cfg, u1) * 0.5;
+      var p0 = geo.pts[c], p1 = geo.pts[c + 1];
+      var n0 = geo.normals[c], n1 = geo.normals[c + 1];
+      /* 四角（局部坐标）：上边 + 下边 */
+      var a0 = toScreen(p0.x + n0.x * w0, p0.y + n0.y * w0);
+      var b0 = toScreen(p0.x - n0.x * w0, p0.y - n0.y * w0);
+      var a1 = toScreen(p1.x + n1.x * w1, p1.y + n1.y * w1);
+      var b1 = toScreen(p1.x - n1.x * w1, p1.y - n1.y * w1);
+      ctx.beginPath();
+      ctx.moveTo(a0[0], a0[1]);
+      ctx.lineTo(a1[0], a1[1]);
+      ctx.lineTo(b1[0], b1[1]);
+      ctx.lineTo(b0[0], b0[1]);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /* 渐变颜色采样：给定色标 [{t, color}]，取 t 处的颜色（线性插值，返回 #rrggbb） */
+  function trailGradientColor(keys, t) {
+    if (!keys || !keys.length) return '#ffffff';
+    if (keys.length === 1 || t <= keys[0].t) return keys[0].color;
+    if (t >= keys[keys.length - 1].t) return keys[keys.length - 1].color;
+    for (var i = 0; i < keys.length - 1; i++) {
+      if (t >= keys[i].t && t <= keys[i + 1].t) {
+        var span = keys[i + 1].t - keys[i].t;
+        var k = span > 1e-6 ? (t - keys[i].t) / span : 0;
+        var c1 = hexToRgb(keys[i].color), c2 = hexToRgb(keys[i + 1].color);
+        var r = Math.round(c1[0] + (c2[0] - c1[0]) * k);
+        var g = Math.round(c1[1] + (c2[1] - c1[1]) * k);
+        var b = Math.round(c1[2] + (c2[2] - c1[2]) * k);
+        return 'rgb(' + r + ',' + g + ',' + b + ')';
+      }
+    }
+    return keys[keys.length - 1].color;
+  }
+
+  function hexToRgb(h) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(h || '').trim());
+    if (!m) return [255, 255, 255];
+    var v = parseInt(m[1], 16);
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  }
+
   function drawSystemParticles(ctx, idx, cx, cy, zoom) {
     var s = systems[idx];
     focusSim(idx);
@@ -16442,6 +16734,8 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 系统旋转要在粒子朝向里一起转：Spine 里 _GEN 的 rotation 会自动带动
        子骨骼，画布上没有骨骼树，这一下得自己叠上去，否则贴图朝向和导出对不上。 */
     var sysRot = systemRotation(s);
+    /* 拖尾配置取一次（2026-12-08）：循环里每颗粒子都要用（在 modifiers 里） */
+    var trailCfg = (s.modifiers && s.modifiers.trail) || { enabled: false };
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
       var u = clamp(p.age / p.life, 0, 1);
@@ -16466,6 +16760,10 @@ window.addEventListener('unhandledrejection', function (event) {
       var sy = cy - wp[1] * zoom;
       var spr = spriteFor(s, p, cs.c);
       if (!spr) continue;
+      /* 拖尾（2026-12-08）：画在粒子本体**之前**，这样粒子头压在带子上。
+         几何由 trailGeometry 统一算（和导出口径完全相同），这里只负责铺到画布上。
+         宽度沿拖尾方向可以再乘一条「轮廓曲线」（头粗尾细）。 */
+      if (trailCfg.enabled) drawTrailRibbon(ctx, s, p, trailCfg, cx, cy, zoom, u, cs, ramp);
       /* 大小分离 XY（2026-11-03 第二十四轮）：宽吃 X 倍率、高吃 Y 倍率。
          没分离时 p.sy === p.scale，两个 size 完全相等，和以前一模一样。
          变量不能叫 sy —— 上面刚用它存过粒子的屏幕 y 坐标，同名的 var 会把它
@@ -19416,6 +19714,31 @@ window.addEventListener('unhandledrejection', function (event) {
       }) +
       /* 漩涡的「方向可视化」2026-12-08 按用户要求删掉（连同下面的「箭头间距」）——
          那一套留在**力场**那边继续用，漩涡这边只保留中心标记。 */
+      /* 拖尾（2026-12-08 按用户要求新增，照参考站实现）：
+         逐帧记录粒子位置、回溯一段时间窗连成一条带子。
+         参数分组和参考站一致：长度 / 宽度（各自可固定或随机）、
+         宽度怎么跟随、透明度、颜色、以及网格分辨率与导出骨骼数。 */
+      fCheck('拖尾', 'modifiers.trail.enabled', null, null, { head: true }) +
+      fModeRow('长度', 'modifiers.trail.lengthMode', 'modifiers.trail.lengthMin', 'modifiers.trail.lengthMax', {
+        step: 10, min: 0, fixedPath: 'modifiers.trail.length', when: 'modifiers.trail.enabled=true', ariaName: '拖尾长度'
+      }) +
+      fModeRow('宽度', 'modifiers.trail.widthMode', 'modifiers.trail.widthMin', 'modifiers.trail.widthMax', {
+        step: 1, min: 0, fixedPath: 'modifiers.trail.width', when: 'modifiers.trail.enabled=true', ariaName: '拖尾宽度'
+      }) +
+      /* 宽度怎么跟随：跟粒子大小 / 固定 / 曲线控制（参考站默认「跟随粒子」） */
+      fCycle('宽度跟随', 'modifiers.trail.widthScaleMode', [['follow', '跟随粒子'], ['fixed', '固定宽度'], ['curve', '曲线控制']], 'modifiers.trail.enabled=true', true) +
+      fCycle('透明度', 'modifiers.trail.opacityMode', [['follow', '跟随粒子'], ['fixed', '固定'], ['curve', '曲线']], 'modifiers.trail.enabled=true', true) +
+      fNum('不透明度', 'modifiers.trail.opacity', { step: 0.05, min: 0, max: 1, when: 'modifiers.trail.enabled=true;modifiers.trail.opacityMode=fixed', ariaName: '拖尾不透明度' }) +
+      fCycle('颜色', 'modifiers.trail.colorMode', [['fixed', '固定'], ['gradient', '渐变']], 'modifiers.trail.enabled=true', true) +
+      /* 固定色：直接一个取色器（和「轨道颜色」同款控件） */
+      '<div class="pt-field" data-when="modifiers.trail.enabled=true;modifiers.trail.colorMode=fixed">' +
+        '<span class="pt-label">拖尾颜色</span>' +
+        '<input class="pt-color" type="color" data-path="modifiers.trail.color" value="#ffffff" aria-label="拖尾颜色">' +
+      '</div>' +
+      /* 网格分辨率：列 = 沿拖尾方向的采样数（越大越平滑），行 = 横向分段 */
+      fNum('采样列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: 'modifiers.trail.enabled=true', ariaName: '拖尾采样列数' }) +
+      fNum('采样行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: 'modifiers.trail.enabled=true', ariaName: '拖尾采样行数' }) +
+      fNum('导出骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: 'modifiers.trail.enabled=true', ariaName: '拖尾导出骨骼数' }) +
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
          而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
@@ -22452,6 +22775,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var texKeys = [];
     var dropped = 0;
     var droppedSeen = new Set();
+    /* 拖尾（2026-12-08）：烤的时候要按帧算出带子几何，和预览共用 trailGeometry。
+       配置取一次、列数/行数夹好范围，循环里就不用反复读模型。 */
+    var bakeTrailCfg = (s.modifiers && s.modifiers.trail) || null;
+    var bakeTrailCols = bakeTrailCfg ? Math.max(1, Math.min(64, Math.round(Number(bakeTrailCfg.cols) || 5))) : 5;
+    var bakeTrailRows = bakeTrailCfg ? Math.max(1, Math.min(16, Math.round(Number(bakeTrailCfg.rows) || 2))) : 2;
 
     function texKeyOf(p) {
       if (p.img < 0 || !s.appearance.images[p.img]) return 'glow';
@@ -22493,6 +22821,24 @@ window.addEventListener('unhandledrejection', function (event) {
            分离之后 Y 吃自己的倍率和缩放曲线的 Y 分量（和画布同一套算法）。 */
         var scx = spineR4(Math.max(0, (Number(p.scale) || 1) * sf[0]));
         var scy = p.sy == null ? scx : spineR4(Math.max(0, (Number(p.sy) || 1) * sf[1]));
+        /* 拖尾快照（2026-12-08）：用和预览**完全相同**的 trailGeometry 算，
+           保证导出的带子和画布上看到的一模一样。
+           结构：[x0,y0,w0, x1,y1,w1, ...] 展平存 —— JSON 里比一堆对象小一个量级。
+           w 是「半宽」（已经乘过宽度跟随和轮廓曲线），导出侧直接用。 */
+        var trailSnap = null;
+        if (bakeTrailCfg && bakeTrailCfg.enabled) {
+          var tg = trailGeometry(p, bakeTrailCfg, bakeTrailCols, bakeTrailRows);
+          if (tg) {
+            var baseW = trailWidthAt(p, bakeTrailCfg, u) * 0.5;
+            var flat = [];
+            for (var tc2 = 0; tc2 <= tg.cols; tc2++) {
+              var uu2 = tc2 / tg.cols;
+              flat.push(spineR4(tg.pts[tc2].x), spineR4(tg.pts[tc2].y),
+                spineR4(baseW * trailWidthProfile(bakeTrailCfg, uu2)));
+            }
+            trailSnap = flat;
+          }
+        }
         rec.keys.push({
           t: spineTime(tn),
           x: lx,
@@ -22502,6 +22848,10 @@ window.addEventListener('unhandledrejection', function (event) {
           sc2: scy,
           a: spineR4(clamp(lifeValue(life.opacity, u), 0, 1) * lifeColorAlpha(life.color, u)),
           c: lifeColor(life.color, u),
+          /* 拖尾（2026-12-08）：这一帧的带子几何（中心线 + 每列一半宽度）。
+             只在这颗粒子开了拖尾时才有值；导出侧按它生成骨骼链的关键帧。
+             存**局部坐标**，和粒子骨骼的 key 同一套坐标系。 */
+          trail: trailSnap,
           /* 这一帧的生命进度已经到头：粒子其实就是在这一帧寿终的，见下面的收尾分支 */
           full: u > 1 - 1e-6
         });
@@ -23002,6 +23352,210 @@ window.addEventListener('unhandledrejection', function (event) {
         skinAtt[info.slot][info.att] = att;
       });
 
+      /* ===== 拖尾导出（2026-12-08）：为每颗粒子建「骨骼链 + 蒙皮网格」 =====
+         ① 从烘焙出来的每帧带子快照（key.trail）重采样出 bl+1 个**骨骼节点**；
+         ② 建 bl 根**链式骨骼**（父子相连），挂在粒子骨骼下面；
+         ③ 建 1 个槽位 + 1 个蒙皮网格附件，顶点按列分摊到最近的骨骼（线性权重）；
+         ④ 逐帧算出每根骨骼的**局部** translate / rotate / scale，供动画使用。
+         网格的宽度靠骨骼 scaleY 缩放（顶点相对骨骼原点的偏移被缩放），
+         拖尾越长骨骼越多、带子越贴合；这是 Spine 里 ribbon/trail 的标准做法。 */
+      var trailExport = { list: [], emitted: 0 };
+      (function () {
+        var tc = (s.modifiers && s.modifiers.trail) || null;
+        if (!tc || !tc.enabled) return;
+        var bl = Math.max(1, Math.min(24, Math.round(Number(tc.bones) || 3)));
+        var cols = Math.max(1, Math.min(64, Math.round(Number(tc.cols) || 5)));
+        var rows = Math.max(1, Math.min(16, Math.round(Number(tc.rows) || 2)));
+        /* 静止姿态里骨骼按等距排开：每根长 REST_LEN，半宽 REST_HALF。
+           动画再把这些量缩放到真实值。 */
+        var REST_LEN = 10, REST_HALF = 5;
+
+        order.forEach(function (gid) {
+          var it = anims[0].items[gid];
+          if (!it) return;
+          var info = boneOf[gid];
+          /* 找这一颗粒子在烘焙结果里的原始关键帧（带 trail 快照）。
+             items 里只有拟合后的 trans/rot/scale，没有 trail，所以要从 baked.tracks 取。 */
+          var bakedTr = null;
+          for (var bt2 = 0; bt2 < anims[0].baked.tracks.length; bt2++) {
+            if (anims[0].baked.tracks[bt2].gid === gid) { bakedTr = anims[0].baked.tracks[bt2]; break; }
+          }
+          if (!bakedTr || !bakedTr.keys) return;
+          var frames = [];
+          for (var ki = 0; ki < bakedTr.keys.length; ki++) {
+            var kk = bakedTr.keys[ki];
+            if (!kk.trail || !kk.trail.length) continue;
+            var colsGot = (kk.trail.length / 3) - 1;
+            if (colsGot !== cols) continue;      /* 列数对不上就跳过（理论上不会） */
+            var pts = [], halfs = [];
+            for (var ci = 0; ci <= colsGot; ci++) {
+              pts.push({ x: kk.trail[ci * 3], y: kk.trail[ci * 3 + 1] });
+              halfs.push(kk.trail[ci * 3 + 2]);
+            }
+            frames.push({ time: kk.t, x: kk.x, y: kk.y, rot: kk.rot, pts: pts, halfs: halfs });
+          }
+          if (frames.length < 2) return;
+
+          /* 骨骼名 */
+          var boneNames = [];
+          for (var bi = 0; bi < bl; bi++) boneNames.push(info.bone + '_T' + bi);
+          var meshName = info.bone + '_TM';
+          var slotName = info.bone + '_TS';
+
+          /* 骨骼定义：T0 挂粒子骨骼，其余依次成链 */
+          for (var bd = 0; bd < bl; bd++) {
+            var boneDef2 = { name: boneNames[bd], parent: bd === 0 ? info.bone : boneNames[bd - 1], length: REST_LEN };
+            bones.push(boneDef2);
+          }
+          var slotDef2 = { name: slotName, bone: boneNames[0], blend: blend };
+          slots.push(slotDef2);
+
+          /* 网格：uvs / 三角形 / 蒙皮顶点。
+             静止姿态的顶点取「第一帧带子」的形状 —— 这样打开工程时
+             网格看起来就是素材本身的样子，而不是一条伸出去的直线。 */
+          var uvs = [], verts = [], tris = [];
+          var restPts = frames[0].pts;
+          var restHalfs = frames[0].halfs;
+          /* 每列落在哪根骨骼上的权重：把列位置（0..1）映射到骨骼链（0..bl） */
+          function colWeights(c) {
+            var f = (c / cols) * bl;
+            var i0 = Math.max(0, Math.min(bl - 1, Math.floor(f)));
+            var i1 = Math.max(0, Math.min(bl - 1, i0 + 1));
+            var w1 = Math.max(0, Math.min(1, f - i0));
+            if (i0 === bl - 1) { i1 = i0; w1 = 0; }
+            return [{ i: i0, w: 1 - w1 }, { i: i1, w: w1 }];
+          }
+          for (var ri = 0; ri <= rows; ri++) {
+            var vv = ri / rows;
+            for (var cj = 0; cj <= cols; cj++) {
+              var uu = cj / cols;
+              var pR = restPts[cj], hR = restHalfs[cj];
+              /* 静止顶点：中心线上下各偏移半宽（法线用相邻点推） */
+              var pv0 = restPts[Math.max(0, cj - 1)], pv1 = restPts[Math.min(cols, cj + 1)];
+              var tdx = pv1.x - pv0.x, tdy = pv1.y - pv0.y;
+              var tl = Math.sqrt(tdx * tdx + tdy * tdy) || 1;
+              var nx = -tdy / tl, ny = tdx / tl;
+              var off = (vv - 0.5) * 2 * hR;
+              var vx = pR.x + nx * off, vy = pR.y + ny * off;
+              var wts = colWeights(cj);
+              /* 蒙皮顶点格式：x, y, boneIndex, weight, [boneIndex, weight], ... */
+              verts.push(spineR4(vx), spineR4(vy));
+              verts.push(wts[0].i, spineR4(wts[0].w));
+              if (wts[1].w > 1e-6) verts.push(wts[1].i, spineR4(wts[1].w));
+              uvs.push(spineR4(uu), spineR4(1 - vv));
+            }
+          }
+          for (var tr2 = 0; tr2 < rows; tr2++) {
+            for (var tc3 = 0; tc3 < cols; tc3++) {
+              var v0 = tr2 * (cols + 1) + tc3;
+              var v1 = v0 + 1;
+              var v2 = (tr2 + 1) * (cols + 1) + tc3;
+              var v3 = v2 + 1;
+              /* 逆时针（Spine 用 CCW） */
+              tris.push(v0, v2, v1, v1, v2, v3);
+            }
+          }
+          /* 贴图尺寸：拖尾可以指定自己的贴图，没有就用粒子那张 */
+          var trailTex = info.tex;
+          var texId = String(tc.texId || '');
+          if (texId) {
+            for (var ti2 = 0; ti2 < s.appearance.images.length; ti2++) {
+              if (s.appearance.images[ti2].id === texId && s.appearance.images[ti2].img) {
+                var ti3 = textureInfo('img:' + texId);
+                if (ti3) trailTex = ti3;
+                break;
+              }
+            }
+          }
+          var mMax = Math.max(1, Math.max(trailTex.w || 1, trailTex.h || 1));
+          var meshAtt = {
+            type: 'mesh',
+            /* width / height 是贴图尺寸（Spine 用它算 UV 对应的像素大小） */
+            width: spineR4(trailTex.base * ((trailTex.w || mMax) / mMax)),
+            height: spineR4(trailTex.base * ((trailTex.h || mMax) / mMax)),
+            path: plan.texNamer(trailTex, 0),
+            uvs: uvs,
+            triangles: tris,
+            vertices: verts,
+            /* hull / edges 是命中测试用的凸包；网格自带三角面片，
+                这里不写（Spine 编辑器会按顶点重建显示） */
+            hull: 0
+          };
+          skinAtt[slotName] = {};
+          skinAtt[slotName][meshName] = meshAtt;
+
+          /* 每帧、每根骨骼的**局部**变换：
+             骨骼 k 的世界位置 = 第 k 个骨骼节点，世界朝向 = 指向第 k+1 个节点。
+             链式骨骼的局部量 = 父世界逆 × 自己世界。 */
+          var boneLocal = [];
+          for (var fi2 = 0; fi2 < frames.length; fi2++) {
+            var frm = frames[fi2];
+            /* 重采样出 bl+1 个节点：把列位置 0..cols 映射到 0..bl */
+            var knots = [], khalf = [];
+            for (var kn = 0; kn <= bl; kn++) {
+              var fpos = (kn / bl) * cols;
+              var i0b = Math.floor(fpos), i1b = Math.min(cols, i0b + 1);
+              var ttb = fpos - i0b;
+              knots.push({
+                x: frm.pts[i0b].x + (frm.pts[i1b].x - frm.pts[i0b].x) * ttb,
+                y: frm.pts[i0b].y + (frm.pts[i1b].y - frm.pts[i0b].y) * ttb
+              });
+              khalf.push(frm.halfs[i0b] + (frm.halfs[i1b] - frm.halfs[i0b]) * ttb);
+            }
+            /* 骨骼的世界位置 / 朝向 / 段长 */
+            var bWorld = [];
+            for (var bk = 0; bk < bl; bk++) {
+              var a = knots[bk], b2 = knots[bk + 1];
+              var dx2 = b2.x - a.x, dy2 = b2.y - a.y;
+              bWorld.push({
+                x: a.x, y: a.y,
+                ang: Math.atan2(dy2, dx2) * 180 / Math.PI,
+                len: Math.sqrt(dx2 * dx2 + dy2 * dy2),
+                half: khalf[bk]
+              });
+            }
+            /* 换算成相对粒子骨骼的局部量 */
+            var pRot = Number(frm.rot) || 0;
+            var pRad = -pRot * Math.PI / 180;
+            var pc = Math.cos(pRad), ps2 = Math.sin(pRad);
+            var localList = [];
+            for (var bk2 = 0; bk2 < bl; bk2++) {
+              var w = bWorld[bk2];
+              var rx, ry, rrot;
+              if (bk2 === 0) {
+                /* 相对粒子骨骼：先平移再逆转粒子旋转 */
+                var dx3 = w.x - (Number(frm.x) || 0), dy3 = w.y - (Number(frm.y) || 0);
+                rx = dx3 * pc - dy3 * ps2;
+                ry = dx3 * ps2 + dy3 * pc;
+                rrot = w.ang - pRot;
+              } else {
+                /* 相对上一根骨骼：上一根的局部 X 轴方向就是它的世界朝向，
+                   所以子骨骼的局部平移 = (上一段长, 0)，旋转 = 角度差 */
+                rx = bWorld[bk2 - 1].len / REST_LEN;
+                ry = 0;
+                rrot = w.ang - bWorld[bk2 - 1].ang;
+              }
+              localList.push({
+                x: rx, y: ry, rot: rrot,
+                sx: 1,
+                /* scaleY 把静止半宽缩放到当前半宽（顶点相对骨骼原点的 Y 偏移被缩放） */
+                sy: REST_HALF > 1e-6 ? (w.half / REST_HALF) : 1
+              });
+            }
+            boneLocal.push(localList);
+          }
+
+          trailExport.list.push({
+            gid: gid,
+            bones: boneNames,
+            meshName: meshName,
+            slotName: slotName,
+            keys: frames.map(function (f2) { return { time: f2.time }; }),
+            boneLocal: boneLocal
+          });
+        });
+      })();
+
       anims.forEach(function (an) {
         var animBones = {};
         var animSlots = {};
@@ -23099,6 +23653,67 @@ window.addEventListener('unhandledrejection', function (event) {
               animSlots[firstSlot].attachment.push({ time: spineTime(an.len), name: tail.name });
               keyCount.frames++;
             }
+          }
+        }
+        /* ===== 拖尾导出（2026-12-08）：骨骼链 + 蒙皮网格 =====
+           结构（每颗粒子一套，挂在它的粒子骨骼下面）：
+             <粒子骨>_T0 → _T1 → ... → _T{bl-1}      骨骼链（父子相连）
+             槽位 <粒子骨>_T → 网格附件 <粒子骨>_TM
+           做法：
+             ① 每一帧的带子几何在烘焙时已经存进 key.trail（中心线 + 半宽）；
+             ② 把中心线重采样成 bl+1 个**骨骼节点**，于是 bl 段骨骼；
+             ③ 网格顶点按列分摊到最近的骨骼上（线性权重），
+                静止姿态取第一帧的带子形状；
+             ④ 动画里写每根骨骼的 translate / rotate / scaleX / scaleY，
+                链式骨骼的局部量 = 父世界逆 × 自己世界。
+           这样在 Spine 里拖 tail 骨骼就能整条弯曲，和参考站导出的结构一致。 */
+        if (trailExport && an === anims[0]) {
+          for (var tq = 0; tq < trailExport.list.length; tq++) {
+            var te = trailExport.list[tq];
+            var tb = te.bones;          /* 骨骼名数组，长度 bl */
+            var tk = te.keys;           /* 每帧：{time, pts:[{x,y}...], normals, half:[...] } */
+            if (!tb.length || !tk.length) continue;
+            /* 逐骨骼写关键帧 */
+            var anyKey = false;
+            for (var bi = 0; bi < tb.length; bi++) {
+              var tr = { translate: [], rotate: [], scale: [] };
+              for (var fi = 0; fi < tk.length; fi++) {
+                var tkf = tk[fi];
+                var seg = te.boneLocal[fi][bi];
+                if (!seg) continue;
+                tr.translate.push({ time: tkf.time, x: spineR4(seg.x), y: spineR4(seg.y) });
+                var rk = { time: tkf.time };
+                rk[ver.rotKey] = spineR4(seg.rot);
+                tr.rotate.push(rk);
+                tr.scale.push({ time: tkf.time, x: spineR4(seg.sx), y: spineR4(seg.sy) });
+              }
+              if (!tr.translate.length) continue;
+              animBones[tb[bi]] = tr;
+              anyKey = true;
+              keyCount.frames += tr.translate.length * 3;
+              keyCount.tracks += 3;
+            }
+            /* 槽位挂 / 摘网格附件：和粒子同步（出生挂、死亡摘）。
+               槽位名要用建骨骼时定的那个（te.slotName = <粒子骨>_TS），
+               不能自己拿骨骼名拼 —— 拼出来是 _T0_S，和实际槽位对不上，
+               附件轨道就写了也不会生效（第一版就是这么错的）。 */
+            var tslot = te.slotName;
+            var teIt = an.items[te.gid];
+            if (teIt && teIt.segs && teIt.segs.length) {
+              var tAtt = [];
+              for (var tsi = 0; tsi < teIt.segs.length; tsi++) {
+                var tsg = teIt.segs[tsi];
+                var tnext = teIt.segs[tsi + 1];
+                tAtt.push({ time: spineTime(tsg.from), name: te.meshName });
+                if (tsg.closed && !(tnext && tnext.from <= tsg.to + 1e-6)) {
+                  tAtt.push({ time: spineTime(tsg.to), name: null });
+                }
+              }
+              animSlots[tslot] = { attachment: tAtt };
+              keyCount.frames += tAtt.length;
+              keyCount.tracks += 1;
+            }
+            if (anyKey) trailExport.emitted++;
           }
         }
         an.animBones = animBones;
@@ -24947,7 +25562,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.73',
+    version: '1.74',
     enter: enter,
     leave: leave,
     getState: function () {
