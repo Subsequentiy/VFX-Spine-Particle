@@ -2980,7 +2980,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.79</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.80</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3108,7 +3108,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.79</span>
+          <span class="version">v1.80</span>
         </div>
       </div>
     </aside>
@@ -13599,8 +13599,13 @@ window.addEventListener('unhandledrejection', function (event) {
                curve  = 按 widthCurve 走生命周期内宽度 */
           widthScaleMode: 'follow',
           widthCurve: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+          /* 宽度曲线的纵轴范围默认 0~1（2026-12-08 按用户要求修）：
+             曲线是**乘在初始宽度上的倍率**，默认点值 1 → 倍率 1 → 切到曲线时和
+             固定宽度看起来一样。原先这里默认 0~2，于是默认点值 1 被归一化成 0.5，
+             一切到曲线宽度就突然减半，看着像「没乘在基准上」。
+             要放大到 2 倍宽就把范围改成 0~2、点值填 2（范围是纵轴刻度）。 */
           widthCurveMin: 0,
-          widthCurveMax: 2,
+          widthCurveMax: 1,
           /* 形状曲线（profileMode2，2026-12-08 按用户要求加）：
                自变量是**沿拖尾方向的 u**（0 = 尾端，1 = 首段），控制宽度轮廓。
                fixed 时用 1（等宽）。 */
@@ -16761,11 +16766,18 @@ window.addEventListener('unhandledrejection', function (event) {
        结果一条拖尾上重复出现了十几个小贴图，用户报「加入贴图后复杂了很多贴图」。
        正确做法：每格只取贴图的**对应切片** ——
        第 c 格取 u ∈ [c/cols, (c+1)/cols] 那一条，依次拼起来就是整张图拉伸的效果。
-       角度（0/90/180/270）是在 UV 空间绕中心转，同样按切片取。 */
-    var timg = cfg.texUrl ? trailTexImage(cfg.texUrl) : null;
-    var trot = rad(Number(cfg.texRotation) || 0);
-    var imgW = timg ? (timg.naturalWidth || timg.width || 1) : 1;
-    var imgH = timg ? (timg.naturalHeight || timg.height || 1) : 1;
+
+       ⚠️ 角度不能在这里用 ctx.rotate 转（2026-12-08 修，用户报「90/180/270 全不正常」）：
+       走到这里时坐标系已经被 `ctx.transform(ex,ey,fx,fy,...)` 变成**这一格的斜切仿射系**
+       了 —— 在上面再 rotate 90°，那条本来就只覆盖 u 方向 1/cols 的**窄切片**会被转到
+       垂直方向，每格采到的都是贴图里一条不相干的细缝，整条拖尾就碎成一片小方块。
+       正确做法：把贴图**预旋转**到一张离屏画布，之后所有切片逻辑一个字都不用改
+       （UI 只提供 0/90/180/270，预旋转与「转贴图」完全等价，也没有重采样误差）。 */
+    var timg = null, imgW = 1, imgH = 1;
+    if (cfg.texUrl) {
+      timg = trailTexRotated(cfg.texUrl, cfg.texRotation);
+      if (timg) { imgW = timg.width || 1; imgH = timg.height || 1; }
+    }
 
     ctx.save();
     ctx.globalAlpha = a;
@@ -16783,10 +16795,10 @@ window.addEventListener('unhandledrejection', function (event) {
       var b1 = toScreen(p1.x - n1.x * w1, p1.y - n1.y * w1);
       if (timg) {
         /* 先按屏幕坐标裁出这一格，再把「贴图像素 → 这一格」的仿射矩阵压上去。
-           三次变换按调用顺序复合，几何点先过最后一次调用的变换：
+           两次变换按调用顺序复合，几何点先过最后一次调用的变换：
              ① 单位方块 (u,v) → 屏幕（用这一格的两条边向量）
-             ② UV 空间绕中心旋转（角度）
-             ③ 贴图像素 → 该格的 u,v 切片（含平移 -c） */
+             ② 贴图像素 → 该格的 u,v 切片（含平移 -c）
+           角度已经在 trailTexRotated 里把图转好了，这里不再动。 */
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(a0[0], a0[1]);
@@ -16798,11 +16810,6 @@ window.addEventListener('unhandledrejection', function (event) {
         var ex = a1[0] - a0[0], ey = a1[1] - a0[1];
         var fx = b0[0] - a0[0], fy = b0[1] - a0[1];
         ctx.transform(ex, ey, fx, fy, a0[0], a0[1]);
-        if (trot) {
-          ctx.translate(0.5, 0.5);
-          ctx.rotate(trot);
-          ctx.translate(-0.5, -0.5);
-        }
         ctx.transform(cols / imgW, 0, 0, 1 / imgH, -c, 0);
         ctx.drawImage(timg, 0, 0);
         ctx.restore();
@@ -16817,6 +16824,41 @@ window.addEventListener('unhandledrejection', function (event) {
       }
     }
     ctx.restore();
+  }
+
+  /* 把拖尾贴图按 90° 的倍数**预旋转**到一张离屏画布（2026-12-08）。
+     为什么不在绘制时 ctx.rotate：那时坐标系已经是每一格的斜切仿射系，
+     旋转 90° 会把窄切片转到错误方向（用户报「90/180/270 全不正常」）。
+     预旋转等价于「转贴图本身」，且切片逻辑完全不用改。
+     结果按 url + 角度缓存 —— 每帧重建一张 canvas 会把预览拖垮。
+     图还没解码好时返回 null 且**不缓存**，等解码完下一次调用再生成。 */
+  var trailTexRotCache = Object.create(null);
+  function trailTexRotated(url, deg) {
+    if (!url) return null;
+    var d = (((Math.round((Number(deg) || 0) / 90) * 90) % 360) + 360) % 360;
+    var key = url + '|' + d;
+    var hit = trailTexRotCache[key];
+    if (hit) return hit;
+    var img = trailTexImage(url);
+    if (!img) return null;
+    var iw = img.naturalWidth || img.width || 0;
+    var ih = img.naturalHeight || img.height || 0;
+    if (!iw || !ih) return null;
+    if (d === 0) {
+      /* 0° 不用另建画布，直接用原图 —— 少一次 drawImage 开销 */
+      trailTexRotCache[key] = img;
+      return img;
+    }
+    var swap = (d === 90 || d === 270);
+    var cv = document.createElement('canvas');
+    cv.width = swap ? ih : iw;
+    cv.height = swap ? iw : ih;
+    var g = cv.getContext('2d');
+    g.translate(cv.width / 2, cv.height / 2);
+    g.rotate(d * Math.PI / 180);
+    g.drawImage(img, -iw / 2, -ih / 2);
+    trailTexRotCache[key] = cv;
+    return cv;
   }
 
   /* 拖尾贴图的解码图缓存（按 url，2026-12-08）：
@@ -24254,15 +24296,21 @@ window.addEventListener('unhandledrejection', function (event) {
           else if (String(tc.texId || '')) {
             var ti3 = textureInfo('img:' + String(tc.texId));
             if (ti3) trailTex = ti3;
-          }          /* UV 旋转：绕 (0.5, 0.5) 转 trailRotDeg 度。网格的 UV 是按
-             「整条带子铺满一张图」算的，转 UV 就等于把贴图绕自己中心转。 */
-          if (Math.abs(trailRotDeg) > 1e-6) {
-            var rrad = rad(trailRotDeg);
-            var rcos = Math.cos(rrad), rsin = Math.sin(rrad);
+          }
+          /* 贴图角度写进 UV（2026-12-08）。
+             角度只取 0/90/180/270，所以这里用**坐标置换**而不是真的旋转矩阵：
+             真转 90° 会让 UV 跑出 [0,1]（例如 (0,0)→(1,0)），Spine 采样到图外边缘被拉伸。
+             置换把 [0,1]² 映到自身，不会越界。
+             方向按「与预览同向」推的：预览把贴图预旋转 +90°（顺时针），
+             屏幕上 (a,b) 处显示原图 (b, 1-a)；要让导出的采样位置一致，
+             需要 P(u,v) = (1-v, u)。所以下面是 90°↔270° 对调过的顺序。 */
+          var rotQ = (((Math.round(trailRotDeg / 90) * 90) % 360) + 360) % 360;
+          if (rotQ) {
             for (var ui = 0; ui < uvs.length; ui += 2) {
-              var uu0 = uvs[ui] - 0.5, vv0 = uvs[ui + 1] - 0.5;
-              uvs[ui] = spineR4(0.5 + uu0 * rcos - vv0 * rsin);
-              uvs[ui + 1] = spineR4(0.5 + uu0 * rsin + vv0 * rcos);
+              var uu0 = uvs[ui], vv0 = uvs[ui + 1];
+              if (rotQ === 90) { uvs[ui] = spineR4(1 - vv0); uvs[ui + 1] = spineR4(uu0); }
+              else if (rotQ === 180) { uvs[ui] = spineR4(1 - uu0); uvs[ui + 1] = spineR4(1 - vv0); }
+              else { uvs[ui] = spineR4(vv0); uvs[ui + 1] = spineR4(1 - uu0); }
             }
           }
           var mMax = Math.max(1, Math.max(trailTex.w || 1, trailTex.h || 1));
@@ -26400,7 +26448,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.79',
+    version: '1.80',
     enter: enter,
     leave: leave,
     getState: function () {
