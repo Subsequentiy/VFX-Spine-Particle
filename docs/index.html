@@ -3007,7 +3007,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.84</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.85</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3135,7 +3135,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.84</span>
+          <span class="version">v1.85</span>
         </div>
       </div>
     </aside>
@@ -13668,9 +13668,17 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 拖尾自己的贴图（2026-12-08 按用户要求新增，可以独立于粒子贴图）：
                texUrl/texName 是选的图，texRotation 是贴图绕自身中心旋转的角度。
                空 = 用粒子的贴图。 */
+          /* 拖尾贴图开关（2026-12-08 按用户要求）：默认**打开**。
+             关掉时整条拖尾退回纯色（不读 texUrl），相当于临时停用贴图、
+             不用把图删掉。 */
+          texOn: true,
           texUrl: '',
           texName: '',
           texRotation: 0,
+          /* 关闭粒子渲染（2026-12-08 按用户要求）：
+             勾上后**不画粒子本体、只画拖尾**，用来单独看拖尾的形状。
+             拖尾自己的一切（长度/宽度/透明度/颜色/贴图）照常工作。 */
+          hideParticle: false,
           rows: 2,
           cols: 5,
           bones: 3
@@ -16781,7 +16789,7 @@ window.addEventListener('unhandledrejection', function (event) {
          · 贴图：至少 48 段，但**粒子多时降级到 24** ——
            贴图每段都要 clip + drawImage，几百颗粒子 × 48 段会把预览拖垮。
        导出的网格仍按用户设的 `网格列`走，不擅自改用户的数据。 */
-    var hasTex = !!cfg.texUrl;
+    var hasTex = !!(cfg.texUrl && cfg.texOn !== false);
     var partCount = (sim.particles && sim.particles.length) || 1;
     var texSegs = partCount > 40 ? 24 : 48;
     var cols = Math.max(colsCfg, hasTex ? texSegs : 48);
@@ -16851,7 +16859,7 @@ window.addEventListener('unhandledrejection', function (event) {
        正确做法：把贴图**预旋转**到一张离屏画布，之后所有切片逻辑一个字都不用改
        （UI 只提供 0/90/180/270，预旋转与「转贴图」完全等价，也没有重采样误差）。 */
     var timg = null, imgW = 1, imgH = 1;
-    if (cfg.texUrl) {
+    if (cfg.texUrl && cfg.texOn !== false) {
       timg = trailTexRotated(cfg.texUrl, cfg.texRotation);
       if (timg) { imgW = timg.width || 1; imgH = timg.height || 1; }
     }
@@ -16859,6 +16867,34 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.save();
     ctx.globalAlpha = a;
     ctx.fillStyle = col;
+    /* 纯色模式：**整条带子一次填充**（2026-12-08 继续优化锯齿）。
+       逐格 fill 时每格边界都会被抗锯齿，哪怕外扩 0.7px 也还是会在密排时
+       留下发丝级接缝，边缘也还是一段段直线。这里改成：
+       沿上边描一整条折线 → 沿下边描回来 → closePath → 一次 fill。
+       整个轮廓是一条闭合路径，内部没有任何接缝，边缘也不再有「格」的概念，
+       锯齿只取决于分段数（现在 48 段足够细）。
+       贴图模式做不到这一点：贴图要按格取不同切片，只能逐格 clip+drawImage。 */
+    if (!timg) {
+      ctx.beginPath();
+      for (var up = 0; up <= cols; up++) {
+        var uu = up / cols;
+        var wu = w * trailWidthProfile(cfg, uu) * 0.5;
+        var pu = geo.pts[up], nu = geo.normals[up];
+        var sp = toScreen(pu.x + nu.x * wu, pu.y + nu.y * wu);
+        if (up === 0) ctx.moveTo(sp[0], sp[1]); else ctx.lineTo(sp[0], sp[1]);
+      }
+      for (var dn = cols; dn >= 0; dn--) {
+        var ud = dn / cols;
+        var wd = w * trailWidthProfile(cfg, ud) * 0.5;
+        var pd = geo.pts[dn], nd = geo.normals[dn];
+        var sd = toScreen(pd.x - nd.x * wd, pd.y - nd.y * wd);
+        ctx.lineTo(sd[0], sd[1]);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
     for (var c = 0; c < cols; c++) {
       var u0 = c / cols, u1 = (c + 1) / cols;
       var w0 = w * trailWidthProfile(cfg, u0) * 0.5;
@@ -16900,14 +16936,6 @@ window.addEventListener('unhandledrejection', function (event) {
         ctx.transform(cols / imgW, 0, 0, 1 / imgH, -c, 0);
         ctx.drawImage(timg, 0, 0);
         ctx.restore();
-      } else {
-        ctx.beginPath();
-        ctx.moveTo(a0e[0], a0e[1]);
-        ctx.lineTo(a1e[0], a1e[1]);
-        ctx.lineTo(b1e[0], b1e[1]);
-        ctx.lineTo(b0e[0], b0e[1]);
-        ctx.closePath();
-        ctx.fill();
       }
     }
     ctx.restore();
@@ -17089,8 +17117,11 @@ window.addEventListener('unhandledrejection', function (event) {
       if (trailVisible) {
         drawTrailRibbon(ctx, s, p, trailCfg, cx, cy, zoom, u, cs, ramp, sf);
       }
-      /* 粒子本体不透明时就不画它了（拖尾上面已经单独处理过） */
+      /* 粒子本体不透明时就不画它了（拖尾上面已经单独处理过）。
+         「关闭粒子渲染」勾上时同理：只跳过本体，拖尾照画
+         —— 拖尾的绘制在上面已经完成，这里一个 continue 就够了。 */
       if (alpha <= 0.002) continue;
+      if (trailCfg.enabled && trailCfg.hideParticle) continue;
       var spr = spriteFor(s, p, cs.c);
       if (!spr) continue;
       /* 大小分离 XY（2026-11-03 第二十四轮）：宽吃 X 倍率、高吃 Y 倍率。
@@ -18109,10 +18140,13 @@ window.addEventListener('unhandledrejection', function (event) {
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
       fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' }) +
-      /* 拖尾贴图整组放到**最下面**（2026-12-08 按用户要求）：
-         它是「这张带子用什么图」的素材设定，和上面那些数值参数不是一类，
-         夹在中间容易和「宽度 / 颜色」混在一起看。 */
-      fTrailImageRow(tr);
+      /* 拖尾贴图整组（2026-12-08 按用户要求）：先一个「拖尾贴图」标题行 + 开关
+         （默认打开），下面才是缩略图 / 角度 / 清除贴图。
+         关掉开关时整条拖尾退回纯色，贴图选择留在那儿没丢。 */
+      fCheck('拖尾贴图', 'modifiers.trail.texOn', W, null, { head: true }) +
+      fTrailImageRow(tr) +
+      /* 关闭粒子渲染：勾上只画拖尾、不画粒子本体，用来单独看拖尾形状 */
+      fCheck('关闭粒子渲染', 'modifiers.trail.hideParticle', W);
   }
 
   /* 拖尾贴图那一行：缩略图（点了选图）+ 角度 + 清除按钮。
@@ -18127,7 +18161,7 @@ window.addEventListener('unhandledrejection', function (event) {
        行尾那颗 ▾ 在最右 18px —— 和别的行完全对齐（2026-12-08 按用户要求）。
        贴图框是 48 高、输入框只有 25 高，所以整行按**顶边对齐**（见 CSS
        .pt-field-pick-row-top），不然居中会让贴图框上下各冒出一截。 */
-    return '<div class="pt-field pt-val-field pt-field-pick-row pt-field-pick-row-top" data-when="modifiers.trail.enabled=true">' +
+    return '<div class="pt-field pt-val-field pt-field-pick-row pt-field-pick-row-top" data-when="modifiers.trail.enabled=true" data-off-when="modifiers.trail.texOn=true">' +
       '<span class="pt-label pt-pick-label">' +
         '<span class="pt-field-drop" data-trail-pick="1" aria-label="选择拖尾贴图" title="' +
           escapeHtml(tr && tr.texName ? tr.texName : '选择拖尾贴图') + '">' +
@@ -24253,7 +24287,7 @@ window.addEventListener('unhandledrejection', function (event) {
          图还没解码出来时先跳过，本次导出退回粒子贴图。 */
       var trailOwnTex = null;
       var trailCfgForTex = (s.modifiers && s.modifiers.trail) || null;
-      if (trailCfgForTex && trailCfgForTex.enabled) {
+      if (trailCfgForTex && trailCfgForTex.enabled && trailCfgForTex.texOn !== false) {
         var ownInfo = trailTextureInfo(trailCfgForTex);
         if (ownInfo) {
           trailOwnTex = ownInfo;
@@ -24587,7 +24621,8 @@ window.addEventListener('unhandledrejection', function (event) {
              拖尾贴图的 UV 还要按「旋转」绕中心转一下 —— 和预览一致。 */
           var trailTex = info.tex;
           var trailRotDeg = Number(tc.texRotation) || 0;
-          var ownTex = trailTextureInfo(tc);
+          /* 「拖尾贴图」开关关掉时不用自己的图，退回粒子贴图（和预览一致） */
+          var ownTex = (tc.texOn !== false) ? trailTextureInfo(tc) : null;
           if (ownTex) { trailTex = ownTex; trailRotDeg = ownTex.rot; }
           else if (String(tc.texId || '')) {
             var ti3 = textureInfo('img:' + String(tc.texId));
@@ -26744,7 +26779,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.84',
+    version: '1.85',
     enter: enter,
     leave: leave,
     getState: function () {
