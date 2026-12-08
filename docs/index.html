@@ -2980,7 +2980,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.80</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.81</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3108,7 +3108,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.80</span>
+          <span class="version">v1.81</span>
         </div>
       </div>
     </aside>
@@ -13553,18 +13553,19 @@ window.addEventListener('unhandledrejection', function (event) {
              绘制/导出时按 age 往回取 cols 个采样点 → 求中心线 → 求法线 → 生成网格。
            拖尾长度本质是**时间窗**：trailTime = 长度 ÷ 初速度，
            所以快慢不同的粒子拖尾视觉长度才一致。
-            字段（2026-12-08 按用户要求重命名 / 合并过一轮）：
+            字段（2026-12-08 按用户要求重命名 / 拆分过一轮）：
               enabled          总开关
-              lengthMode       长度三态（一行搞定）：fixed 一个值 / random 两个值 / curve 生命周期内长度
-              length           长度（固定值，也是 curve 模式的基准）
+              lengthMode       长度两态：fixed 一个值 / random 两个值
+              length           长度（基准值，生命周期内长度的曲线也乘在它上面）
               lengthMin/Max    随机区间（默认 50~100）
-              lengthCurve/...  长度曲线 + 范围（自变量 = 生命进度）
+              lengthCurveOn    生命周期内长度开关
+              lengthCurve/...  长度曲线 + 范围（自变量 = 生命进度；默认一条水平直线）
               widthMode        初始宽度取值：fixed / random
               width            初始宽度
               widthMin/Max     随机区间
               widthScaleMode   宽度缩放：follow（跟随粒子缩放）/ fixed（保持初始宽度）/ curve（生命周期内宽度）
               widthCurve/...   宽度曲线 + 范围
-              profileMode2     形状模式：fixed（等宽）/ curve（形状曲线）
+              profileMode2     形状曲线模式：fixed（等宽）/ curve（形状曲线）
               widthProfile/... 形状曲线 + 范围（自变量 = 沿拖尾方向的 u，0=尾端 1=首段）
               opacityMode      透明度：follow（跟随粒子）/ fixed（=1）/ curve（生命周期内）
               opacityCurve/... 透明度曲线 + 范围
@@ -13586,7 +13587,14 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 随机区间默认 50~100（2026-12-08 按用户要求） */
           lengthMin: 50,
           lengthMax: 100,
-          lengthCurve: [{ t: 0, v: 0 }, { t: 0.15, v: 1 }, { t: 1, v: 1 }],
+          /* 生命周期内长度（2026-12-08 按用户要求拆成独立开关）：
+             lengthCurveOn 开着才用 lengthCurve。
+             曲线默认是**一条水平直线**（两头都是 1 = 倍率 1），
+             这样一打开不会突然变形，用户再自己去拉点。
+             原先默认是 0 → 1 的折线，看着像是「长度自己长了」，
+             而且首尾两个点压在画布边缘上不好抓。 */
+          lengthCurveOn: false,
+          lengthCurve: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
           lengthCurveMin: 0,
           lengthCurveMax: 1,
           widthMode: 'fixed',
@@ -13606,12 +13614,14 @@ window.addEventListener('unhandledrejection', function (event) {
              要放大到 2 倍宽就把范围改成 0~2、点值填 2（范围是纵轴刻度）。 */
           widthCurveMin: 0,
           widthCurveMax: 1,
-          /* 形状曲线（profileMode2，2026-12-08 按用户要求加）：
+          /* 形状曲线（profileMode2，2026-12-08 按用户要求加，名字就叫「形状曲线」）：
                自变量是**沿拖尾方向的 u**（0 = 尾端，1 = 首段），控制宽度轮廓。
-               fixed 时用 1（等宽）。 */
+               fixed 时用 1（等宽）。
+               曲线默认是**一条水平直线**（两头 1 = 等宽），和长度曲线一样：
+               一打开不该突然变样子，等用户自己去拉点。 */
           profileMode2: 'fixed',
           widthProfileOn: false,
-          widthProfile: [{ t: 0, v: 1 }, { t: 1, v: 0 }],
+          widthProfile: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
           widthProfileMin: 0,
           widthProfileMax: 1,
           opacityMode: 'follow',
@@ -16588,10 +16598,9 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 长度的随机值在出生时就定好了（p.trailLength），没有就用配置的固定值 */
     var baseLen = (p.trailLength != null) ? p.trailLength
       : ((cfg.lengthMode === 'random') ? (Number(cfg.lengthMin) || 0) : (Number(cfg.length) || 0));
-    /* 长度随生命进度变化的曲线（2026-12-08）：
-       lengthMode 现在是三态 fixed / random / curve（用户要求合并成一行），
-       曲线模式下基础长度仍取 length（「一个值」那一格），曲线再乘上去。 */
-    if (String(cfg.lengthMode || 'fixed') === 'curve') {
+    /* 生命周期内长度（2026-12-08）：由独立的开关 lengthCurveOn 控制，
+       开了之后曲线是**乘在长度基准值上的倍率**（到「长度」那一行取基准）。 */
+    if (cfg.lengthCurveOn) {
       var lcv = trailCurveValue(cfg.lengthCurve, clamp(p.age / p.life, 0, 1));
       if (lcv != null) {
         var lk = trailCurveNorm(lcv, cfg.lengthCurveMin, cfg.lengthCurveMax);
@@ -17927,18 +17936,16 @@ window.addEventListener('unhandledrejection', function (event) {
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
     var W = 'modifiers.trail.enabled=true';
     return fCheck('拖尾', 'modifiers.trail.enabled', null, null, { head: true }) +
-      /* 「初始长度」一行搞定三种模式（2026-12-08 按用户要求合并）：
-           一个值  = 固定
-           两个值  = 随机
-           再点一下 = 曲线（生命周期内长度）
-         所以原来独立的「长度（固定/曲线）」那一行删掉了 ——
-         它就长在这一行的 ▾ 上，不再单占一行。
-         行标题也改回「长度」：三种模式都在这一行里，「初始」二字反而多余。 */
+      /* 长度分两行（2026-12-08 按用户要求拆开）：
+           「长度」—— 一个值 = 固定、两个值 = 随机（那颗 ▾ 只管这两态）
+           「生命周期内长度」—— 独立的一个开关，开了才用下面的曲线
+         上一版把三态挤在一颗 ▾ 上，用户实测后要求拆回来，
+         并且明确要「生命周期内长度」这个名字。 */
       fModeRow('长度', 'modifiers.trail.lengthMode', 'modifiers.trail.lengthMin', 'modifiers.trail.lengthMax', {
-        step: 10, min: 0, fixedPath: 'modifiers.trail.length', when: W, ariaName: '拖尾长度',
-        cycle: ['fixed', 'random', 'curve'], keepFixedOnCycle: true
+        step: 10, min: 0, fixedPath: 'modifiers.trail.length', when: W, ariaName: '拖尾长度'
       }) +
-      fTrailCurveBox('length', '拖尾长度', W + ';modifiers.trail.lengthMode=curve', 10) +
+      fCheck('生命周期内长度', 'modifiers.trail.lengthCurveOn', W) +
+      fTrailCurveBox('length', '生命周期内长度', W + ';modifiers.trail.lengthCurveOn=true', 10) +
       fModeRow('初始宽度', 'modifiers.trail.widthMode', 'modifiers.trail.widthMin', 'modifiers.trail.widthMax', {
         step: 1, min: 0, fixedPath: 'modifiers.trail.width', when: W, ariaName: '拖尾初始宽度'
       }) +
@@ -17959,9 +17966,10 @@ window.addEventListener('unhandledrejection', function (event) {
           escapeHtml(tr.color || '#ffffff') + '" aria-label="拖尾颜色"></span>' +
       '</div>' +
       fTrailCurveBox('color', '拖尾颜色', W + ';modifiers.trail.colorMode=curve', 0.05) +
-      /* 形状曲线（2026-12-08 按用户要求新增）：控制「拖尾首段 → 尾端」的宽度轮廓 */
-      fCycle('形状', 'modifiers.trail.profileMode2', [['fixed', '固定'], ['curve', '曲线']], W, true) +
-      fTrailCurveBox('shape', '拖尾形状', W + ';modifiers.trail.profileMode2=curve', 0.1) +
+      /* 形状曲线（2026-12-08 按用户要求改名，原「形状」）：
+         控制「拖尾首段 → 尾端」的宽度轮廓。 */
+      fCycle('形状曲线', 'modifiers.trail.profileMode2', [['fixed', '固定'], ['curve', '曲线']], W, true) +
+      fTrailCurveBox('shape', '形状曲线', W + ';modifiers.trail.profileMode2=curve', 0.1) +
       fTrailImageRow(tr) +
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
@@ -18023,7 +18031,6 @@ window.addEventListener('unhandledrejection', function (event) {
           '<option value="custom">自定义</option>' +
           '<option value="linear-up">线性上升</option>' +
           '<option value="linear-down">线性下降</option>' +
-          '<option value="ease">先快后慢</option>' +
         '</select>' +
         (isColor ? '' :
           '<div class="pt-seg pt-interp" data-trail-curve-interp="' + ch + '" role="group" aria-label="' + title + '插值方式">' +
@@ -18533,19 +18540,26 @@ window.addEventListener('unhandledrejection', function (event) {
     var pts = trailCurvePoints(tr, ch);
     var spec = TRAIL_CURVE_CH[ch];
     var rng = trailCurveRange(tr, ch);
+    /* 坐标映射走公共函数（2026-12-08 修「首尾两个点看不到」）：
+       原来 t=0 的点画在 x=0、t=1 的画在 x=W，半径 3.2 的圆各有一半落在画布外，
+       最边上那两个点看着像是「没有」。纵轴同理。
+       内边距留出来之后，两端和四角都是完整的圆点。
+       命中共用同一个映射，保证点哪儿中哪儿。 */
+    var map = trailCurveMap(W, H, rng);
+    var PAD = map.pad, PW = map.plotW;
     if (spec.isColor) {
       /* 颜色通道：画一条渐变色条（而不是折线），直观表示沿途颜色 */
       var keys = tr.colorKeys || [];
       if (keys.length) {
-        var grad = ctx.createLinearGradient(0, 0, W, 0);
+        var grad = ctx.createLinearGradient(PAD, 0, PAD + PW, 0);
         for (var ki = 0; ki < keys.length; ki++) {
           var kk = keys[ki];
           grad.addColorStop(clamp(Number(kk.t) || 0, 0, 1), String(kk.color || '#ffffff'));
         }
         ctx.fillStyle = grad;
-        ctx.fillRect(0, H * 0.25, W, H * 0.5);
+        ctx.fillRect(PAD, H * 0.25, PW, H * 0.5);
         ctx.strokeStyle = 'rgba(255,255,255,.25)';
-        ctx.strokeRect(0.5, H * 0.25 + 0.5, W - 1, H * 0.5 - 1);
+        ctx.strokeRect(PAD + 0.5, H * 0.25 + 0.5, PW - 1, H * 0.5 - 1);
       }
       return;
     }
@@ -18555,20 +18569,24 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       for (var pi = 0; pi < pts.length; pi++) {
-        var x = clamp(pts[pi].t, 0, 1) * W;
-        var y = H - ((clamp(pts[pi].v, rng[0], rng[1]) - rng[0]) / (rng[1] - rng[0])) * H;
+        var x = map.xOf(pts[pi].t);
+        var y = map.yOf(pts[pi].v);
         if (pi === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.stroke();
     }
     /* 控制点 */
-    ctx.fillStyle = '#c4b5fd';
     pts.forEach(function (pp) {
-      var x = clamp(pp.t, 0, 1) * W;
-      var y = H - ((clamp(pp.v, rng[0], rng[1]) - rng[0]) / (rng[1] - rng[0])) * H;
+      var x = map.xOf(pp.t);
+      var y = map.yOf(pp.v);
+      ctx.fillStyle = '#c4b5fd';
       ctx.beginPath();
       ctx.arc(x, y, 3.2, 0, Math.PI * 2);
       ctx.fill();
+      /* 描一圈深色边：贴到网格线/色条上时也看得清（首尾两个点最容易被背景吞掉） */
+      ctx.strokeStyle = 'rgba(10,12,18,.85)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
     });
   }
 
@@ -19719,21 +19737,40 @@ window.addEventListener('unhandledrejection', function (event) {
      双击增删色标。 */
   var trailCurveDrag = null;
 
+  /* 曲线画布的坐标映射（2026-12-08）。
+     绘制和「点中哪个点」必须用**同一套**映射，否则留了内边距之后
+     鼠标会偏出去 PAD 个像素、点不中。
+     返回 { xOf(t), yOf(v), pad, plotW, plotH }，参数是画布的 CSS 尺寸。 */
+  var TRAIL_CURVE_PAD = 5;
+  function trailCurveMap(w, h, rng) {
+    var pad = TRAIL_CURVE_PAD;
+    var pw = Math.max(1, w - pad * 2);
+    var ph = Math.max(1, h - pad * 2);
+    return {
+      pad: pad, plotW: pw, plotH: ph,
+      xOf: function (t) { return pad + clamp(t, 0, 1) * pw; },
+      yOf: function (v) {
+        var f = (clamp(v, rng[0], rng[1]) - rng[0]) / (rng[1] - rng[0]);
+        return pad + (1 - f) * ph;
+      }
+    };
+  }
+
   function trailCurveHit(canvas, event, ch, tr) {
     var rect = canvas.getBoundingClientRect();
     var pts = trailCurvePoints(tr, ch);
     var spec = TRAIL_CURVE_CH[ch];
     var rng = trailCurveRange(tr, ch);
-    var H = rect.height || 1;
+    var W = rect.width || 1, H = rect.height || 1;
+    var map = trailCurveMap(W, H, rng);
     var best = -1, bestD = 1e9;
     for (var i = 0; i < pts.length; i++) {
-      var x = clamp(pts[i].t, 0, 1) * rect.width;
-      var y = spec.isColor ? H / 2
-        : H - ((clamp(pts[i].v, rng[0], rng[1]) - rng[0]) / (rng[1] - rng[0])) * H;
+      var x = map.xOf(pts[i].t);
+      var y = spec.isColor ? H / 2 : map.yOf(pts[i].v);
       var d = Math.hypot(event.clientX - rect.left - x, event.clientY - rect.top - y);
       if (d < bestD) { bestD = d; best = i; }
     }
-    return { idx: bestD <= 9 ? best : -1, rect: rect, rng: rng };
+    return { idx: bestD <= 9 ? best : -1, rect: rect, rng: rng, map: map };
   }
 
   function trailCurveSetPoint(tr, ch, idx, t, v) {
@@ -19763,10 +19800,12 @@ window.addEventListener('unhandledrejection', function (event) {
     var canvas = d.canvas;
     var rect = canvas.getBoundingClientRect();
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
-    var t = clamp((event.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+    /* 反算也要扣掉内边距（和绘制共用 trailCurveMap），否则拖到两端时值到不了 0 / 1 */
+    var map = trailCurveMap(rect.width || 1, rect.height || 1, d.rng);
+    var t = clamp(((event.clientX - rect.left) - map.pad) / map.plotW, 0, 1);
     var v = 1;
     if (!TRAIL_CURVE_CH[d.ch].isColor) {
-      var frac = 1 - clamp((event.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+      var frac = 1 - clamp(((event.clientY - rect.top) - map.pad) / map.plotH, 0, 1);
       v = d.rng[0] + frac * (d.rng[1] - d.rng[0]);
     }
     /* 排序不能再拖时乱序：把点按 t 重排，同时跟上被拖的那个点的下标 */
@@ -19803,11 +19842,12 @@ window.addEventListener('unhandledrejection', function (event) {
       if (arr.length <= 2) return;
       arr.splice(hit.idx, 1);
     } else {
-      var t = clamp((event.clientX - hit.rect.left) / Math.max(1, hit.rect.width), 0, 1);
+      /* 加点也要扣内边距（hit.map 和绘制是同一套映射） */
+      var t = clamp(((event.clientX - hit.rect.left) - hit.map.pad) / hit.map.plotW, 0, 1);
       if (spec.isColor) {
         arr.push({ t: t, color: '#ffffff' });
       } else {
-        var frac = 1 - clamp((event.clientY - hit.rect.top) / Math.max(1, hit.rect.height), 0, 1);
+        var frac = 1 - clamp(((event.clientY - hit.rect.top) - hit.map.pad) / hit.map.plotH, 0, 1);
         arr.push({ t: t, v: hit.rng[0] + frac * (hit.rng[1] - hit.rng[0]) });
       }
       arr.sort(function (a, b) { return (Number(a.t) || 0) - (Number(b.t) || 0); });
@@ -19830,12 +19870,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var lo = Number(tr[spec.min]), hi = Number(tr[spec.max]);
     if (!isFinite(lo)) lo = 0;
     if (!isFinite(hi)) hi = ch === 'width' ? 2 : 1;
-    /* 预设按「范围」换算成绝对值。ease 用三点做出「先快后慢」的弯。 */
-    var mid = hi + (lo - hi) * 0.15;      /* 前 15% 就走到八成，后面慢慢收 */
+    /* 预设按「范围」换算成绝对值。只有上升 / 下降两条
+       （「先快后慢」2026-12-08 按用户要求删掉了）。 */
     var shapes = {
       'linear-up': [[0, lo], [1, hi]],
-      'linear-down': [[0, hi], [1, lo]],
-      'ease': [[0, lo], [0.15, mid], [1, hi]]
+      'linear-down': [[0, hi], [1, lo]]
     };
     var shape = shapes[name];
     if (!shape) return;
@@ -26448,7 +26487,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.80',
+    version: '1.81',
     enter: enter,
     leave: leave,
     getState: function () {
