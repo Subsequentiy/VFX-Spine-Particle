@@ -2487,7 +2487,10 @@ body.particle-active .sidebar { display: none !important; }
   background: #171b23; border: 1px solid #2a3040;
   overflow: hidden;
 }
-.pt-field-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* 缩略图用 contain（2026-12-08 按用户反馈「缩略图看不完整」）：
+   原先 cover 会把超出方框的部分裁掉，而拖尾贴图常常是长条/长宽比很大的图，
+   一裁就只剩中间一小块，根本看不出选的是哪张。contain 让整张图缩进方框内。 */
+.pt-field-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .pt-field-plus { font-size: 15px; color: var(--dim); line-height: 1; }
 /* 清除按钮：和 `.pt-num` 同宽同位（78px / 右边缘 1843），高度也取 25px */
 .pt-field-clear {
@@ -2980,7 +2983,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.81</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.82</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3108,7 +3111,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.81</span>
+          <span class="version">v1.82</span>
         </div>
       </div>
     </aside>
@@ -16699,7 +16702,7 @@ window.addEventListener('unhandledrejection', function (event) {
        fixed   固定：生命期内**一直保持初始宽度**，不额外弹 UI
        curve   曲线：按「生命周期内宽度」曲线走（自变量是生命进度 u）
      曲线用 trailCurveValue 求值（不能喂 curveAt —— 格式不同，见那个函数的说明）。 */
-  function trailWidthAt(p, cfg, uAge) {
+  function trailWidthAt(p, cfg, uAge, lifeSF) {
     var baseW = (p.trailWidth != null) ? p.trailWidth
       : ((cfg.widthMode === 'random') ? (Number(cfg.widthMin) || 0) : (Number(cfg.width) || 0));
     var mode = String(cfg.widthScaleMode || 'follow');
@@ -16712,9 +16715,14 @@ window.addEventListener('unhandledrejection', function (event) {
       if (k == null) k = 1;
       return baseW * k;
     }
-    /* follow：跟随粒子的缩放 */
+    /* 跟随：跟着**粒子当前显示的大小**走。
+       lifeSF 是粒子本体的生命期大小系数（sf[0]，没分离 XY 时 x/y 相同）——
+       只乘 p.scale（初始大小）是不够的：粒子随生命缩小/放大时拖尾不动，
+       看起来就是「跟随没生效」。（2026-12-08 按用户反馈修） */
     var pScale = Number(p.scale) || 1;
-    return baseW * pScale;
+    var sf0 = (lifeSF && lifeSF.length) ? Number(lifeSF[0]) : 1;
+    if (!isFinite(sf0)) sf0 = 1;
+    return baseW * pScale * Math.max(0, sf0);
   }
 
   /* 沿拖尾方向的宽度轮廓倍率（形状曲线），自变量是 u（0=尾端 1=首段） */
@@ -16732,35 +16740,62 @@ window.addEventListener('unhandledrejection', function (event) {
      做法：拿 trailGeometry 的中心线 + 法线，沿法线上下各偏移半个宽度，
      按列切成一条条四边形依次填充 —— 和导出的 (rows+1)×(cols+1) 网格是同一套几何，
      只是预览这边逐格 fill 就能画出渐变色，不必真的建网格。 */
-  function drawTrailRibbon(ctx, s, p, cfg, cx, cy, zoom, uAge, cs, ramp) {
-    var cols = Math.max(1, Math.min(64, Math.round(Number(cfg.cols) || 5)));
+  function drawTrailRibbon(ctx, s, p, cfg, cx, cy, zoom, uAge, cs, ramp, lifeSF) {
+    var colsCfg = Math.max(1, Math.min(64, Math.round(Number(cfg.cols) || 5)));
     var rows = Math.max(1, Math.min(16, Math.round(Number(cfg.rows) || 2)));
+    /* 预览的绘制分段数（2026-12-08 修「形状曲线是台阶」）：
+       形状曲线是按列取宽度的，列数就是 `网格列`（默认 5）—— 于是宽度只分 5 级，
+       画出来是一串方台阶，不是平滑的锥形（用户给的图 1）。
+       预览这边按**更细的分段**画（纯色时至少 48 段），形状曲线就顺了；
+       导出的网格仍然按用户设的 `网格列`走，不擅自改用户的数据。
+       贴图模式下不再加密：贴图本身有图案，台阶看不出来，
+       而每段都要 clip + drawImage，加密会明显拖慢预览。 */
+    var hasTex = !!cfg.texUrl;
+    var cols = hasTex ? colsCfg : Math.max(colsCfg, 48);
     var geo = trailGeometry(p, cfg, cols, rows);
     if (!geo) return;
-    var w = trailWidthAt(p, cfg, uAge);
+    var w = trailWidthAt(p, cfg, uAge, lifeSF);
     if (!(w > 0)) return;
 
-    /* 透明度：跟随粒子 / 固定 / 曲线 */
-    var a = clamp(lifeValue((s.life || {}).opacity, uAge), 0, 1) * cs.a * ramp;
+    /* 透明度：跟随粒子 / 固定 / 曲线
+       ⚠️「固定」要**完全不受粒子透明度影响**（2026-12-08 按用户要求）：
+       用户把粒子的透明度调成 0 时发现拖尾也一起没了 —— 两个原因，
+       一个是这里把粒子透明度乘了进去，另一个是调用方在 alpha≈0 时
+       直接把整颗粒子 continue 掉了（拖尾跟着一起被跳过）。
+       两处都改：这里 fixed 直接给 1，调用方那边单独放拖尾出来画。 */
     var opMode = String(cfg.opacityMode || 'follow');
-    if (opMode === 'fixed') a = 1;      /* 固定 = 完全不透明（2026-12-08 按用户要求） */
-    else if (opMode === 'curve') {
-      /* 生命周期内透明度（2026-12-08）：曲线点存绝对值，按范围归一化回 0~1。
-         以前这里喂给 curveAt 的是 {t,v} 对象（格式不对），所以「切到曲线没反应」。 */
+    var a;
+    if (opMode === 'fixed') {
+      a = 1;                             /* 固定 = 完全不透明，与粒子无关 */
+    } else if (opMode === 'curve') {
+      /* 生命周期内透明度：曲线点存绝对值，按范围归一化回 0~1 */
+      a = clamp(lifeValue((s.life || {}).opacity, uAge), 0, 1) * cs.a * ramp;
       var ocv = trailCurveValue(cfg.opacityCurve, clamp(uAge, 0, 1));
       if (ocv != null) {
         var ok2 = trailCurveNorm(ocv, cfg.opacityCurveMin, cfg.opacityCurveMax);
-        a = (ok2 == null) ? a : ok2;
+        if (ok2 != null) a = ok2;
       }
+    } else {
+      /* 跟随：粒子的生命期透明度曲线 × 色标透明度 × 全局淡入淡出 */
+      a = clamp(lifeValue((s.life || {}).opacity, uAge), 0, 1) * cs.a * ramp;
     }
     if (a <= 0.002) return;
 
-    /* 颜色：固定色 / 曲线（沿生命进度取色，2026-12-08 把「渐变」改叫「曲线」） */
+    /* 颜色：固定色 / 曲线（沿生命进度取色，2026-12-08 把「渐变」改叫「曲线」）
+       颜色曲线是**色标**（位置 + 颜色 + 不透明度），色标自带的 alpha 也乘进整体透明度。 */
     var col = cs.c;
+    var stopA = 1;
     if (String(cfg.colorMode || 'fixed') === 'curve' && cfg.colorKeys && cfg.colorKeys.length) {
-      col = trailGradientColor(cfg.colorKeys, clamp(uAge, 0, 1));
+      var stops = trailStops(cfg.colorKeys);
+      col = trailGradientColor(stops, clamp(uAge, 0, 1));
+      var aHere = trailStopAlpha(stops, clamp(uAge, 0, 1));
+      if (aHere != null) stopA = aHere;
     } else if (cfg.color) {
       col = cfg.color;
+    }
+    if (stopA < 1) {
+      a = a * stopA;
+      if (a <= 0.002) return;
     }
 
     /* 世界 → 屏幕：局部坐标经系统摆放换算，再按画布缩放/翻转 */
@@ -16905,6 +16940,31 @@ window.addEventListener('unhandledrejection', function (event) {
     return keys[keys.length - 1].color;
   }
 
+  /* 色标的不透明度（2026-12-08）：颜色曲线改成和「生命周期内颜色」一样之后，
+     每个色标也能带一个 0~1 的 alpha。缺省（老工程没有这个字段）按 1 处理。 */
+  function trailStops(keys) {
+    if (!keys || !keys.length) return [];
+    return keys.map(function (k) {
+      return { t: clamp(Number(k.t) || 0, 0, 1), color: String(k.color || '#ffffff'),
+        a: (k.a == null ? 1 : clamp(Number(k.a), 0, 1)) };
+    }).sort(function (p, q) { return p.t - q.t; });
+  }
+
+  /* 在 t 处插出色标的 alpha（线性） */
+  function trailStopAlpha(stops, t) {
+    if (!stops || !stops.length) return null;
+    if (stops.length === 1 || t <= stops[0].t) return stops[0].a;
+    if (t >= stops[stops.length - 1].t) return stops[stops.length - 1].a;
+    for (var i = 0; i < stops.length - 1; i++) {
+      if (t >= stops[i].t && t <= stops[i + 1].t) {
+        var span = stops[i + 1].t - stops[i].t;
+        var k = span > 1e-6 ? (t - stops[i].t) / span : 0;
+        return stops[i].a + (stops[i + 1].a - stops[i].a) * k;
+      }
+    }
+    return stops[stops.length - 1].a;
+  }
+
   function hexToRgb(h) {
     var m = /^#?([0-9a-f]{6})$/i.exec(String(h || '').trim());
     if (!m) return [255, 255, 255];
@@ -16942,8 +17002,25 @@ window.addEventListener('unhandledrejection', function (event) {
          所以没动过这个参数的粒子，画出来和以前一模一样。 */
       var cs = lifeColorSample(life.color, u);
       var alpha = clamp(lifeValue(life.opacity, u), 0, 1) * cs.a * ramp;
-      if (alpha <= 0.002) continue;
+      /* 拖尾要不要画，和粒子本体透不透明是**两件事**（2026-12-08 修）：
+         用户把粒子透明度调到 0 时，拖尾也跟着一起消失 —— 因为这里一句
+         `if (alpha <= 0.002) continue;` 把整颗（含拖尾）都跳过了。
+         现在先算「拖尾自己是否可见」，拖尾可见就照画，只有粒子本体跳过。
+         拖尾自己的透明度由 drawTrailRibbon 内部按它的模式算（固定时与粒子无关）。 */
       var sf = lifeScale(life.scale, u);
+      var trailVisible = false;
+      if (trailCfg.enabled) {
+        var tOp = String(trailCfg.opacityMode || 'follow');
+        if (tOp === 'fixed') trailVisible = true;
+        else if (tOp === 'curve') {
+          var tcv = trailCurveValue(trailCfg.opacityCurve, u);
+          var tk = (tcv == null) ? 1 : trailCurveNorm(tcv, trailCfg.opacityCurveMin, trailCfg.opacityCurveMax);
+          trailVisible = (tk == null ? 1 : tk) > 0.002;
+        } else {
+          trailVisible = alpha > 0.002;
+        }
+      }
+      if (alpha <= 0.002 && !trailVisible) continue;
       if (sf[0] <= 0.001 && sf[1] <= 0.001) continue;
       /* 局部空间 + 跟随：整块系统**刚性平移**（2026-12-07 对齐参考站的语义）。
          所有粒子都用**当前时刻**的系统位置换算 —— 于是它们作为一个整体
@@ -16957,12 +17034,22 @@ window.addEventListener('unhandledrejection', function (event) {
       var wp = worldFromLocal(s, p.x, p.y, time);
       var sx = cx + wp[0] * zoom;
       var sy = cy - wp[1] * zoom;
-      var spr = spriteFor(s, p, cs.c);
-      if (!spr) continue;
       /* 拖尾（2026-12-08）：画在粒子本体**之前**，这样粒子头压在带子上。
          几何由 trailGeometry 统一算（和导出口径完全相同），这里只负责铺到画布上。
-         宽度沿拖尾方向可以再乘一条「轮廓曲线」（头粗尾细）。 */
-      if (trailCfg.enabled) drawTrailRibbon(ctx, s, p, trailCfg, cx, cy, zoom, u, cs, ramp);
+         宽度沿拖尾方向可以再乘一条「形状曲线」。
+         「宽度缩放 = 跟随」要跟随的是**粒子当前显示的大小** ——
+         也就是初始大小 × 生命期大小曲线（下面算 dw/dh 用的正是这个 sf），
+         所以把 sf[0] 一起传进去；只传 p.scale 的话，
+         粒子自己随生命变小、拖尾却不变，看着就是「没跟随」。
+         注意拖尾要在 spriteFor 之前画：贴图缺失时粒子本体没法画，
+         但拖尾用的是它自己的贴图/纯色，不该跟着一起消失。 */
+      if (trailVisible) {
+        drawTrailRibbon(ctx, s, p, trailCfg, cx, cy, zoom, u, cs, ramp, sf);
+      }
+      /* 粒子本体不透明时就不画它了（拖尾上面已经单独处理过） */
+      if (alpha <= 0.002) continue;
+      var spr = spriteFor(s, p, cs.c);
+      if (!spr) continue;
       /* 大小分离 XY（2026-11-03 第二十四轮）：宽吃 X 倍率、高吃 Y 倍率。
          没分离时 p.sy === p.scale，两个 size 完全相等，和以前一模一样。
          变量不能叫 sy —— 上面刚用它存过粒子的屏幕 y 坐标，同名的 var 会把它
@@ -18044,14 +18131,18 @@ window.addEventListener('unhandledrejection', function (event) {
         '</span></div>' +
       /* 曲线画布 */
       '<canvas class="pt-curve pt-trail-curve" data-trail-curve="' + ch + '" aria-label="' + title + '曲线"></canvas>' +
-      /* 选中点那一行 */
+      /* 选中点那一行：颜色的色标除了「位置 + 颜色」，还给一个不透明度和两颗按钮
+         （删点 / 重置），和「基础属性 → 生命周期内颜色」那一行保持一致（2026-12-08）。 */
       '<div class="pt-life-pt" data-trail-pt-row="' + ch + '">' +
         '<span class="pt-life-pt-tag" data-trail-pt-tag="' + ch + '">第 1/1 点</span>' +
         '<input class="pt-num" type="number" step="0.001" min="0" max="1" data-trail-pt-t="' + ch + '" aria-label="点的位置">' +
         (isColor
-          ? '<input class="pt-color" type="color" data-trail-pt-c="' + ch + '" aria-label="色标颜色">'
+          ? '<input class="pt-color" type="color" data-trail-pt-c="' + ch + '" aria-label="色标颜色">' +
+            '<input class="pt-num" type="number" step="0.01" min="0" max="1" data-trail-pt-a="' + ch + '" aria-label="色标不透明度">'
           : '<input class="pt-num" type="number" step="' + step + '" data-trail-pt-v="' + ch + '" aria-label="点的值">') +
-        '<button class="pt-life-reset" type="button" data-trail-pt-del="' + ch + '">&#10005;</button>' +
+        '<button class="pt-life-reset" type="button" data-trail-pt-del="' + ch + '" aria-label="删除这个点">&#10005;</button>' +
+        /* 颜色通道没有「范围」那一行（色标不需要纵轴刻度），所以重置按钮挪到这一行 */
+        (isColor ? '<button class="pt-life-reset" type="button" data-trail-curve-reset="' + ch + '" aria-label="重置为默认">&#8635;</button>' : '') +
       '</div>' +
       '</div>';
   }
@@ -18548,19 +18639,56 @@ window.addEventListener('unhandledrejection', function (event) {
     var map = trailCurveMap(W, H, rng);
     var PAD = map.pad, PW = map.plotW;
     if (spec.isColor) {
-      /* 颜色通道：画一条渐变色条（而不是折线），直观表示沿途颜色 */
-      var keys = tr.colorKeys || [];
+      /* 颜色通道：画一条渐变色条 + 色标圆点（2026-12-08 按用户要求
+         改成和「基础属性 → 生命周期内颜色」一致的样子）：
+         色条底下垫棋盘格（色标带不透明度时能看出来），色标在色条中线上一排，
+         选中的那个套一圈黄。拖动 / 双击增删走同一套命中逻辑。 */
+      var keys = (tr.colorKeys || []).slice().sort(function (a, b) {
+        return (Number(a.t) || 0) - (Number(b.t) || 0);
+      });
+      var bandTop = H * 0.30, bandH = Math.max(10, H * 0.40);
+      /* 棋盘格 */
+      ctx.fillStyle = '#20242e';
+      ctx.fillRect(PAD, bandTop, PW, bandH);
+      ctx.fillStyle = '#2b303b';
+      for (var gy2 = 0; gy2 * 6 < bandH; gy2++) {
+        for (var gx2 = 0; gx2 * 6 < PW; gx2++) {
+          if ((gx2 + gy2) % 2) continue;
+          ctx.fillRect(PAD + gx2 * 6, bandTop + gy2 * 6,
+            Math.min(6, PW - gx2 * 6), Math.min(6, bandH - gy2 * 6));
+        }
+      }
       if (keys.length) {
         var grad = ctx.createLinearGradient(PAD, 0, PAD + PW, 0);
-        for (var ki = 0; ki < keys.length; ki++) {
-          var kk = keys[ki];
+        keys.forEach(function (kk) {
           grad.addColorStop(clamp(Number(kk.t) || 0, 0, 1), String(kk.color || '#ffffff'));
-        }
+        });
         ctx.fillStyle = grad;
-        ctx.fillRect(PAD, H * 0.25, PW, H * 0.5);
-        ctx.strokeStyle = 'rgba(255,255,255,.25)';
-        ctx.strokeRect(PAD + 0.5, H * 0.25 + 0.5, PW - 1, H * 0.5 - 1);
+        ctx.fillRect(PAD, bandTop, PW, bandH);
       }
+      ctx.strokeStyle = 'rgba(255,255,255,.12)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(PAD - .5, bandTop - .5, PW + 1, bandH + 1);
+      /* 色标 */
+      var midY = bandTop + bandH / 2;
+      var sel = trailPtSel.color | 0;
+      keys.forEach(function (kk, i2) {
+        var x2 = map.xOf(Number(kk.t) || 0);
+        ctx.beginPath();
+        ctx.arc(x2, midY, 4, 0, Math.PI * 2);
+        ctx.fillStyle = String(kk.color || '#ffffff');
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(10,12,18,.85)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        if (i2 === sel) {
+          ctx.beginPath();
+          ctx.arc(x2, midY, 6.5, 0, Math.PI * 2);
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+      });
       return;
     }
     /* 折线 */
@@ -19708,6 +19836,8 @@ window.addEventListener('unhandledrejection', function (event) {
     if (ch === 'color') {
       var cIn = row.querySelector('[data-trail-pt-c]');
       if (cIn) cIn.value = (k && k.color) ? k.color : '#ffffff';
+      var aIn = row.querySelector('[data-trail-pt-a]');
+      if (aIn) aIn.value = String(spineR4(k && k.a != null ? Number(k.a) : 1));
     } else {
       var vIn = row.querySelector('[data-trail-pt-v]');
       var v = k ? (k.v != null ? k.v : 0) : 0;
@@ -19764,13 +19894,16 @@ window.addEventListener('unhandledrejection', function (event) {
     var W = rect.width || 1, H = rect.height || 1;
     var map = trailCurveMap(W, H, rng);
     var best = -1, bestD = 1e9;
+    /* 颜色通道的色标在色条**中线**上（bandTop + bandH/2，见 drawTrailCurve），
+       命中点也得落在同一位置，否则鼠标对不上色标。 */
+    var colorMidY = H * 0.30 + Math.max(10, H * 0.40) / 2;
     for (var i = 0; i < pts.length; i++) {
       var x = map.xOf(pts[i].t);
-      var y = spec.isColor ? H / 2 : map.yOf(pts[i].v);
+      var y = spec.isColor ? colorMidY : map.yOf(pts[i].v);
       var d = Math.hypot(event.clientX - rect.left - x, event.clientY - rect.top - y);
       if (d < bestD) { bestD = d; best = i; }
     }
-    return { idx: bestD <= 9 ? best : -1, rect: rect, rng: rng, map: map };
+    return { idx: bestD <= 12 ? best : -1, rect: rect, rng: rng, map: map };
   }
 
   function trailCurveSetPoint(tr, ch, idx, t, v) {
@@ -19781,12 +19914,24 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!spec.isColor) arr[idx].v = v;
   }
 
+  /* 取「这次事件是不是发生在某条拖尾曲线的画布上」。
+     委托到 dom.right 之后不能再用 currentTarget（那永远是 dom.right），
+     要用 target 往上找 —— 目标本身可能就是 canvas，也可能是它里面的东西。 */
+  function trailCurveCanvasOf(event) {
+    var t = event.target;
+    if (!t || !t.closest) return null;
+    return t.closest('canvas[data-trail-curve]');
+  }
+
   function onTrailCurvePointerDown(event) {
-    var canvas = event.currentTarget;
+    var canvas = trailCurveCanvasOf(event);
+    if (!canvas) return;
     var ch = canvas.getAttribute('data-trail-curve');
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
     var hit = trailCurveHit(canvas, event, ch, tr);
-    if (hit.idx < 0) return;                 /* 没点到点：交给双击加 / 什么也不做 */
+    /* 命中半径放宽一点（2026-12-08）：原来 9px，首尾两个点在最边上，
+       鼠标稍微偏一点就抓不住，用起来像「拖不动」。 */
+    if (hit.idx < 0) return;                 /* 没点到点：交给双击加 */
     trailPtSel[ch] = hit.idx;
     syncTrailPtRow(ch);
     trailCurveDrag = { ch: ch, idx: hit.idx, canvas: canvas, rng: hit.rng };
@@ -19831,7 +19976,8 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function onTrailCurveDblClick(event) {
-    var canvas = event.currentTarget;
+    var canvas = trailCurveCanvasOf(event);
+    if (!canvas) return;
     var ch = canvas.getAttribute('data-trail-curve');
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
     var spec = TRAIL_CURVE_CH[ch];
@@ -19891,6 +20037,30 @@ window.addEventListener('unhandledrejection', function (event) {
     trailPtSel[ch] = 0;
   }
 
+  /* 复位：回到**一条水平直线**（2026-12-08 按用户要求）。
+     用户明确指出重置后应该是 `[(点1 t=0, v=1), (点2 t=1, v=1)]` ——
+     也就是倍率 1、不变形。原先复位调的是 `trailCurvePreset(ch, 'linear-up')`，
+     会复位成一条从低到高的斜线，等于「一复位就变形」，和默认值也不一致。 */
+  function trailCurveReset(ch) {
+    var arr = trailCurveArr(ch);
+    var spec = trailCurveSpecOf(ch);
+    var tr = (sys().modifiers && sys().modifiers.trail) || {};
+    var lo = Number(tr[spec.min]), hi = Number(tr[spec.max]);
+    if (!isFinite(lo)) lo = 0;
+    if (!isFinite(hi)) hi = 1;
+    /* 水平直线的「值」取范围上限（倍率 1 的位置）：范围 0~1 时就是 1。 */
+    var vLevel = hi;
+    arr.length = 0;
+    if (spec.isColor) {
+      arr.push({ t: 0, color: '#ffffff', a: 1 });
+      arr.push({ t: 1, color: '#ffffff', a: 1 });
+    } else {
+      arr.push({ t: 0, v: vLevel });
+      arr.push({ t: 1, v: vLevel });
+    }
+    trailPtSel[ch] = 0;
+  }
+
   function onTrailCurveToolClick(event) {
     var el = event.target.closest ? event.target.closest('[data-trail-curve-copy],[data-trail-curve-paste],[data-trail-curve-reset],[data-trail-pt-del],[data-trail-curve-interp],[data-trail-interp-val]') : null;
     if (!el) return false;
@@ -19911,7 +20081,7 @@ window.addEventListener('unhandledrejection', function (event) {
       tr[spec.arr] = JSON.parse(JSON.stringify(trailCurveClip));
       trailPtSel[ch] = 0;
     } else if (el.hasAttribute('data-trail-curve-reset')) {
-      trailCurvePreset(ch, 'linear-up');
+      trailCurveReset(ch);
     } else if (el.hasAttribute('data-trail-pt-del')) {
       var arr2 = trailCurveArr(ch);
       if (arr2.length <= 2) return true;         /* 至少留两点 */
@@ -19932,7 +20102,8 @@ window.addEventListener('unhandledrejection', function (event) {
   function onTrailPtInput(event) {
     var el = event.target;
     if (!el || !el.getAttribute) return false;
-    var ch = el.getAttribute('data-trail-pt-t') || el.getAttribute('data-trail-pt-v') || el.getAttribute('data-trail-pt-c');
+    var ch = el.getAttribute('data-trail-pt-t') || el.getAttribute('data-trail-pt-v') ||
+      el.getAttribute('data-trail-pt-c') || el.getAttribute('data-trail-pt-a');
     if (!ch) return false;
     var arr = trailCurveArr(ch);
     var i = Math.max(0, Math.min(arr.length - 1, trailPtSel[ch] | 0));
@@ -19945,6 +20116,10 @@ window.addEventListener('unhandledrejection', function (event) {
     } else if (el.hasAttribute('data-trail-pt-v')) {
       var v = parseFloat(el.value);
       if (isFinite(v)) arr[i].v = v;
+    } else if (el.hasAttribute('data-trail-pt-a')) {
+      /* 色标不透明度（2026-12-08）：和「生命周期内颜色」那一行同款 */
+      var av = parseFloat(el.value);
+      if (isFinite(av)) arr[i].a = clamp(av, 0, 1);
     } else {
       var col = String(el.value || '');
       if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(col)) arr[i].color = col;
@@ -19978,14 +20153,20 @@ window.addEventListener('unhandledrejection', function (event) {
       cv.addEventListener('pointercancel', onLifePointerUp);
       cv.addEventListener('dblclick', onLifeDblClick);
     });
-    /* 拖尾曲线（2026-12-08）：自己一套拖拽 / 双击增删 */
-    Array.prototype.forEach.call(dom.right.querySelectorAll('canvas[data-trail-curve]'), function (cv) {
-      cv.addEventListener('pointerdown', onTrailCurvePointerDown);
-      cv.addEventListener('pointermove', onTrailCurvePointerMove);
-      cv.addEventListener('pointerup', onTrailCurvePointerUp);
-      cv.addEventListener('pointercancel', onTrailCurvePointerUp);
-      cv.addEventListener('dblclick', onTrailCurveDblClick);
-    });
+    /* 拖尾曲线（2026-12-08）：改**事件委托**，挂在 dom.right 上。
+       ⚠️ 原来是在每个 canvas 上逐张 addEventListener —— 可是拖尾块会被
+       refreshTrailBlock() 用 innerHTML 整块重建（换贴图 / 清除贴图都走它），
+       重建出来的新 canvas 上**一个监听器都没有**：曲线就完全拖不动、
+       双击也加不了点（用户报「无法拖动也没办法添加点」）。
+       委托之后不管这块被重建多少次，事件都能接住。 */
+    if (dom.right && !dom.right.__trailCurveBound) {
+      dom.right.__trailCurveBound = true;
+      dom.right.addEventListener('pointerdown', onTrailCurvePointerDown);
+      dom.right.addEventListener('pointermove', onTrailCurvePointerMove);
+      dom.right.addEventListener('pointerup', onTrailCurvePointerUp);
+      dom.right.addEventListener('pointercancel', onTrailCurvePointerUp);
+      dom.right.addEventListener('dblclick', onTrailCurveDblClick);
+    }
     var gcv = gradCanvas();
     if (gcv) {
       gcv.addEventListener('pointerdown', onGradPointerDown);
@@ -23664,7 +23845,9 @@ window.addEventListener('unhandledrejection', function (event) {
         if (bakeTrailCfg && bakeTrailCfg.enabled) {
           var tg = trailGeometry(p, bakeTrailCfg, bakeTrailCols, bakeTrailRows);
           if (tg) {
-            var baseW = trailWidthAt(p, bakeTrailCfg, u) * 0.5;
+            /* sf 一起传进去：宽度缩放「跟随」要乘粒子当前显示的大小，
+               和预览那边同一口径，否则导出的带子会和画布对不上。 */
+            var baseW = trailWidthAt(p, bakeTrailCfg, u, sf) * 0.5;
             var flat = [];
             for (var tc2 = 0; tc2 <= tg.cols; tc2++) {
               var uu2 = tc2 / tg.cols;
@@ -26487,7 +26670,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.81',
+    version: '1.82',
     enter: enter,
     leave: leave,
     getState: function () {
