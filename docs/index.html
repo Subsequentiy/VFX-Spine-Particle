@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.89</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.90</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.89</span>
+          <span class="version">v1.90</span>
         </div>
       </div>
     </aside>
@@ -13705,8 +13705,17 @@ window.addEventListener('unhandledrejection', function (event) {
           texRotation: 0,
           /* 关闭粒子渲染（2026-12-08 按用户要求）：
              勾上后**不画粒子本体、只画拖尾**，用来单独看拖尾的形状。
-             拖尾自己的一切（长度/宽度/透明度/颜色/贴图）照常工作。 */
+             拖尾自己的一切（长度/宽度/透明度/颜色/贴图）照常工作。
+             注意：这个开关**只管预览**，导出时粒子照样在。 */
           hideParticle: false,
+          /* 不导出粒子（2026-12-08 按用户要求新增）：
+             勾上后导出的 Spine 里**不生成粒子的槽位和贴图附件**，
+             只留下拖尾的骨骼链 + 网格。粒子骨骼本身要留着（拖尾挂在它下面）。
+             和上面的 hideParticle 是两个独立的东西：
+               hideParticle  = 预览里画不画粒子
+               noExportParticle = 导出里带不带粒子
+             预览不受这个开关影响（照样能看见粒子），方便对照。 */
+          noExportParticle: false,
           rows: 2,
           cols: 5,
           bones: 3
@@ -18130,10 +18139,11 @@ window.addEventListener('unhandledrejection', function (event) {
          标题行不带 head 样式（用户嫌重），开关打开就展开、关闭就收起来。 */
       fCheck('拖尾贴图', 'modifiers.trail.texOn', W) +
       fTrailImageRow(tr) +
-      /* 关闭粒子渲染（2026-12-08 按用户要求放到**贴图旋转下面**）：
-         它属于拖尾本身、不受「拖尾贴图」开关影响，所以紧跟贴图那几行、
-         且不带 texOn 条件。勾上只画拖尾、不画粒子本体。 */
+      /* 关闭粒子渲染：勾上只画拖尾、不画粒子本体，用来单独看拖尾形状（只管预览）。
+         不导出粒子：勾上导出的 Spine 里不再生成粒子槽位和贴图附件（只管导出）。
+         两个开关互相独立，都放在「贴图旋转」下面（2026-12-08 按用户要求）。 */
       fCheck('关闭粒子渲染', 'modifiers.trail.hideParticle', W) +
+      fCheck('不导出粒子', 'modifiers.trail.noExportParticle', W) +
       /* 形状曲线挪到「长度」**上面**（2026-12-08 按用户要求）：
          它控制「同一时刻带子从头到尾怎么变」，和长度/宽度是一组形状参数，
          摆在长度前面读起来更顺。 */
@@ -24485,6 +24495,13 @@ window.addEventListener('unhandledrejection', function (event) {
          列表也清爽。静止姿态里槽位不挂附件，所以这些值摆在那儿什么也看不见。
          其它动画里同一根骨骼如果静止值不同，仍然照常导出那条轨道。 */
       var pose = {};
+      /* 「不导出粒子」（2026-12-08 按用户要求）：勾上时**骨骼照建**
+         （拖尾的骨骼链要挂在它下面），但不再生成槽位和贴图附件 ——
+         导出的骨架里就没有粒子本体了。
+         放在这里算一次：下面的 order.forEach 和 anims.forEach 都要用它，
+         写进某个回调里的话外层读不到。 */
+      var noExpParticle = !!(s.modifiers && s.modifiers.trail &&
+        s.modifiers.trail.enabled && s.modifiers.trail.noExportParticle);
       order.forEach(function (gid) {
         var it = anims[0].items[gid];
         var info = boneOf[gid];
@@ -24510,6 +24527,10 @@ window.addEventListener('unhandledrejection', function (event) {
           boneDef.scaleY = spineR4(p.sy);
         }
         bones.push(boneDef);
+        /* 「不导出粒子」勾上时：骨骼已经建好了（上面那句 push），
+           这里**直接返回**，不生成槽位和贴图附件 —— 导出的骨架里就没有粒子本体。
+           （变量在 order.forEach 外面算，见 noExpParticle 的声明处） */
+        if (noExpParticle) return;
         var slotDef = { name: info.slot, bone: info.bone, blend: blend };
         if (p.color !== 'ffffffff') slotDef.color = p.color;
         /* 槽位在静止姿态里不挂附件，粒子只在动画里由 attachment 轨道挂上：
@@ -24608,11 +24629,16 @@ window.addEventListener('unhandledrejection', function (event) {
           slots.push(slotDef2);
 
           /* 网格：uvs / 三角形 / 蒙皮顶点。
-             静止姿态的顶点取「第一帧带子」的形状 —— 这样打开工程时
-             网格看起来就是素材本身的样子，而不是一条伸出去的直线。 */
+             ⚠️ 静止姿态必须是**沿 +X 的一条直带**（2026-12-08 修「导出和预览不一样」）。
+             这是蒙皮网格的规矩：Spine 算顶点位置用的是
+                 顶点世界坐标 = Σ w · (骨骼当前世界变换 × 骨骼静止世界变换⁻¹) × 静止顶点
+             也就是说**静止顶点和骨骼的静止姿势必须在同一个坐标系里**。
+             骨骼链的静止姿势是「沿 +X、每根长 10、从 0 排到 bl×10」，
+             所以静止顶点也必须是一条 0 → bl×10 的直带、半宽 REST_HALF。
+             以前这里取的是「第一帧真实带子」的世界坐标（跨十几单位、还带弯曲），
+             和骨骼链的静止姿势完全对不上 —— 顶点被骨骼一带就散成了短刺，
+             导出的样子和预览差得十万八千里（用户图 1 / 图 2）。 */
           var uvs = [], verts = [], tris = [];
-          var restPts = frames[0].pts;
-          var restHalfs = frames[0].halfs;
           /* 每列落在哪根骨骼上的权重：把列位置（0..1）映射到骨骼链（0..bl） */
           function colWeights(c) {
             var f = (c / cols) * bl;
@@ -24626,14 +24652,9 @@ window.addEventListener('unhandledrejection', function (event) {
             var vv = ri / rows;
             for (var cj = 0; cj <= cols; cj++) {
               var uu = cj / cols;
-              var pR = restPts[cj], hR = restHalfs[cj];
-              /* 静止顶点：中心线上下各偏移半宽（法线用相邻点推） */
-              var pv0 = restPts[Math.max(0, cj - 1)], pv1 = restPts[Math.min(cols, cj + 1)];
-              var tdx = pv1.x - pv0.x, tdy = pv1.y - pv0.y;
-              var tl = Math.sqrt(tdx * tdx + tdy * tdy) || 1;
-              var nx = -tdy / tl, ny = tdx / tl;
-              var off = (vv - 0.5) * 2 * hR;
-              var vx = pR.x + nx * off, vy = pR.y + ny * off;
+              /* 静止顶点 = 直带上的位置：x 沿 +X 均匀铺满 bl×REST_LEN，y 上下各 REST_HALF */
+              var vx = uu * bl * REST_LEN;
+              var vy = (vv - 0.5) * 2 * REST_HALF;
               var wts = colWeights(cj);
               /* 蒙皮顶点格式（Spine 3.8 JSON，**官方解析器的顺序**）：
                    [ 骨骼数, (骨骼全局下标, x, y, 权重) × 骨骼数 ]
@@ -24749,7 +24770,16 @@ window.addEventListener('unhandledrejection', function (event) {
                 half: khalf[bk]
               });
             }
-            /* 换算成相对粒子骨骼的局部量 */
+            /* 换算成相对粒子骨骼的局部量。
+               ⚠️ 骨骼链的**静止姿势**是「沿 +X、每根长 REST_LEN、从 0 排到 bl×REST_LEN」，
+               而网格的静止顶点也是沿 +X 铺满同样长度（见上面）。两边对齐之后，
+               每帧只要给出下面这三个量，蒙皮就能把直带弯成真实形状：
+                 · translate：子骨骼沿父骨骼 X 轴前进**一个静止段长 REST_LEN**
+                   （注意：父骨骼带 scaleX = 段长/REST_LEN，所以这里写 REST_LEN，
+                    实际前进距离会被父的 scaleX 放大成真实段长 —— 这是链条自带的乘法）
+                 · rotate：相对父骨骼的转角
+                 · scaleX = 本段真实长 / REST_LEN（把静止的 10 单位那段拉到真实长度）
+                 · scaleY = 当前半宽 / REST_HALF（把静止半宽拉到真实宽度） */
             var pRot = Number(frm.rot) || 0;
             var pRad = -pRot * Math.PI / 180;
             var pc = Math.cos(pRad), ps2 = Math.sin(pRad);
@@ -24764,16 +24794,19 @@ window.addEventListener('unhandledrejection', function (event) {
                 ry = dx3 * ps2 + dy3 * pc;
                 rrot = w.ang - pRot;
               } else {
-                /* 相对上一根骨骼：上一根的局部 X 轴方向就是它的世界朝向，
-                   所以子骨骼的局部平移 = (上一段长, 0)，旋转 = 角度差 */
-                rx = bWorld[bk2 - 1].len / REST_LEN;
+                /* 相对上一根骨骼：前进一个**静止**段长（父的 scaleX 会把它放大成真实段长），
+                   旋转取角度差。以前这里写的是 `上一段真实长 / REST_LEN`——
+                   既多除了一次 REST_LEN（于是整条链缩成 1/10），
+                   又指望父骨骼 scaleX=1 来补偿，结果链子塌成一小撮「短刺」。 */
+                rx = REST_LEN;
                 ry = 0;
                 rrot = w.ang - bWorld[bk2 - 1].ang;
               }
               localList.push({
                 x: rx, y: ry, rot: rrot,
-                sx: 1,
-                /* scaleY 把静止半宽缩放到当前半宽（顶点相对骨骼原点的 Y 偏移被缩放） */
+                /* scaleX：把静止那 10 单位的一段拉到本段真实长度 */
+                sx: REST_LEN > 1e-6 ? (w.len / REST_LEN) : 1,
+                /* scaleY：把静止半宽缩放到当前半宽（顶点相对骨骼原点的 Y 偏移被缩放） */
                 sy: REST_HALF > 1e-6 ? (w.half / REST_HALF) : 1
               });
             }
@@ -24846,7 +24879,10 @@ window.addEventListener('unhandledrejection', function (event) {
           var as = { attachment: attach };
           if (useColor) as[ver.slotColor] = it.color;
           if (ab.translate || ab.rotate || ab.scale) animBones[info.bone] = ab;
-          animSlots[info.slot] = as;
+          /* 「不导出粒子」时槽位根本没建，这里也不能再往里塞轨道
+             （否则动画引用一个不存在的槽位，Spine 会报 "Slot not found"）。
+             粒子骨骼的位移动画要留着 —— 拖尾骨骼挂在它下面、跟着它走。 */
+          if (!noExpParticle) animSlots[info.slot] = as;
           keyCount.frames += attach.length;
           if (ab.translate) keyCount.frames += it.trans.length;
           if (ab.rotate) keyCount.frames += it.rotOut.length;
@@ -26862,7 +26898,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.89',
+    version: '1.90',
     enter: enter,
     leave: leave,
     getState: function () {
