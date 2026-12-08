@@ -2972,7 +2972,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.72</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.73</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3100,7 +3100,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.72</span>
+          <span class="version">v1.73</span>
         </div>
       </div>
     </aside>
@@ -13502,6 +13502,10 @@ window.addEventListener('unhandledrejection', function (event) {
                          —— 和重力 / 风 / 噪波同一套做法，首尾循环预热才对得上。
              spreadSpeed 半径变化速度（世界单位 / 秒），只有「运动」模式用；
                          **正 = 向外扩散，负 = 向内吸**（内吸收到 0 停住）；0 = 退回静止
+             spreadSpeedMode / spreadSpeedMin / spreadSpeedMax
+                         扩散速度的「固定 / 随机」三件套（2026-12-08 按用户要求加，
+                         随机默认 120~240）。同样是每颗粒子用 p.gravRand 取一个 ——
+                         区间里**允许负数**，于是「这批往外扩、那批往里吸」也能做。
              x / y       漩涡中心（相对系统 position 的**局部**偏移）
              radius      **已废弃**（2026-12-08 按用户要求删掉了界面上的「半径」）：
                          漩涡恒为无限范围。字段留着只为老工程不缺字段，不参与计算。
@@ -13518,6 +13522,11 @@ window.addEventListener('unhandledrejection', function (event) {
           spinSpeedMin: 150,
           spinSpeedMax: 300,
           spreadSpeed: 120,
+          /* 扩散速度的固定 / 随机（2026-12-08 按用户要求）：随机默认 120~240。
+             区间允许负数 —— 负值表示向内吸。 */
+          spreadSpeedMode: 'fixed',
+          spreadSpeedMin: 120,
+          spreadSpeedMax: 240,
           x: 0,
           y: 0,
           radius: 0,
@@ -14899,7 +14908,21 @@ window.addEventListener('unhandledrejection', function (event) {
              达到 0 之后内侧的极坐标位置就是中心本身，粒子钉在那儿继续转角度
              （角度在半径 0 处不影响位置），叠加的额外力照样生效。 */
           if (String(mSwirl.mode || 'rotate') === 'spread') {
-            var swSpread = Number(mSwirl.spreadSpeed) || 0;
+            /* 扩散速度：固定 / 随机（2026-12-08 按用户要求加，随机默认 120~240）。
+               随机系数同样沿用 p.gravRand，不额外抽随机数。
+               **区间允许负数**（内吸），所以这里不能套 Math.max(0, …) 的夹法 ——
+               夹的是结果半径（swR >= 0），不是速度本身。 */
+            var swSpread;
+            if (String(mSwirl.spreadSpeedMode || 'fixed') === 'random') {
+              var swPMin = Number(mSwirl.spreadSpeedMin);
+              var swPMax = Number(mSwirl.spreadSpeedMax);
+              if (!isFinite(swPMin)) swPMin = 120;
+              if (!isFinite(swPMax)) swPMax = 240;
+              var swPRnd = (p.gravRand == null) ? 0.5 : p.gravRand;
+              swSpread = swPMin + swPRnd * (swPMax - swPMin);
+            } else {
+              swSpread = Number(mSwirl.spreadSpeed) || 0;
+            }
             p.swR = Math.max(0, p.swR + swSpread * swDecay * dt);
           }
           /* 极坐标 → 直角坐标（注意模型 y 朝上，和屏幕无关）。
@@ -19373,12 +19396,13 @@ window.addEventListener('unhandledrejection', function (event) {
         step: 10, fixedPath: 'modifiers.swirl.spinSpeed', when: 'modifiers.swirl.enabled=true', ariaName: '漩涡旋转速度'
       }) +
       fCycle('旋转方向', 'modifiers.swirl.spinDir', [['1', '逆时针'], ['-1', '顺时针']], 'modifiers.swirl.enabled=true', true) +
-      /* 扩散速度支持负数（2026-12-08 按用户选定的方案 A）：
-         正 = 向外扩散（运动）、负 = 向内收（内吸漩涡）。
-         「内吸」放在这里而不是让「旋转速度」的负号兼任 ——
-         旋转方向已经有独立的「旋转方向」开关，两处都管方向会打架。
-         半径吸到 0 就停住（不再穿过中心往另一侧飞），见 updateParticles。 */
-      fNum('扩散速度', 'modifiers.swirl.spreadSpeed', { step: 10, when: 'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread', title: '正数向外扩散，负数向内吸', ariaName: '漩涡扩散速度' }) +
+      /* 扩散速度：固定 / 随机（2026-12-08 按用户要求加，随机默认 120~240）。
+         支持负数（负 = 向内吸），所以这里不给 min —— 区间两端都可以填负值。 */
+      fModeRow('扩散速度', 'modifiers.swirl.spreadSpeedMode', 'modifiers.swirl.spreadSpeedMin', 'modifiers.swirl.spreadSpeedMax', {
+        step: 10, fixedPath: 'modifiers.swirl.spreadSpeed',
+        when: 'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread',
+        ariaName: '漩涡扩散速度'
+      }) +
       /* 衰减只剩两项：半径删掉后「线性」（1−d/r）已经没有 r 可用。
          实际算法见 updateParticles：非「反比」一律按恒定处理（老工程存着 linear 也不会出错）。 */
       fCycle('衰减', 'modifiers.swirl.falloff', [['constant', '恒定'], ['inverse', '反比']], 'modifiers.swirl.enabled=true', true) +
@@ -24923,7 +24947,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.72',
+    version: '1.73',
     enter: enter,
     leave: leave,
     getState: function () {
