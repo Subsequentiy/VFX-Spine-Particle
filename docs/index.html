@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.00</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.01</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.00</span>
+          <span class="version">v2.01</span>
         </div>
       </div>
     </aside>
@@ -21656,10 +21656,47 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 「当前那个值」：非共用行取固定值；共用行（固定与最小同一格）取最小那格 */
     var cur = Number(pathGet(sys(), fixedPath));
     if (!isFinite(cur) || cur === 0) return;
-    var lo = cur / 2, hi = cur;
-    if (lo > hi) { var t = lo; lo = hi; hi = t; }
-    pathSet(sys(), minPath, spineRound3(lo));
-    pathSet(sys(), maxPath, spineRound3(hi));
+    /* 区间 = [值/2, 值]，**两格按这个顺序写**：
+         正值：25 / 50
+         负值：-25 / -50（用户明确要这个顺序，2026-12-09：
+               「-50 随机得话就是 -25/-50，左右反了」）
+       负值时第二格比第一格小，看起来像「反了」，但这是对的 ——
+       `randRange` 内部有 `if (b < a) 交换`，取值仍然落在 [-50, -25] 之间，
+       不会抽到区间外。所以这里**不做大小重排**，保持用户要的书写顺序。 */
+    var half = cur / 2;
+    pathSet(sys(), minPath, spineRound3(half));
+    pathSet(sys(), maxPath, spineRound3(cur));
+    /* 记下「推导前的原值」：共用格子时 min 被改成了值/2，
+       切回固定模式如果不还原，固定值就变成了 25 而不是你输入的 50。
+       （2026-12-09 用户报「切回固定变成 25 了」。） */
+    if (fixedPath === minPath) {
+      randomRangeBackup[modePath] = { fixed: cur, min: spineRound3(half), max: spineRound3(cur) };
+    }
+  }
+
+  /* 「切随机时推导过区间」的备忘：路径 → { fixed, min, max }。
+     切回固定时用它把共用格子还原成原来的值（见 restoreFixedValue）。 */
+  var randomRangeBackup = Object.create(null);
+
+  /* 从「随机」切回「固定」时，把被推导区间覆盖掉的那个值还原回去。
+     只对**固定与最小共用一格**的行有意义（三个输入框的行，固定值另有一格，
+     推导区间不会碰它，不需要还原）。 */
+  function restoreFixedValue(btn, modePath) {
+    var bk = randomRangeBackup[modePath];
+    if (!bk) return;
+    var row = btn.closest ? btn.closest('.pt-field') : null;
+    if (!row) return;
+    var inputs = row.querySelectorAll('.pt-mode-inputs input[data-path]');
+    if (!inputs.length) return;
+    var maxPath = inputs[inputs.length - 1].getAttribute('data-path');
+    var minPath = (inputs.length >= 2) ? inputs[inputs.length - 2].getAttribute('data-path') : null;
+    var fixedPath = (inputs.length >= 3) ? inputs[0].getAttribute('data-path') : minPath;
+    if (fixedPath !== minPath) return;          /* 固定值有独立格子，不动它 */
+    /* 只有当最小格**仍然是推导出来的那个值**时才还原 ——
+       用户如果自己改了区间，就尊重他的改动，不要覆盖。 */
+    if (Math.abs(Number(pathGet(sys(), minPath)) - bk.min) > 1e-6) return;
+    pathSet(sys(), fixedPath, bk.fixed);
+    delete randomRangeBackup[modePath];
   }
 
   /* 推导区间时保留 3 位小数就够（50 → 25，-17 → -8.5 / -17），
@@ -21689,8 +21726,10 @@ window.addEventListener('unhandledrejection', function (event) {
       nextT = String(pathGet(sys(), path)) === 'random' ? 'fixed' : 'random';
     }
     pathSet(sys(), path, nextT);
-    /* 刚切到「随机」：顺手把区间按当前值推导出来（见 deriveRandomRange） */
+    /* 刚切到「随机」：顺手把区间按当前值推导出来（见 deriveRandomRange）
+       刚切回「固定」：把被区间推导覆盖掉的那个值还原（见 restoreFixedValue） */
     if (nextT === 'random') deriveRandomRange(btn, path);
+    else if (nextT === 'fixed') restoreFixedValue(btn, path);
     enforceEmissionRules(path);
     syncControls();
     refreshTransport();
@@ -25316,7 +25355,13 @@ window.addEventListener('unhandledrejection', function (event) {
                   return (itT && itT.denseColor) ? itT.denseColor : [];
                 })();
                 if (!dc.length) return [];
-                var out2 = [];
+                /* ⚠️ 颜色轨必须**走 spineFit 压缩**（2026-12-09 用户报
+                   「是不是没压缩，真很多」）：以前这里把每一帧都直接写成
+                   颜色关键帧，于是拖尾槽位成了全文件**最密**的轨道 ——
+                   实测每条 36 帧、颜色键共 722 个，占总键数（1209）的 60%。
+                   粒子的颜色轨走的是 spineFit，拖尾这边漏了。
+                   这里先摊成 dense（cv = 逐帧 rgba），再交给同一个拟合器。 */
+                var cDense = [];
                 for (var ci2 = 0; ci2 < dc.length; ci2++) {
                   var uAge2 = clamp(dc[ci2].uAge, 0, 1);
                   var cv2 = dc[ci2].cv;              /* [r,g,b,a]，a 是 0~255 */
@@ -25341,9 +25386,20 @@ window.addEventListener('unhandledrejection', function (event) {
                     var cp3 = parseHex(tcfg.color);
                     if (cp3) rgb = [cp3[0], cp3[1], cp3[2]];
                   }
-                  out2.push({ time: dc[ci2].time, color: spineHex([rgb[0], rgb[1], rgb[2], al * 255]) });
+                  cDense.push({ time: dc[ci2].time, cv: [rgb[0], rgb[1], rgb[2], al * 255] });
                 }
-                return out2;
+                if (cDense.length < 2) {
+                  return cDense.map(function (q3) { return { time: q3.time, color: spineHex(q3.cv) }; });
+                }
+                var cTol = spineTrackTol(cDense, 'cv',
+                  [SPINE_TOL_COLOR, SPINE_TOL_COLOR, SPINE_TOL_COLOR, SPINE_TOL_COLOR],
+                  SPINE_TOL_COLOR_REL, SPINE_TOL_COLOR_CAP);
+                var cFit = spineFit(cDense, 'cv', cTol, [0, 0, 0, 0],
+                  function (a3, b3) { return spineHex(a3) === spineHex(b3); },
+                  ver.curveShared, 'auto');
+                var cOut = cFit.keys.map(function (o3) { return { time: o3.time, color: spineHex(o3.v) }; });
+                spineApplyCurves(cOut, cFit.curves, ver, 255);
+                return cOut;
               })();
               if (trailColKeys.length) {
                 animSlots[tslot][ver.slotColor] = trailColKeys;
@@ -27271,7 +27327,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.00',
+    version: '2.01',
     enter: enter,
     leave: leave,
     getState: function () {
