@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.90</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.91</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.90</span>
+          <span class="version">v1.91</span>
         </div>
       </div>
     </aside>
@@ -24616,13 +24616,20 @@ window.addEventListener('unhandledrejection', function (event) {
           var slotName = info.bone + '_TS';
 
           /* 骨骼定义：T0 挂粒子骨骼，其余依次成链。
-             记下这串骨骼在**全局 bones 数组**里的起始下标 ——
-             蒙皮顶点里的 boneIndex 指的是全局下标，不是链内序号
-             （2026-12-08 修：之前写的是链内序号 0..bl-1，权重会绑到
-             root / _GEN / 粒子骨骼身上，导入 Spine 后网格整个乱掉或直接被判无效）。 */
+             ⚠️ 静止姿势必须**沿 +X 依次排开**（T1 在父的 REST_LEN 处、T2 再往前一根），
+             不能全叠在原点 —— 网格的静止顶点是铺满 bl×REST_LEN 的直带，
+             两边必须落在同一套静止坐标里（2026-12-08 修「导出和预览不一致」）。
+             同时记下这串骨骼在**全局 bones 数组**里的起始下标 ——
+             蒙皮顶点里的 boneIndex 指的是全局下标，不是链内序号。 */
           var boneBase = bones.length;
           for (var bd = 0; bd < bl; bd++) {
-            var boneDef2 = { name: boneNames[bd], parent: bd === 0 ? info.bone : boneNames[bd - 1], length: REST_LEN };
+            var boneDef2 = {
+              name: boneNames[bd],
+              parent: bd === 0 ? info.bone : boneNames[bd - 1],
+              length: REST_LEN
+            };
+            /* T0 就在粒子骨骼原点；后面每根往前挪一个静止段长 */
+            if (bd > 0) boneDef2.x = REST_LEN;
             bones.push(boneDef2);
           }
           var slotDef2 = { name: slotName, bone: boneNames[0], blend: blend };
@@ -24658,19 +24665,29 @@ window.addEventListener('unhandledrejection', function (event) {
               var wts = colWeights(cj);
               /* 蒙皮顶点格式（Spine 3.8 JSON，**官方解析器的顺序**）：
                    [ 骨骼数, (骨骼全局下标, x, y, 权重) × 骨骼数 ]
-                 注意两点，都是踩过的坑（用户报「导入报错」、日志里
-                 `ArrayIndexOutOfBoundsException: 90`）：
+                 注意三点，都是踩过的坑：
                  ① 每个顶点要**以骨骼数量开头** —— 解析器第一步就是
                     `int boneCount = (int)vertices[i++]`，然后按 boneCount×4 往后跳。
                     以前写成 [x, y, boneIndex, weight]，解析器把 x 当成骨骼数量，
-                    一跳就飞出数组 → 整个 JSON 被判无效。
+                    一跳就飞出数组 → 整个 JSON 被判无效（日志里的
+                    `ArrayIndexOutOfBoundsException: 90`）。
                  ② x / y 在**每一组里都要重复**（不是只写一次），
                     因为解析器是按 `(index, x, y, weight)` 四元组逐个读的。
-                 骨骼下标用**全局 bones 数组下标**（boneBase + 链内序号）。 */
+                 ③ **x / y 是「该骨骼局部空间」里的坐标**，不是全局坐标！
+                    Spine 算世界位置时是
+                       world = Σ w · ( R_k · (x_k, y_k) + T_k )
+                    其中 (T_k, R_k) 是骨骼 k 当前的世界变换 —— 也就是说它会
+                    **自己把骨骼的世界位置加上去**。所以局部坐标要先把骨骼的
+                    静止世界位置**减掉**：
+                       x_k = 直带全局位置 − 骨骼 k 的静止位置( = 链内序号 × REST_LEN )
+                    以前直接写全局位置，静止时 Spine 会算出
+                    `vx + 序号×REST_LEN`，整条带子被推歪、散开，正是
+                    「导入 Spine 后和预览差太多」的直接原因。 */
               var wtsUse = (wts[1].w > 1e-6) ? [wts[0], wts[1]] : [wts[0]];
               verts.push(wtsUse.length);
               for (var wi = 0; wi < wtsUse.length; wi++) {
-                verts.push(boneBase + wtsUse[wi].i, spineR4(vx), spineR4(vy), spineR4(wtsUse[wi].w));
+                var bi3 = wtsUse[wi].i;
+                verts.push(boneBase + bi3, spineR4(vx - bi3 * REST_LEN), spineR4(vy), spineR4(wtsUse[wi].w));
               }
               uvs.push(spineR4(uu), spineR4(1 - vv));
             }
@@ -24804,10 +24821,30 @@ window.addEventListener('unhandledrejection', function (event) {
               }
               localList.push({
                 x: rx, y: ry, rot: rrot,
-                /* scaleX：把静止那 10 单位的一段拉到本段真实长度 */
-                sx: REST_LEN > 1e-6 ? (w.len / REST_LEN) : 1,
-                /* scaleY：把静止半宽缩放到当前半宽（顶点相对骨骼原点的 Y 偏移被缩放） */
-                sy: REST_HALF > 1e-6 ? (w.half / REST_HALF) : 1
+                /* ⚠️ scale 必须写**局部**比值，不能写「本段 / REST_LEN」
+                   （2026-12-08 修：链式变换里父的 scale 会乘到子身上，
+                     直接写目标值会指数累乘 —— 实测 T0→T1→T2 的 scaleX
+                     变成了 2 → 4 → 8，网格被拉爆，导入后完全变形）。
+                   目标：每根骨骼的**世界** scaleX = 本段真实长 / REST_LEN，
+                   scaleY = 当前半宽 / REST_HALF。
+                   而世界 scale = 父世界 scale × 局部 scale，
+                   所以局部要写「目标 / 父目标」：
+                     T0（父是粒子骨骼，scale 1）：局部 = 目标
+                     Ti：局部 = 目标_i / 目标_{i-1}
+                   连锁验证：wsx_1 = (L0/10) × (L1/L0) = L1/10 ✓ */
+                sx: (function () {
+                  var wsx = REST_LEN > 1e-6 ? (w.len / REST_LEN) : 1;
+                  if (bk2 === 0) return wsx;
+                  var psx = REST_LEN > 1e-6 ? (bWorld[bk2 - 1].len / REST_LEN) : 1;
+                  return Math.abs(psx) > 1e-6 ? (wsx / psx) : 1;
+                })(),
+                sy: (function () {
+                  var wsy = REST_HALF > 1e-6 ? (w.half / REST_HALF) : 1;
+                  if (bk2 === 0) return wsy;
+                  var psy = REST_HALF > 1e-6 ? (bWorld[bk2 - 1].half / REST_HALF) : 1;
+                  /* 上一段半宽为 0（末端收成尖）时没得除，退回 1 */
+                  return Math.abs(psy) > 1e-6 ? (wsy / psy) : 1;
+                })()
               });
             }
             boneLocal.push(localList);
@@ -26898,7 +26935,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.90',
+    version: '1.91',
     enter: enter,
     leave: leave,
     getState: function () {
