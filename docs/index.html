@@ -2513,6 +2513,18 @@ body.particle-active .sidebar { display: none !important; }
 .pt-trail-block { display: flex; flex-direction: column; }
 .pt-trail-block > * + * { margin-top: 3px; }
 .pt-trail-block .pt-field-pick-row { margin-top: 6px; }
+/* 「长度」下面的临界值提示（2026-12-09）：只占一行小字，不占标签列。
+   正常（够长）用暗色，偏短时用警示色。 */
+.pt-trail-hint { display: block; }
+.pt-trail-hint-text {
+  display: block;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-2, #8b93a7);
+  white-space: normal;
+  word-break: break-all;
+}
+.pt-trail-hint-text[data-warn] { color: var(--warn, #f0b862); }
 /* 贴图角度那一格：和数字框同宽同高 */
 .pt-trail-rot { width: 100%; }
 .pt-pick-label {
@@ -3035,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.01</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.02</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.01</span>
+          <span class="version">v2.02</span>
         </div>
       </div>
     </aside>
@@ -18247,6 +18259,16 @@ window.addEventListener('unhandledrejection', function (event) {
       fModeRow('长度', 'modifiers.trail.lengthMode', 'modifiers.trail.lengthMin', 'modifiers.trail.lengthMax', {
         step: 10, min: 0, fixedPath: 'modifiers.trail.length', when: W, ariaName: '拖尾长度'
       }) +
+      /* 长度提示（2026-12-09）：拖尾的尾巴能不能退到**发射点**，取决于
+         「长度 ≥ 速度 × 寿命」这个硬条件 ——
+         时间窗 = min(长度 ÷ 初速度, 粒子年龄)，取到年龄就是整条飞行路径
+         （尾巴正好落在发射点），取到长度那一段就会停在空中。
+         实测（速度 150、寿命 1s）：长度 150 → 尾巴半径 2.15（贴住发射点）；
+         长度 140 只差一点 → 尾巴半径 10.52（浮空 5 倍）。
+         这里是**提示**，不改用户的值，只把该给多少算出来告诉他。 */
+      '<div class="pt-field pt-trail-hint" data-when="' + W + '">' +
+        '<span class="pt-trail-hint-text" data-trail-len-hint="1"></span>' +
+      '</div>' +
       fCheck('生命周期内长度', 'modifiers.trail.lengthCurveOn', W) +
       fTrailCurveBox('length', '生命周期内长度', W + ';modifiers.trail.lengthCurveOn=true', 10) +
       fModeRow('初始宽度', 'modifiers.trail.widthMode', 'modifiers.trail.widthMin', 'modifiers.trail.widthMax', {
@@ -21159,6 +21181,9 @@ window.addEventListener('unhandledrejection', function (event) {
     updateVisibility();
     renderImages();
     drawLifeCanvases();
+    /* 拖尾「长度」的临界值提示（2026-12-09）：改速度 / 寿命 / 长度都要重算，
+       所以放在 syncControls 里（参数一动的统一刷新点）。 */
+    refreshTrailLenHint();
     /* 跟随模块里的下拉值 / 节点数跟着刷新（2026-12-05） */
     syncTrackUI();
     /* 导出设置里的「将导出的动画」：切系统、改发射方式、开关衔接动画、
@@ -22604,7 +22629,49 @@ window.addEventListener('unhandledrejection', function (event) {
     var box = dom.right && dom.right.querySelector('.pt-trail-block');
     if (!box) return false;
     box.innerHTML = fTrailBlock();
+    refreshTrailLenHint();
     return true;
+  }
+
+  /* 「长度」那一行下面的提示：算出「拖尾能不能退到发射点」的临界值。
+     判据见 fTrailBlock 里那段注释：时间窗 = min(长度 ÷ 初速度, 粒子年龄)，
+     只有 长度 ≥ 初速度 × 寿命 时尾巴才会取到整条飞行路径、落在发射点。
+     这里只提示、不改用户的值。 */
+  function refreshTrailLenHint() {
+    var el = dom.right && dom.right.querySelector('[data-trail-len-hint]');
+    if (!el) return;
+    var s = sys();
+    var tr = (s.modifiers && s.modifiers.trail) || {};
+    if (!tr.enabled) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
+    var b = s.base || {};
+    /* 速度：固定取 speedMin；随机取上限（最保守 —— 最快的粒子最需要长拖尾） */
+    var spd = Number(b.speedMin) || 0;
+    if (String(b.speedMode) === 'random') spd = Math.max(Number(b.speedMin) || 0, Number(b.speedMax) || 0);
+    /* 寿命：固定取 lifeMin；随机取上限 */
+    var life = lifeMaxOf(s) || Number(b.lifeMin) || 0;
+    var need = spd * life;
+    if (!(need > 1e-6)) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
+    /* 当前长度：固定模式看 length；随机模式看下限（最短的那批最先浮空） */
+    var cur = (String(tr.lengthMode) === 'random')
+      ? (Number(tr.lengthMin) || 0) : (Number(tr.length) || 0);
+    var look = Math.round(need);
+    if (cur >= need - 1e-6) {
+      el.textContent = '长度 ' + Math.round(cur) + ' 足够（≥ 速度×寿命 = ' + look + '），拖尾会退回发射点';
+      el.removeAttribute('data-warn');
+    } else {
+      el.textContent = '长度 ' + Math.round(cur) + ' 偏短：建议 ≥ ' + look +
+        '（速度 × 寿命），否则拖尾尾部停在空中、不回发射点';
+      el.setAttribute('data-warn', '1');
+    }
+  }
+
+  /* 寿命上限：把「固定 / 随机」两种都考虑进来（随机时取更大的那个） */
+  function lifeMaxOf(s) {
+    var b = s.base || {};
+    var a = Number(b.lifeMin) || 0;
+    var c = Number(b.lifeMax);
+    if (String(b.lifeMode) === 'random' && isFinite(c)) return Math.max(a, c);
+    return a;
   }
 
   function setFieldImage(file) {
@@ -27327,7 +27394,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.01',
+    version: '2.02',
     enter: enter,
     leave: leave,
     getState: function () {
