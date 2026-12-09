@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.09</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.10</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.09</span>
+          <span class="version">v2.10</span>
         </div>
       </div>
     </aside>
@@ -16758,15 +16758,20 @@ window.addEventListener('unhandledrejection', function (event) {
     var trailTime = (initialSpeed > 1e-4) ? (baseLen / initialSpeed) : p.life;
     /* 出生初期夹到实际年龄：拖尾从 0 开始逐渐长出来，而不是一出生就有满长一条 */
     trailTime = Math.min(trailTime, p.age);
-    /* ⚠️ 年龄为 0（第 0 帧、刚出生那一拍）时不能直接放弃（2026-12-09 修）：
-       以前这里 `return null`，于是**第 0 帧没有拖尾快照**，导出时那根骨骼的
-       第一个关键帧落到了 0.0333s —— 而 Spine 在首个关键帧之前会**保持它的值**，
-       结果 t=0 时那一帧显示的是 0.033s 的姿态：画面上就是「首帧冒出一条拖尾」，
-       而且整条带子相对原点偏了一点。
-       改成给一个极小的下限：时间窗近乎 0 时，所有采样点都取在粒子当前位置，
-       整条带子退化成一个点 —— 几何上等价于「还没有拖尾」，但**点位是真的**，
-       首帧就不会再借用后面那一帧的姿态。 */
-    if (!(trailTime > 1e-5)) trailTime = 1e-6;
+    /* ⚠️ 长度不足以定义方向时**直接放弃这一帧**（2026-12-09 修
+       「加完漩涡导进 Spine 更不对」）。
+       以前这里给一个极小的下限（1e-6），让整条带子退化成「一个点」——
+       点位是真的，但**方向没有定义**：切向只能算出 0°，宽度也几乎为 0。
+       这些退化值会被当成正常关键帧写进导出，而它们恰好落在**粒子出生、
+       槽位刚挂上**的那一拍，于是 Spine 在那附近插值时整条带子的每根骨骼
+       都朝 0° 收拢、宽度收到 0.006 —— 表现就是带子**塌陷、断裂成一段段**。
+       实测（用户文件 15）：`_T0` 的 rotate 序列是
+         175.7° → 179.0° → **0°** → 87.4° → … → 175.7°
+       中间那个 0° 就是它。
+       正确做法：这一帧不产出快照。拖尾本来就是「从 0 逐渐长出来」的，
+       少掉最初那一两拍（长度≈0、看起来本来也没有）完全没有损失，
+       而动画从第一条**方向明确**的几何开始，插值就正常了。 */
+    if (!(trailTime > 1e-4)) return null;
 
     /* 按年龄在历史点里线性插值取位置（历史点是等帧间隔采的，不是等距，所以要插值） */
     var n = hist.length;
@@ -25124,6 +25129,13 @@ window.addEventListener('unhandledrejection', function (event) {
               pts.push({ x: kk.trail[ci * 3], y: kk.trail[ci * 3 + 1] });
               halfs.push(kk.trail[ci * 3 + 2]);
             }
+            /* 再挡一道：整条带子的首尾几乎重合时（长度≈0），方向没有定义，
+               骨骼的 rotate 会落到 0°、scaleY 会落到 ~0 —— 这种退化帧写进
+               关键帧会让 Spine 在它附近把带子收拢塌陷（用户文件 15 实测：
+               rotate 序列中间夹着一个 0°、scaleY 一度只有 0.006）。
+               拖尾本来就从 0 长出来，丢掉最初这一两拍没有视觉损失。 */
+            var dxr = pts[colsGot].x - pts[0].x, dyr = pts[colsGot].y - pts[0].y;
+            if (Math.sqrt(dxr * dxr + dyr * dyr) < 0.5) continue;
             frames.push({ time: kk.t, x: kk.x, y: kk.y, rot: kk.rot, pts: pts, halfs: halfs });
           }
           if (frames.length < 2) return;
@@ -27601,7 +27613,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.09',
+    version: '2.10',
     enter: enter,
     leave: leave,
     getState: function () {
