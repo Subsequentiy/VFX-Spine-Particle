@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.93</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.94</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.93</span>
+          <span class="version">v1.94</span>
         </div>
       </div>
     </aside>
@@ -16706,7 +16706,10 @@ window.addEventListener('unhandledrejection', function (event) {
       return { x: p.x, y: p.y };
     }
 
-    /* 中心线：u=0 是尾巴末端（最老），u=1 是头（当前位置） */
+    /* 中心线：**u=0 是头（当前位置、粒子处），u=cols 是尾巴末端（最老）**。
+       （这里原来注释写反了，代码一直是对的：`posAtAge(p.age - u*trailTime)`，
+       u=0 取当前年龄 → 最新点；u=1 取 age−trailTime → 最老点。
+       导出那边的骨骼 0 取 knots[0]、顶点列 0 也贴骨骼 0，三处口径一致。） */
     var pts = [];
     for (var c = 0; c <= cols; c++) {
       var uCoord = c / cols;
@@ -26906,7 +26909,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.93',
+    version: '1.94',
     enter: enter,
     leave: leave,
     getState: function () {
