@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.98</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.99</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.98</span>
+          <span class="version">v1.99</span>
         </div>
       </div>
     </aside>
@@ -16681,7 +16681,15 @@ window.addEventListener('unhandledrejection', function (event) {
      坐标是**系统局部坐标**（和粒子储存的坐标一致），世界变换由调用方负责。 */
   function trailGeometry(p, cfg, cols, rows) {
     var hist = p.history;
-    if (!hist || hist.length < 2) return null;
+    /* 至少要有 1 个历史点才谈得上几何。
+       只有 1 个点（第 0 帧、刚出生那一拍）时**不再直接放弃**：
+       下面 trailTime 会退化到 1e-6，所有采样点都取在这一点上，
+       整条带子缩成一个点 —— 几何上就是「还没有拖尾」，但点位是真的。
+       以前这里要求 `length < 2` 就 return null，于是第 0 帧没有拖尾快照，
+       导出时那根骨骼的首个关键帧落到 0.0333s，而 Spine 在首个关键帧之前
+       会保持它的值 → 画面上就是「首帧冒出一条拖尾」+ 整条带子相对原点偏一点。
+       （2026-12-09 修） */
+    if (!hist || !hist.length) return null;
     var initialSpeed = Math.sqrt(
       (Number(p.isx) || 0) * (Number(p.isx) || 0) + (Number(p.isy) || 0) * (Number(p.isy) || 0)
     );
@@ -16702,7 +16710,15 @@ window.addEventListener('unhandledrejection', function (event) {
     var trailTime = (initialSpeed > 1e-4) ? (baseLen / initialSpeed) : p.life;
     /* 出生初期夹到实际年龄：拖尾从 0 开始逐渐长出来，而不是一出生就有满长一条 */
     trailTime = Math.min(trailTime, p.age);
-    if (!(trailTime > 1e-5)) return null;
+    /* ⚠️ 年龄为 0（第 0 帧、刚出生那一拍）时不能直接放弃（2026-12-09 修）：
+       以前这里 `return null`，于是**第 0 帧没有拖尾快照**，导出时那根骨骼的
+       第一个关键帧落到了 0.0333s —— 而 Spine 在首个关键帧之前会**保持它的值**，
+       结果 t=0 时那一帧显示的是 0.033s 的姿态：画面上就是「首帧冒出一条拖尾」，
+       而且整条带子相对原点偏了一点。
+       改成给一个极小的下限：时间窗近乎 0 时，所有采样点都取在粒子当前位置，
+       整条带子退化成一个点 —— 几何上等价于「还没有拖尾」，但**点位是真的**，
+       首帧就不会再借用后面那一帧的姿态。 */
+    if (!(trailTime > 1e-5)) trailTime = 1e-6;
 
     /* 按年龄在历史点里线性插值取位置（历史点是等帧间隔采的，不是等距，所以要插值） */
     var n = hist.length;
@@ -25225,15 +25241,30 @@ window.addEventListener('unhandledrejection', function (event) {
             /* 槽位挂 / 摘网格附件：和粒子同步（出生挂、死亡摘）。
                槽位名要用建骨骼时定的那个（te.slotName = <粒子骨>_TS），
                不能自己拿骨骼名拼 —— 拼出来是 _T0_S，和实际槽位对不上，
-               附件轨道就写了也不会生效（第一版就是这么错的）。 */
+               附件轨道就写了也不会生效（第一版就是这么错的）。
+
+               ⚠️ 开头必须显式写一个 `name: null`（2026-12-09 修「首帧冒出一条拖尾」）：
+               Spine 的 AttachmentTimeline 在 `time < 第一个关键帧` 时**什么都不做**，
+               不会去清空附件 —— 于是把时间轴拖到 t=0（早于第一个「挂上」的键）时，
+               槽位会**保留上一次设置的附件**，画面上就凭空多出一条拖尾。
+               在 0 秒处放一个 null 键，t=0 才算有明确状态（不挂任何附件）。 */
             var tslot = te.slotName;
             var teIt = an.items[te.gid];
             if (teIt && teIt.segs && teIt.segs.length) {
               var tAtt = [];
+              /* 先占 0 秒的空键；如果第一段正好从 0 秒开始，下面那一轮的 push
+                 会把它覆盖成真正的网格名（同一时刻后来者胜，Spine 读 JSON 时
+                 也是按顺序覆盖的）。 */
+              tAtt.push({ time: 0, name: null });
               for (var tsi = 0; tsi < teIt.segs.length; tsi++) {
                 var tsg = teIt.segs[tsi];
                 var tnext = teIt.segs[tsi + 1];
-                tAtt.push({ time: spineTime(tsg.from), name: te.meshName });
+                var tFrom = spineTime(tsg.from);
+                if (tAtt.length && Math.abs(tAtt[tAtt.length - 1].time - tFrom) < 1e-9) {
+                  tAtt[tAtt.length - 1] = { time: tFrom, name: te.meshName };
+                } else {
+                  tAtt.push({ time: tFrom, name: te.meshName });
+                }
                 if (tsg.closed && !(tnext && tnext.from <= tsg.to + 1e-6)) {
                   tAtt.push({ time: spineTime(tsg.to), name: null });
                 }
@@ -27161,7 +27192,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.98',
+    version: '1.99',
     enter: enter,
     leave: leave,
     getState: function () {
