@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.08</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.09</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.08</span>
+          <span class="version">v2.09</span>
         </div>
       </div>
     </aside>
@@ -25073,7 +25073,17 @@ window.addEventListener('unhandledrejection', function (event) {
            可以关掉再手填（那时会重新出现折角，属于明确取舍）。 */
         var bonesAuto = (tc.bonesAuto !== false);
         var blSet = Math.max(1, Math.min(64, Math.round(Number(tc.bones) || 3)));
-        var bl = bonesAuto ? Math.min(64, cols + 1) : blSet;
+        /* ⚠️ 自动值取 **cols**，不能取 cols+1（2026-12-09 修「加完漩涡更不对了」）：
+           骨骼节点在 `k/(bl−1)`、顶点列在 `c/cols`。
+           取 bl = cols+1 时两者**完全重合**（每个顶点正好压在自己的骨骼原点上），
+           代入局部坐标公式 `x = 长度 × (k/(bl−1) − u)` 就恒等于 **0** ——
+           静止网格的全部顶点挤在同一个 x 上，**三角形零面积、整张网格退化**。
+           实测：bl=cols+1 时局部 x 去重数 = 1；bl=cols 时 = 19（正常展开 ±117）。
+           退化网格虽然蒙皮后数学上还能算，但结构异常（hull 共线、静止包围盒零宽），
+           导入 Spine 后观感明显不对，所以取 **bl = cols**：
+             骨骼间距 = 长度/(cols−1)，顶点列仍按 c/cols 铺，两者错开约 5%，
+             局部 x 正常展开，折线段数 = cols−1 ≈ 预览的 cols 段（几乎一致）。 */
+        var bl = bonesAuto ? Math.max(2, Math.min(64, cols)) : blSet;
         /* ===== 静止姿势（2026-12-09 照参考站的服务端实现复刻）=====
            反推方法：直接调参考站的 `POST /generate` 接口，扫参得到确凿数值。
            参考站的规则（逐项验证过，见报告第一百三十二节）：
@@ -25511,9 +25521,20 @@ window.addEventListener('unhandledrejection', function (event) {
               /* 拖尾骨骼的容差比粒子骨骼**宽一些**：它描述的是带子骨架的走向，
                  差一点点在成品上看不出来，但能把关键帧砍掉一个数量级。
                  位移按轨道自身变幅取相对容差（拖尾位移量级和粒子不同）。 */
-              var tPosTol = spineTrackTol(dense, 'pv', [SPINE_TOL_POS, SPINE_TOL_POS],
-                SPINE_TOL_POS_REL, SPINE_TOL_POS_CAP);
-              var tPosFit = spineFit(dense, 'pv', tPosTol, [0.02, 0.02], null, ver.curveShared, 'auto');
+              /* 拖尾骨骼的位移容差必须**比粒子骨骼更严**（2026-12-09 修）：
+                 粒子骨骼歪一点只是贴图位置差一点；拖尾骨骼扛的是**带子的形状** ——
+                 相邻骨骼各自拟合、各自允许误差时，整条带子会在时间上抖、在空间上撕裂。
+                 以前这里沿用了粒子那套「变幅 1.5%、上限 3 单位」，实测一条链的
+                 translate 只剩 6~8 个关键帧，段与段之间是**直线插值**，
+                 动画过程中方向会在每个关键帧上「折」一下 —— 加漩涡后轨迹弯得厉害，
+                 这个折就更明显。
+                 改成固定的 **0.6 单位**绝对容差（不带相对放大），
+                 关键帧会多几个，但带子的运动是平滑的。 */
+              var tPosTol = [0.6, 0.6];
+              /* flatTol 也跟着收紧到 0.6：原来 0.02 是绝对值（0.02 单位，很严），
+                 但配合上面那个 3 单位的容差，判定用的是 flatTol —— 这里保持一致，
+                 免得「轻微移动」被误判成「整条不变」压成 1 帧。 */
+              var tPosFit = spineFit(dense, 'pv', tPosTol, [0.6, 0.6], null, ver.curveShared, 'auto');
               var tRotFit = spineFit(dense, 'rv', [SPINE_TOL_ROT], [SPINE_TOL_ROT], null, ver.curveShared, 'auto');
               var tSclTol = spineTrackTol(dense, 'sv', [SPINE_TOL_SCALE, SPINE_TOL_SCALE],
                 SPINE_TOL_SCALE_REL, SPINE_TOL_SCALE_CAP);
@@ -27580,7 +27601,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.08',
+    version: '2.09',
     enter: enter,
     leave: leave,
     getState: function () {
