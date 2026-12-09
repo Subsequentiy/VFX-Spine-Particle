@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.95</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.96</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.95</span>
+          <span class="version">v1.96</span>
         </div>
       </div>
     </aside>
@@ -14178,6 +14178,16 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 漩涡的累积角度（2026-12-08）：不克隆的话首尾循环预热出来的粒子
          会从角度 0 重新开始转，接缝处会跳一下。 */
       fang: p.fang,
+      /* 拖尾状态（2026-12-09 修「首尾循环开始处有切边」）：
+         `history` 是拖尾的轨迹点，**必须克隆**。
+         预热时粒子已经跑到稳态了，但克隆出来的副本如果没带上历史，
+         第 0 帧的拖尾就只剩很短一截（刚出生似的那一段）——
+         循环接缝处看着就是「切边」。
+         长度/宽度也要带上：它们是出生时各抽一次的随机值，
+         不带的话副本会用默认值，同一颗粒子在接缝两侧粗细/长短不一致。 */
+      history: p.history ? p.history.map(function (h) { return { x: h.x, y: h.y, age: h.age }; }) : null,
+      trailLength: p.trailLength,
+      trailWidth: p.trailWidth,
       img: p.img, baseSize: p.baseSize, aw: p.aw, ah: p.ah, gid: p.gid
     };
   }
@@ -25001,24 +25011,55 @@ window.addEventListener('unhandledrejection', function (event) {
             var tb = te.bones;          /* 骨骼名数组，长度 bl */
             var tk = te.keys;           /* 每帧：{time, pts:[{x,y}...], normals, half:[...] } */
             if (!tb.length || !tk.length) continue;
-            /* 逐骨骼写关键帧 */
+            /* 逐骨骼写关键帧。
+               ⚠️ 必须走 **spineFit 拟合压缩**（2026-12-09 修「导出帧数爆炸」）：
+               以前这里把每一帧都直接 push 成关键帧，于是拖尾骨骼的出帧密度
+               等于烘焙帧率（30fps）—— 实测平均 37.6 帧/轨道、总计 8274 帧、
+               scale 通道 2754 帧、JSON 1.38MB；而参考站同样 3 根骨骼的拖尾
+               平均只有 6.0 帧/轨道、1431 帧、scale 仅 160 帧、175KB。
+               粒子骨骼的轨道本来就走 spineFit，拖尾这边漏了。 */
             var anyKey = false;
             for (var bi = 0; bi < tb.length; bi++) {
-              var tr = { translate: [], rotate: [], scale: [] };
+              /* 先把每帧的局部量收成 dense（time + pv/rv/sv），再交给拟合器 */
+              var dense = [];
               for (var fi = 0; fi < tk.length; fi++) {
-                var tkf = tk[fi];
                 var seg = te.boneLocal[fi][bi];
                 if (!seg) continue;
-                tr.translate.push({ time: tkf.time, x: spineR4(seg.x), y: spineR4(seg.y) });
-                var rk = { time: tkf.time };
-                rk[ver.rotKey] = spineR4(seg.rot);
-                tr.rotate.push(rk);
-                tr.scale.push({ time: tkf.time, x: spineR4(seg.sx), y: spineR4(seg.sy) });
+                dense.push({
+                  time: tk[fi].time,
+                  pv: [seg.x, seg.y],
+                  rv: [seg.rot],
+                  sv: [seg.sx, seg.sy]
+                });
               }
+              if (!dense.length) continue;
+              /* 拖尾骨骼的容差比粒子骨骼**宽一些**：它描述的是带子骨架的走向，
+                 差一点点在成品上看不出来，但能把关键帧砍掉一个数量级。
+                 位移按轨道自身变幅取相对容差（拖尾位移量级和粒子不同）。 */
+              var tPosTol = spineTrackTol(dense, 'pv', [SPINE_TOL_POS, SPINE_TOL_POS],
+                SPINE_TOL_POS_REL, SPINE_TOL_POS_CAP);
+              var tPosFit = spineFit(dense, 'pv', tPosTol, [0.02, 0.02], null, ver.curveShared, 'auto');
+              var tRotFit = spineFit(dense, 'rv', [SPINE_TOL_ROT], [SPINE_TOL_ROT], null, ver.curveShared, 'auto');
+              var tSclTol = spineTrackTol(dense, 'sv', [SPINE_TOL_SCALE, SPINE_TOL_SCALE],
+                SPINE_TOL_SCALE_REL, SPINE_TOL_SCALE_CAP);
+              var tSclFit = spineFit(dense, 'sv', tSclTol, [0.02, 0.02], null, ver.curveShared, 'auto');
+
+              var tr = {
+                translate: tPosFit.keys.map(function (o) { return { time: o.time, x: o.v[0], y: o.v[1] }; }),
+                rotate: tRotFit.keys.map(function (o) {
+                  var r2 = { time: o.time }; r2[ver.rotKey] = o.v[0]; return r2;
+                }),
+                scale: tSclFit.keys.map(function (o) { return { time: o.time, x: o.v[0], y: o.v[1] }; })
+              };
+              /* 拟合出的手柄写进关键帧（Spine 里就是 Curve 而不是 Linear）。
+                 和粒子骨骼同一套：传 fit.curves + 版本对象 + 单位 1。 */
+              spineApplyCurves(tr.translate, tPosFit.curves, ver, 1);
+              spineApplyCurves(tr.rotate, tRotFit.curves, ver, 1);
+              spineApplyCurves(tr.scale, tSclFit.curves, ver, 1);
               if (!tr.translate.length) continue;
               animBones[tb[bi]] = tr;
               anyKey = true;
-              keyCount.frames += tr.translate.length * 3;
+              keyCount.frames += tr.translate.length + tr.rotate.length + tr.scale.length;
               keyCount.tracks += 3;
             }
             /* 槽位挂 / 摘网格附件：和粒子同步（出生挂、死亡摘）。
@@ -26955,7 +26996,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.95',
+    version: '1.96',
     enter: enter,
     leave: leave,
     getState: function () {
