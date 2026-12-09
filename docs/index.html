@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.96</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.97</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.96</span>
+          <span class="version">v1.97</span>
         </div>
       </div>
     </aside>
@@ -13700,6 +13700,9 @@ window.addEventListener('unhandledrejection', function (event) {
              关掉时整条拖尾退回纯色（不读 texUrl），相当于临时停用贴图、
              不用把图删掉。 */
           texOn: true,
+          /* 拖尾混合模式（2026-12-09 按用户要求）：normal 正常 / add 相加。
+             空串 = 跟随系统 appearance.blend（老工程行为不变）。 */
+          texBlend: '',
           texUrl: '',
           texName: '',
           texRotation: 0,
@@ -16941,6 +16944,15 @@ window.addEventListener('unhandledrejection', function (event) {
     }
 
     tctx.save();
+    /* 拖尾的混合模式（2026-12-09 按用户要求）：texBlend 给了就用它的，
+       空串表示**跟随系统**（老工程行为不变）。
+       注意要在离屏层上也设一次 —— 离屏层用的是同一套合成规则，
+       否则半透明叠加的观感会和直接画不一致。 */
+    var tBlend = String(cfg.texBlend || '');
+    if (tBlend !== 'normal' && tBlend !== 'add') tBlend = String(s.appearance.blend || 'add');
+    var tComp = (tBlend === 'normal') ? 'source-over' : 'lighter';
+    ctx.globalCompositeOperation = tComp;
+    tctx.globalCompositeOperation = tComp;
     tctx.globalAlpha = useLayer ? 1 : a;
     tctx.fillStyle = col;
     /* 纯色模式：**整条带子一次填充**（2026-12-08 继续优化锯齿）。
@@ -17024,6 +17036,10 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.drawImage(layerCv, 0, 0);
       ctx.restore();
     }
+    /* 还原主画布的合成模式：本函数是**逐粒子**调用的，而 drawSystemParticles
+       在外面按系统设了一次合成模式。拖尾这里若改了不还原，同一系统后续的
+       粒子本体（以及下一个粒子）就会用错混合方式。 */
+    ctx.globalCompositeOperation = (s.appearance.blend === 'normal') ? 'source-over' : 'lighter';
   }
 
   /* 复用的离屏画布（2026-12-09）：拖尾半透明时先把整条带子画到这儿，
@@ -18275,6 +18291,17 @@ window.addEventListener('unhandledrejection', function (event) {
       '<div class="pt-field pt-trail-clear-row" data-when="' + showWhen + '">' +
         '<button class="pt-field-clear" type="button" data-trail-clear="1"' +
           (has ? '' : ' disabled') + '>清除贴图</button>' +
+      '</div>' +
+      /* 拖尾混合模式（2026-12-09 按用户要求）：正常 / 相加。
+         和「基础属性 → 混合模式」同一个交互（值格 + ▾ 循环）。 */
+      '<div class="pt-field pt-val-field" data-when="modifiers.trail.enabled=true">' +
+        '<span class="pt-label">贴图混合</span>' +
+        '<span class="pt-inline"><span class="pt-cycle-val" data-cycle-val="modifiers.trail.texBlend"' +
+          ' data-cycle-opts=":跟随系统,normal:正常,add:相加">' +
+          ((tr && tr.texBlend === 'add') ? '相加' : ((tr && tr.texBlend === 'normal') ? '正常' : '跟随系统')) +
+        '</span></span>' +
+        '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="modifiers.trail.texBlend"' +
+          ' aria-label="拖尾贴图混合模式：点击切换"></button>' +
       '</div>';
   }
 
@@ -18305,6 +18332,7 @@ window.addEventListener('unhandledrejection', function (event) {
           '<option value="custom">自定义</option>' +
           '<option value="linear-up">线性上升</option>' +
           '<option value="linear-down">线性下降</option>' +
+          '<option value="wide-peak">宽峰</option>' +
         '</select>' +
         (isColor ? '' :
           '<div class="pt-seg pt-interp" data-trail-curve-interp="' + ch + '" role="group" aria-label="' + title + '插值方式">' +
@@ -19366,6 +19394,10 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 复制时把数值归一化到 0~1，粘贴时再按目标曲线的范围还原。
      这样 0~1 的缩放曲线贴到 0~2 的曲线上，形状一样、幅度按新范围走。 */
   var curveClip = null;  // { key, fields: { curve: [[u, 0~1],…] } }
+  /* 跨通道曲线剪贴板（2026-12-09）：见 shapeToLife / shapeToTrail 的说明。
+     放在这里是为了和使用它的 onCurvePaste（文件里更靠前）同一个声明区，
+     读代码时不用来回翻。 */
+  var shapeClip = null;
 
   function curveTitleOf(key) {
     var el = dom.right && dom.right.querySelector('.pt-life[data-life="' + key + '"] .pt-life-name');
@@ -19404,6 +19436,11 @@ window.addEventListener('unhandledrejection', function (event) {
        图 4 不一样」）：只搬 u / v 的话，贝塞尔曲线贴到「线性」通道上会被画成
        折线，看着完全不是同一条。 */
     curveClip = { key: key, fields: fields, interp: curveInterp(cfg) };
+    /* 同时写一份「归一化形状」到公共剪贴板（2026-12-09）：
+       这样可以在拖尾曲线的「粘贴」里直接用（见 shapeToTrail）。
+       取上面那条主曲线（旋转是双曲线，取 curve）。 */
+    var mainPts = fields[curveFields(key)[0]] || [];
+    shapeClip = { pts: mainPts.map(function (p) { return [p[0], p[1]]; }), src: 'life', key: key };
     syncCurveTools();
     status('已复制「' + curveTitleOf(key) + '」曲线', 1600);
   }
@@ -19425,6 +19462,18 @@ window.addEventListener('unhandledrejection', function (event) {
   function onCurvePaste(key) {
     var cfg = lifeCfg(key);
     if (!cfg) return;
+    /* 公共剪贴板里是**拖尾**曲线时，走跨来源那条路（2026-12-09 按用户要求）：
+       拖尾曲线存的绝对值，先归一化再按本通道的范围还原（见 shapeToLife）。 */
+    if (shapeClip && shapeClip.src === 'trail') {
+      if (shapeToLife(key)) {
+        syncAllLifePoints();
+        drawLifeCanvases();
+        scheduleResim();
+        draw();
+        status('已粘贴「' + curveTitleOf(shapeClip.key) + '」拖尾曲线到「' + curveTitleOf(key) + '」', 1800);
+        return;
+      }
+    }
     /* 剪贴板里只有曲线（curveClip）—— 渐变那一套第二十九轮删了，
        颜色块上已经没有「复制 / 粘贴」可点，所以这里不用再判类型。 */
     if (!curveClip) return;
@@ -20223,19 +20272,24 @@ window.addEventListener('unhandledrejection', function (event) {
     var lo = Number(tr[spec.min]), hi = Number(tr[spec.max]);
     if (!isFinite(lo)) lo = 0;
     if (!isFinite(hi)) hi = ch === 'width' ? 2 : 1;
-    /* 预设按「范围」换算成绝对值。只有上升 / 下降两条
-       （「先快后慢」2026-12-08 按用户要求删掉了）。 */
+    /* 预设按「范围」换算成绝对值。
+       「先快后慢」2026-12-08 按用户要求删掉了；
+       「宽峰」2026-12-09 按用户要求新增：两端低、中间一段平坦地高，
+       形状是上宽下窄的**梯形**（所以叫宽峰而不是尖峰）。
+       端点 0 / 1 仍取 lo（低），峰顶取 hi（高），平顶占中间 60%。 */
     var shapes = {
       'linear-up': [[0, lo], [1, hi]],
-      'linear-down': [[0, hi], [1, lo]]
+      'linear-down': [[0, hi], [1, lo]],
+      'wide-peak': [[0, lo], [0.2, hi], [0.8, hi], [1, lo]]
     };
     var shape = shapes[name];
     if (!shape) return;
     arr.length = 0;
     if (ch === 'color') {
-      /* 颜色通道的预设只动位置，不动颜色（颜色是色标自己的事） */
-      arr.push({ t: 0, color: '#ffffff' });
-      arr.push({ t: 1, color: '#ffffff' });
+      /* 颜色通道的预设只动**位置**，不动颜色（颜色是色标自己的事）。
+         宽峰给 4 个色标（两端 + 平顶两端），其余给首尾 2 个。 */
+      var ts = (name === 'wide-peak') ? [0, 0.2, 0.8, 1] : [0, 1];
+      for (var ci = 0; ci < ts.length; ci++) arr.push({ t: ts[ci], color: '#ffffff', a: 1 });
     } else {
       for (var si = 0; si < shape.length; si++) {
         arr.push({ t: shape[si][0], v: shape[si][1] });
@@ -20268,6 +20322,52 @@ window.addEventListener('unhandledrejection', function (event) {
     trailPtSel[ch] = 0;
   }
 
+  /* ===== 跨通道曲线剪贴板（2026-12-09 按用户要求）=====
+     用户要「基础属性的曲线复制给拖尾的曲线」，反过来也应该能贴。
+     两套曲线的数据形状不一样：
+       · 基础属性（life.*）：点存**归一化**的 [u, v∈0~1]
+       · 拖尾（modifiers.trail.*）：点存**绝对值** {t, v}，纵轴按各自的「范围」换算
+     所以中间用一份统一的「归一化形状」做桥：
+         { pts: [[t, 归一化0~1], …] }
+     复制时把源曲线归一化后放进这个公共剪贴板；
+     粘贴时按目标通道的**范围**还原成绝对值和对应格式。
+     这样不管从哪边复制、贴到哪边，形状都能对上。 */
+  /* 把归一化形状贴到某条拖尾曲线上 */
+  function shapeToTrail(ch) {
+    if (!shapeClip || !shapeClip.pts || shapeClip.pts.length < 2) return false;
+    var spec = trailCurveSpecOf(ch);
+    var tr = (sys().modifiers && sys().modifiers.trail) || {};
+    var lo = Number(tr[spec.min]), hi = Number(tr[spec.max]);
+    if (!isFinite(lo)) lo = 0;
+    if (!isFinite(hi)) hi = 1;
+    var arr = [];
+    if (spec.isColor) {
+      /* 颜色通道没有纵轴，只搬位置，颜色保持白色 */
+      shapeClip.pts.forEach(function (p) { arr.push({ t: clamp(p[0], 0, 1), color: '#ffffff', a: 1 }); });
+    } else {
+      shapeClip.pts.forEach(function (p) {
+        arr.push({ t: clamp(p[0], 0, 1), v: spineRound3(lo + clamp(p[1], 0, 1) * (hi - lo)) });
+      });
+    }
+    tr[spec.arr] = arr;
+    trailPtSel[ch] = 0;
+    return true;
+  }
+
+  /* 把归一化形状贴到某条基础属性曲线上（生命曲线） */
+  function shapeToLife(key) {
+    if (!shapeClip || !shapeClip.pts || shapeClip.pts.length < 2) return false;
+    var cfg = lifeCfg(key);
+    if (!cfg) return false;
+    var box = lifeBounds(cfg);
+    var span = (box[1] - box[0]) || 1;
+    var field = curveFields(key)[0];      /* 旋转是双曲线，只贴上面那条 */
+    cfg[field] = shapeClip.pts.map(function (p) {
+      return [clamp(p[0], 0, 1), box[0] + clamp(p[1], 0, 1) * span];
+    });
+    return true;
+  }
+
   function onTrailCurveToolClick(event) {
     var el = event.target.closest ? event.target.closest('[data-trail-curve-copy],[data-trail-curve-paste],[data-trail-curve-reset],[data-trail-pt-del],[data-trail-curve-interp],[data-trail-interp-val]') : null;
     if (!el) return false;
@@ -20281,11 +20381,26 @@ window.addEventListener('unhandledrejection', function (event) {
 
     if (el.hasAttribute('data-trail-curve-copy')) {
       trailCurveClip = JSON.parse(JSON.stringify(trailCurveArr(ch)));
+      /* 同时归一化一份进公共剪贴板，供基础属性那边「粘贴」使用（2026-12-09） */
+      var cspec = trailCurveSpecOf(ch);
+      var cro = Number(tr[cspec.min]), cri = Number(tr[cspec.max]);
+      if (!isFinite(cro)) cro = 0;
+      if (!isFinite(cri)) cri = 1;
+      var cspan = (cri - cro) || 1;
+      var cpts = trailCurvePoints(tr, ch).map(function (p) {
+        return [clamp(p.t, 0, 1), clamp((p.v - cro) / cspan, 0, 1)];
+      });
+      shapeClip = { pts: cpts, src: 'trail', key: ch };
       status('已复制拖尾曲线', 1600);
     } else if (el.hasAttribute('data-trail-curve-paste')) {
-      if (!trailCurveClip) return true;
-      var spec = trailCurveSpecOf(ch);
-      tr[spec.arr] = JSON.parse(JSON.stringify(trailCurveClip));
+      /* 优先用公共剪贴板（可能来自基础属性），没有才退回拖尾自己的 */
+      if (shapeClip && shapeClip.pts && shapeClip.pts.length >= 2) {
+        shapeToTrail(ch);
+      } else {
+        if (!trailCurveClip) return true;
+        var spec = trailCurveSpecOf(ch);
+        tr[spec.arr] = JSON.parse(JSON.stringify(trailCurveClip));
+      }
       trailPtSel[ch] = 0;
     } else if (el.hasAttribute('data-trail-curve-reset')) {
       trailCurveReset(ch);
@@ -21504,6 +21619,39 @@ window.addEventListener('unhandledrejection', function (event) {
     draw();
   }
 
+  /* 切到「随机」时，按当前那个值**推导随机区间**（2026-12-09 按用户要求）：
+       输入 50  → 切随机 → 25 / 50
+       输入 -50 → 切随机 → -50 / -25   （区间按从小到大排，和 randRange 的要求一致）
+     区间 = [值/2, 值]；负值时两端对调。用户的意思是「随机就在当前值附近波动、
+     上限就是现在这个值」，比让人再手填两个框省事。
+     路径从 DOM 里取：fModeRow 生成的输入框都带 data-path，
+     三个时是 [固定, 最小, 最大]，两个时是 [最小, 最大]（固定与最小共用同一格）。 */
+  function deriveRandomRange(btn, modePath) {
+    var row = btn.closest ? btn.closest('.pt-field') : null;
+    if (!row) return;
+    var inputs = row.querySelectorAll('.pt-mode-inputs input[data-path]');
+    if (!inputs.length) return;
+    var maxPath = inputs[inputs.length - 1].getAttribute('data-path');
+    var minPath = (inputs.length >= 2) ? inputs[inputs.length - 2].getAttribute('data-path') : null;
+    var fixedPath = (inputs.length >= 3) ? inputs[0].getAttribute('data-path') : minPath;
+    if (!minPath || !maxPath || minPath === maxPath) return;
+    /* 「当前那个值」：非共用行取固定值；共用行（固定与最小同一格）取最小那格 */
+    var cur = Number(pathGet(sys(), fixedPath));
+    if (!isFinite(cur) || cur === 0) return;
+    var lo = cur / 2, hi = cur;
+    if (lo > hi) { var t = lo; lo = hi; hi = t; }
+    pathSet(sys(), minPath, spineRound3(lo));
+    pathSet(sys(), maxPath, spineRound3(hi));
+  }
+
+  /* 推导区间时保留 3 位小数就够（50 → 25，-17 → -8.5 / -17），
+     避免出现 16.666666666666668 这种脏数。 */
+  function spineRound3(v) {
+    var n = Number(v);
+    if (!isFinite(n)) return v;
+    return Math.round(n * 1000) / 1000;
+  }
+
   function onModeToggle(btn) {
     /* 整行被置灰（面向运动开着时的初始角度 / 旋转速度）时不许切：
        按钮虽然已经 disabled，这里再挡一道，免得以后有别的路径调进来。 */
@@ -21513,16 +21661,18 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 声明了取值列表就按列表轮（拖尾长度：固定 → 随机 → 曲线 → 固定）；
        没声明的老行仍然是固定 ↔ 随机，行为一个字都没变。 */
     var cycleAttr = btn.getAttribute('data-mode-cycle');
+    var nextT;
     if (cycleAttr) {
       var list = cycleAttr.split(',');
       var cur = String(pathGet(sys(), path) || list[0]);
       var at = list.indexOf(cur);
-      var nextT = list[(at < 0 ? 0 : at + 1) % list.length];
-      pathSet(sys(), path, nextT);
+      nextT = list[(at < 0 ? 0 : at + 1) % list.length];
     } else {
-      var next = String(pathGet(sys(), path)) === 'random' ? 'fixed' : 'random';
-      pathSet(sys(), path, next);
+      nextT = String(pathGet(sys(), path)) === 'random' ? 'fixed' : 'random';
     }
+    pathSet(sys(), path, nextT);
+    /* 刚切到「随机」：顺手把区间按当前值推导出来（见 deriveRandomRange） */
+    if (nextT === 'random') deriveRandomRange(btn, path);
     enforceEmissionRules(path);
     syncControls();
     refreshTransport();
@@ -24691,7 +24841,16 @@ window.addEventListener('unhandledrejection', function (event) {
             if (bd > 0) boneDef2.x = REST_LEN * bd;
             bones.push(boneDef2);
           }
-          var slotDef2 = { name: slotName, bone: boneNames[0], blend: blend };
+          /* 拖尾槽位的混合模式（2026-12-09 按用户要求）：
+             拖尾可以有**自己的**混合模式，不再一律跟随系统的 appearance.blend。
+             `texBlend` 缺省时仍用系统那个值（老工程行为不变）。 */
+          var trailBlend = String(tc.texBlend || '');
+          if (trailBlend !== 'normal' && trailBlend !== 'add') trailBlend = s.appearance.blend;
+          var slotDef2 = {
+            name: slotName,
+            bone: boneNames[0],
+            blend: (trailBlend === 'normal') ? 'normal' : 'additive'
+          };
           slots.push(slotDef2);
 
           /* 网格：uvs / 三角形 / 蒙皮顶点。
@@ -26996,7 +27155,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.96',
+    version: '1.97',
     enter: enter,
     leave: leave,
     getState: function () {
