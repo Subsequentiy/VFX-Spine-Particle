@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.99</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.00</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.99</span>
+          <span class="version">v2.00</span>
         </div>
       </div>
     </aside>
@@ -24245,6 +24245,9 @@ window.addEventListener('unhandledrejection', function (event) {
              只在这颗粒子开了拖尾时才有值；导出侧按它生成骨骼链的关键帧。
              存**局部坐标**，和粒子骨骼的 key 同一套坐标系。 */
           trail: trailSnap,
+          /* 这一帧的生命进度（2026-12-09）：拖尾槽位的颜色轨要按
+             拖尾自己的「生命周期内」曲线沿进度取值，所以得带出来。 */
+          u: clamp(u, 0, 1),
           /* 这一帧的生命进度已经到头：粒子其实就是在这一帧寿终的，见下面的收尾分支 */
           full: u > 1 - 1e-6
         });
@@ -24644,6 +24647,8 @@ window.addEventListener('unhandledrejection', function (event) {
               out.push({
                 t: k.t, x: k.x, y: k.y, rot: k.rot, sc: k.sc, sc2: k.sc2, c: k.c,
                 a: spineR4(clamp(k.a * an.ramp(k.t), 0, 1)),
+                /* 生命进度原样带过（衔接动画的淡入淡出只改 alpha，不改进度） */
+                u: k.u,
                 close: !!k.close
               });
             }
@@ -24710,7 +24715,14 @@ window.addEventListener('unhandledrejection', function (event) {
 
           items[tr.gid] = {
             trans: trans, rot: rot, rotOut: rotOut, scale: scale,
-            color: color, segs: tr.segs
+            color: color, segs: tr.segs,
+            /* 逐帧的 rgba + 生命进度（2026-12-09）：拖尾槽位的颜色轨要按
+               **拖尾自己的**透明度/颜色模式重新烘焙，粒子槽位那份拟合过的
+               颜色轨不能直接复用（模式可能不同）。颜色是 8 位、每帧最多
+               几十个采样点，留一份原始值内存开销可以忽略。 */
+            denseColor: dense.map(function (d2, di2) {
+              return { time: d2.time, uAge: keys[di2] ? clamp(keys[di2].u, 0, 1) : 0, cv: d2.cv };
+            })
           };
         }
         return items;
@@ -24868,6 +24880,13 @@ window.addEventListener('unhandledrejection', function (event) {
             bone: boneNames[0],
             blend: trailBlend
           };
+          /* 拖尾槽位的**静止颜色**同样要跟粒子一致（2026-12-09）。
+             粒子颜色恒定不变时不会写出颜色轨（useColor 为 false），
+             那份颜色是写在**粒子槽位自己的 setup**里的；拖尾是另一个槽位，
+             不在这里补一份就会是纯白全不透明 —— 透明度、着色全不生效。
+             这里取粒子槽位最终会用的静止色（有 pose 就用 pose，没有就用白）。 */
+          var poseC = (pose[gid] && pose[gid].color) || 'ffffffff';
+          if (poseC !== 'ffffffff') slotDef2.color = poseC;
           slots.push(slotDef2);
 
           /* 网格：uvs / 三角形 / 蒙皮顶点。
@@ -25182,6 +25201,9 @@ window.addEventListener('unhandledrejection', function (event) {
                 链式骨骼的局部量 = 父世界逆 × 自己世界。
            这样在 Spine 里拖 tail 骨骼就能整条弯曲，和参考站导出的结构一致。 */
         if (trailExport && an === anims[0]) {
+          /* 拖尾配置（2026-12-09）：上面建骨骼/网格那个 IIFE 已经闭合了，
+             它里面的 `tc` 在这里不可见，得重新取一份（同一个系统，值相同）。 */
+          var tcfg = (s.modifiers && s.modifiers.trail) || {};
           for (var tq = 0; tq < trailExport.list.length; tq++) {
             var te = trailExport.list[tq];
             var tb = te.bones;          /* 骨骼名数组，长度 bl */
@@ -25270,6 +25292,63 @@ window.addEventListener('unhandledrejection', function (event) {
                 }
               }
               animSlots[tslot] = { attachment: tAtt };
+              /* ⚠️ 拖尾槽位必须**自己带一份颜色轨**（2026-12-09 修
+                 「拖尾选『跟随』后，粒子加了透明度，导入 Spine 却没生效」）。
+                 原因：Spine 的槽位颜色是**槽位自己的属性**，不通过骨骼继承。
+                 粒子槽位挂在自己那条骨骼上、颜色写在粒子槽位里；
+                 而拖尾槽位挂在 `_T0`（`_GEN` 分支下），是另一个槽位 ——
+                 它没有颜色轨就等于恒定白色全不透明，透明度/着色一概不生效。
+
+                 轨道内容按拖尾**自己的三种透明度模式**烘焙
+                 （和预览 drawTrailRibbon 里的算法逐条对应）：
+                   · follow：用粒子当帧的 alpha（= 生命期透明度 × 色标 alpha × 全局淡入淡出）
+                   · fixed ：恒为 1（完全不透明，与粒子无关）
+                   · curve ：按拖尾自己的透明度曲线取值，取不到就退回粒子 alpha
+                 颜色（RGB）同理：曲线模式沿生命进度取色标颜色，否则用拖尾的固定色。
+                 `dense` 里已经有粒子当帧的 rgba（cv），直接改 alpha 分量即可。 */
+              var trailColKeys = (function () {
+                var opMode2 = String(tcfg.opacityMode || 'follow');
+                var cMode2 = String(tcfg.colorMode || 'fixed');
+                var dc = (function () {
+                  /* 注意别用 `it`：那是上面 order.forEach 回调里的局部变量，
+                     这段代码已经在回调之外了。按 gid 重新取一次。 */
+                  var itT = an.items[te.gid];
+                  return (itT && itT.denseColor) ? itT.denseColor : [];
+                })();
+                if (!dc.length) return [];
+                var out2 = [];
+                for (var ci2 = 0; ci2 < dc.length; ci2++) {
+                  var uAge2 = clamp(dc[ci2].uAge, 0, 1);
+                  var cv2 = dc[ci2].cv;              /* [r,g,b,a]，a 是 0~255 */
+                  var rgb = [cv2[0], cv2[1], cv2[2]];
+                  var al = clamp(cv2[3] / 255, 0, 1);   /* 粒子当帧的 alpha */
+                  if (opMode2 === 'fixed') al = 1;
+                  else if (opMode2 === 'curve') {
+                    var ocv2 = trailCurveValue(tcfg.opacityCurve, uAge2);
+                    if (ocv2 != null) {
+                      var ok3 = trailCurveNorm(ocv2, tcfg.opacityCurveMin, tcfg.opacityCurveMax);
+                      if (ok3 != null) al = clamp(ok3, 0, 1);
+                    }
+                  }
+                  if (cMode2 === 'curve' && tcfg.colorKeys && tcfg.colorKeys.length) {
+                    var st2 = trailStops(tcfg.colorKeys);
+                    var hx2 = trailGradientColor(st2, uAge2);
+                    var cp2 = hx2 ? parseHex(hx2) : null;
+                    if (cp2) rgb = [cp2[0], cp2[1], cp2[2]];
+                    var sa2 = trailStopAlpha(st2, uAge2);
+                    if (sa2 != null) al = al * clamp(sa2, 0, 1);
+                  } else if (tcfg.color) {
+                    var cp3 = parseHex(tcfg.color);
+                    if (cp3) rgb = [cp3[0], cp3[1], cp3[2]];
+                  }
+                  out2.push({ time: dc[ci2].time, color: spineHex([rgb[0], rgb[1], rgb[2], al * 255]) });
+                }
+                return out2;
+              })();
+              if (trailColKeys.length) {
+                animSlots[tslot][ver.slotColor] = trailColKeys;
+                keyCount.frames += trailColKeys.length;
+              }
               keyCount.frames += tAtt.length;
               keyCount.tracks += 1;
             }
@@ -27192,7 +27271,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.99',
+    version: '2.00',
     enter: enter,
     leave: leave,
     getState: function () {
