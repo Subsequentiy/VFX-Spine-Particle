@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.02</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.03</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.02</span>
+          <span class="version">v2.03</span>
         </div>
       </div>
     </aside>
@@ -3478,7 +3478,12 @@ body.particle-active .sidebar { display: none !important; }
            也不属于「影响器」（那是逐帧加在粒子上的力）。
            2026-12-05 按用户要求**默认收起**（原来默认展开占地方）：
            不带 open 属性，用户点标题才展开。 -->
-      <div class="pt-card" id="pt-track-card">
+      <!-- 「轨道」卡片（2026-12-09 按用户要求默认隐藏）：
+           轨道是给「发射器跟随」用的，不开这个功能平时根本用不上，
+           所以默认不显示；只有**打开发射器跟随**（里面会出现「跟随轨道」下拉）
+           时才露出来 —— 这时它既是那条下拉的数据源，也是新建/改名/删除/绘制的入口。
+           之前它一直常驻在最上面，占掉一整块版面。 -->
+      <div class="pt-card" id="pt-track-card" data-when="modifiers.follow.enabled=true">
         <details class="pt-group" id="pt-track-group">
           <summary class="pt-group-head">
             <span class="pt-group-title">轨道</span>
@@ -27394,7 +27399,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.02',
+    version: '2.03',
     enter: enter,
     leave: leave,
     getState: function () {
