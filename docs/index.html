@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.97</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.98</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.97</span>
+          <span class="version">v1.98</span>
         </div>
       </div>
     </aside>
@@ -13700,9 +13700,10 @@ window.addEventListener('unhandledrejection', function (event) {
              关掉时整条拖尾退回纯色（不读 texUrl），相当于临时停用贴图、
              不用把图删掉。 */
           texOn: true,
-          /* 拖尾混合模式（2026-12-09 按用户要求）：normal 正常 / add 相加。
-             空串 = 跟随系统 appearance.blend（老工程行为不变）。 */
-          texBlend: '',
+          /* 拖尾贴图模式（2026-12-09 按用户要求）：normal 正常 / add 相加。
+             **独立于系统的 appearance.blend**，不再有「跟随系统」这一档。
+             老工程里这个字段是空串/缺失时按 normal 处理。 */
+          texBlend: 'normal',
           texUrl: '',
           texName: '',
           texRotation: 0,
@@ -16944,12 +16945,10 @@ window.addEventListener('unhandledrejection', function (event) {
     }
 
     tctx.save();
-    /* 拖尾的混合模式（2026-12-09 按用户要求）：texBlend 给了就用它的，
-       空串表示**跟随系统**（老工程行为不变）。
-       注意要在离屏层上也设一次 —— 离屏层用的是同一套合成规则，
-       否则半透明叠加的观感会和直接画不一致。 */
-    var tBlend = String(cfg.texBlend || '');
-    if (tBlend !== 'normal' && tBlend !== 'add') tBlend = String(s.appearance.blend || 'add');
+    /* 拖尾的贴图模式（2026-12-09 按用户要求）：只有「正常 / 相加」，
+       **不跟随系统** —— 老工程该字段为空时按 normal。
+       注意要在离屏层上也设一次，否则半透明叠加的观感会和直接画不一致。 */
+    var tBlend = (String(cfg.texBlend || '') === 'add') ? 'add' : 'normal';
     var tComp = (tBlend === 'normal') ? 'source-over' : 'lighter';
     ctx.globalCompositeOperation = tComp;
     tctx.globalCompositeOperation = tComp;
@@ -18292,16 +18291,19 @@ window.addEventListener('unhandledrejection', function (event) {
         '<button class="pt-field-clear" type="button" data-trail-clear="1"' +
           (has ? '' : ' disabled') + '>清除贴图</button>' +
       '</div>' +
-      /* 拖尾混合模式（2026-12-09 按用户要求）：正常 / 相加。
-         和「基础属性 → 混合模式」同一个交互（值格 + ▾ 循环）。 */
+      /* 拖尾贴图模式（2026-12-09 按用户要求）：
+         叫「贴图模式」，**只有「正常 / 相加」两档**，不再有「跟随系统」——
+         拖尾的混合方式必须自己明确，不跟着系统漂。
+         行尾那颗 ▾ 负责切换（值格只显示、点了不切，和别的循环行一致）。 */
       '<div class="pt-field pt-val-field" data-when="modifiers.trail.enabled=true">' +
-        '<span class="pt-label">贴图混合</span>' +
+        '<span class="pt-label">贴图模式</span>' +
         '<span class="pt-inline"><span class="pt-cycle-val" data-cycle-val="modifiers.trail.texBlend"' +
-          ' data-cycle-opts=":跟随系统,normal:正常,add:相加">' +
-          ((tr && tr.texBlend === 'add') ? '相加' : ((tr && tr.texBlend === 'normal') ? '正常' : '跟随系统')) +
+          ' data-cycle-opts="normal:正常,add:相加">' +
+          (tr && tr.texBlend === 'add' ? '相加' : '正常') +
         '</span></span>' +
         '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="modifiers.trail.texBlend"' +
-          ' aria-label="拖尾贴图混合模式：点击切换"></button>' +
+          ' aria-label="贴图模式：点击切换 正常 / 相加">' +
+          '<span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
       '</div>';
   }
 
@@ -24842,14 +24844,13 @@ window.addEventListener('unhandledrejection', function (event) {
             bones.push(boneDef2);
           }
           /* 拖尾槽位的混合模式（2026-12-09 按用户要求）：
-             拖尾可以有**自己的**混合模式，不再一律跟随系统的 appearance.blend。
-             `texBlend` 缺省时仍用系统那个值（老工程行为不变）。 */
-          var trailBlend = String(tc.texBlend || '');
-          if (trailBlend !== 'normal' && trailBlend !== 'add') trailBlend = s.appearance.blend;
+             拖尾有**自己的**贴图模式，只有「正常 / 相加」两档，**不跟随系统**。
+             老工程该字段为空/缺失时按 normal 处理。 */
+          var trailBlend = String(tc.texBlend || '') === 'add' ? 'additive' : 'normal';
           var slotDef2 = {
             name: slotName,
             bone: boneNames[0],
-            blend: (trailBlend === 'normal') ? 'normal' : 'additive'
+            blend: trailBlend
           };
           slots.push(slotDef2);
 
@@ -26384,12 +26385,17 @@ window.addEventListener('unhandledrejection', function (event) {
         return;
       }
       /* 行尾 ▾ 箭头（2026-12-07）：和点值那一格是同一个动作 ——
-         找到同一行里的 .pt-cycle-val，交给同一个处理函数切下一个值。 */
+         找到同一行里的 .pt-cycle-val，交给同一个处理函数切下一个值。
+         行不一定要是 `.pt-cycle-field`：拖尾「贴图模式」那一行用的是
+         `.pt-val-field`（和别的数值行同一套列宽），所以这里改成
+         **按路径在同一行里找**那个值格，兼容两种行结构。 */
       var cyArrow = event.target.closest('[data-cycle-arrow]');
       if (cyArrow) {
-        var row = cyArrow.closest('.pt-cycle-field');
-        var valBtn = row ? row.querySelector('[data-cycle-val]') : null;
-        if (valBtn) onCycleToggle(valBtn);
+        var cyPath = cyArrow.getAttribute('data-cycle-arrow');
+        var cyRow = cyArrow.closest('.pt-field');
+        var cyVal = cyRow ? cyRow.querySelector('[data-cycle-val]') : null;
+        if (!cyVal && cyPath) cyVal = document.querySelector('[data-cycle-val="' + cyPath + '"]');
+        if (cyVal) onCycleToggle(cyVal);
         return;
       }
       var roll = event.target.closest('[data-seed-roll]');
@@ -27155,7 +27161,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.97',
+    version: '1.98',
     enter: enter,
     leave: leave,
     getState: function () {
