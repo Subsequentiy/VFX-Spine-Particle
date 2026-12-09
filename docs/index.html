@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.91</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.92</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.91</span>
+          <span class="version">v1.92</span>
         </div>
       </div>
     </aside>
@@ -24615,21 +24615,21 @@ window.addEventListener('unhandledrejection', function (event) {
           var meshName = info.bone + '_TM';
           var slotName = info.bone + '_TS';
 
-          /* 骨骼定义：T0 挂粒子骨骼，其余依次成链。
-             ⚠️ 静止姿势必须**沿 +X 依次排开**（T1 在父的 REST_LEN 处、T2 再往前一根），
-             不能全叠在原点 —— 网格的静止顶点是铺满 bl×REST_LEN 的直带，
-             两边必须落在同一套静止坐标里（2026-12-08 修「导出和预览不一致」）。
-             同时记下这串骨骼在**全局 bones 数组**里的起始下标 ——
-             蒙皮顶点里的 boneIndex 指的是全局下标，不是链内序号。 */
+          /* 骨骼定义（2026-12-09 改成参考站那套结构）：
+             每根拖尾骨骼都**挂在 _GEN 下**（不是粒子骨骼下），彼此也不成链，
+             静止位置沿 −X 依次排开（0, −REST_LEN, −2·REST_LEN …），length = 0。
+
+             为什么挂 _GEN 而不是粒子骨骼：挂粒子骨骼的话，translate 得手动
+             **反向补偿粒子的旋转**，而插件内部的 `frm.rot` 和导出到粒子骨骼上的
+             旋转值差着 180°（导出时对旋转做过换算），补偿错了整条带子就翻到
+             粒子**前面**去（用户截图里那一圈朝外的刺）。
+             挂 _GEN 之后，translate 直接用「系统局部坐标系」里的坐标、
+             rotate 直接用段的绝对朝向 —— 一个补偿都不需要，和参考站一致。
+             拖尾跟着粒子走这件事由每帧的 translate 关键帧负责。 */
           var boneBase = bones.length;
           for (var bd = 0; bd < bl; bd++) {
-            var boneDef2 = {
-              name: boneNames[bd],
-              parent: bd === 0 ? info.bone : boneNames[bd - 1],
-              length: REST_LEN
-            };
-            /* T0 就在粒子骨骼原点；后面每根往前挪一个静止段长 */
-            if (bd > 0) boneDef2.x = REST_LEN;
+            var boneDef2 = { name: boneNames[bd], parent: genName, length: 0 };
+            if (bd > 0) boneDef2.x = -REST_LEN * bd;
             bones.push(boneDef2);
           }
           var slotDef2 = { name: slotName, bone: boneNames[0], blend: blend };
@@ -24659,8 +24659,11 @@ window.addEventListener('unhandledrejection', function (event) {
             var vv = ri / rows;
             for (var cj = 0; cj <= cols; cj++) {
               var uu = cj / cols;
-              /* 静止顶点 = 直带上的位置：x 沿 +X 均匀铺满 bl×REST_LEN，y 上下各 REST_HALF */
-              var vx = uu * bl * REST_LEN;
+              /* 静止顶点：沿 **−X** 的直带（x = −uu · bl · REST_LEN），
+                 和骨骼静止位置（也是 −X 方向的 −REST_LEN·bd）**同向同距**。
+                 方向必须和参考站一致：它的骨骼静止在 0/−100/−200、
+                 顶点 localX 也是负的，两边对齐蒙皮才不会把带子翻到粒子前面去。 */
+              var vx = -uu * bl * REST_LEN;
               var vy = (vv - 0.5) * 2 * REST_HALF;
               var wts = colWeights(cj);
               /* 蒙皮顶点格式（Spine 3.8 JSON，**官方解析器的顺序**）：
@@ -24687,7 +24690,9 @@ window.addEventListener('unhandledrejection', function (event) {
               verts.push(wtsUse.length);
               for (var wi = 0; wi < wtsUse.length; wi++) {
                 var bi3 = wtsUse[wi].i;
-                verts.push(boneBase + bi3, spineR4(vx - bi3 * REST_LEN), spineR4(vy), spineR4(wtsUse[wi].w));
+                /* 局部坐标 = 直带全局位置 − 该骨骼静止位置( = −REST_LEN·bi3 )。
+                   减去一个负数，所以这里是 **加** 号。 */
+                verts.push(boneBase + bi3, spineR4(vx + bi3 * REST_LEN), spineR4(vy), spineR4(wtsUse[wi].w));
               }
               uvs.push(spineR4(uu), spineR4(1 - vv));
             }
@@ -24787,64 +24792,27 @@ window.addEventListener('unhandledrejection', function (event) {
                 half: khalf[bk]
               });
             }
-            /* 换算成相对粒子骨骼的局部量。
-               ⚠️ 骨骼链的**静止姿势**是「沿 +X、每根长 REST_LEN、从 0 排到 bl×REST_LEN」，
-               而网格的静止顶点也是沿 +X 铺满同样长度（见上面）。两边对齐之后，
-               每帧只要给出下面这三个量，蒙皮就能把直带弯成真实形状：
-                 · translate：子骨骼沿父骨骼 X 轴前进**一个静止段长 REST_LEN**
-                   （注意：父骨骼带 scaleX = 段长/REST_LEN，所以这里写 REST_LEN，
-                    实际前进距离会被父的 scaleX 放大成真实段长 —— 这是链条自带的乘法）
-                 · rotate：相对父骨骼的转角
-                 · scaleX = 本段真实长 / REST_LEN（把静止的 10 单位那段拉到真实长度）
-                 · scaleY = 当前半宽 / REST_HALF（把静止半宽拉到真实宽度） */
-            var pRot = Number(frm.rot) || 0;
-            var pRad = -pRot * Math.PI / 180;
-            var pc = Math.cos(pRad), ps2 = Math.sin(pRad);
+            /* 换算成**系统局部坐标系**里的绝对量（2026-12-09，挂 _GEN 之后）。
+               拖尾骨骼的父是 `_GEN`，而 `_GEN` 只承担系统位置/朝向，
+               所以骨骼的 translate 直接用 `frm.pts` 那套局部坐标即可 ——
+               **不要**再逆转粒子旋转（以前挂粒子骨骼下才需要，而且因为导出时
+               粒子旋转差 180°，一补就翻到粒子前面去了）：
+                 · translate：该段起点在该系统局部坐标里的位置
+                 · rotate   ：该段朝向（系统局部坐标里的绝对角度）
+                 · scaleX   ：本段真实长 / REST_LEN
+                 · scaleY   ：当前半宽 / REST_HALF
+               静止时骨骼在 x = −REST_LEN·bd、静止顶点也在那儿；
+               蒙皮按「当前 × 静止⁻¹」搬顶点，于是直带被弯成真实形状。 */
             var localList = [];
             for (var bk2 = 0; bk2 < bl; bk2++) {
               var w = bWorld[bk2];
-              var rx, ry, rrot;
-              if (bk2 === 0) {
-                /* 相对粒子骨骼：先平移再逆转粒子旋转 */
-                var dx3 = w.x - (Number(frm.x) || 0), dy3 = w.y - (Number(frm.y) || 0);
-                rx = dx3 * pc - dy3 * ps2;
-                ry = dx3 * ps2 + dy3 * pc;
-                rrot = w.ang - pRot;
-              } else {
-                /* 相对上一根骨骼：前进一个**静止**段长（父的 scaleX 会把它放大成真实段长），
-                   旋转取角度差。以前这里写的是 `上一段真实长 / REST_LEN`——
-                   既多除了一次 REST_LEN（于是整条链缩成 1/10），
-                   又指望父骨骼 scaleX=1 来补偿，结果链子塌成一小撮「短刺」。 */
-                rx = REST_LEN;
-                ry = 0;
-                rrot = w.ang - bWorld[bk2 - 1].ang;
-              }
+              /* 该段起点：第 0 段用中心线第 0 个点 */
+              var foot = (bk2 === 0) ? knots[0] : knots[bk2];
               localList.push({
-                x: rx, y: ry, rot: rrot,
-                /* ⚠️ scale 必须写**局部**比值，不能写「本段 / REST_LEN」
-                   （2026-12-08 修：链式变换里父的 scale 会乘到子身上，
-                     直接写目标值会指数累乘 —— 实测 T0→T1→T2 的 scaleX
-                     变成了 2 → 4 → 8，网格被拉爆，导入后完全变形）。
-                   目标：每根骨骼的**世界** scaleX = 本段真实长 / REST_LEN，
-                   scaleY = 当前半宽 / REST_HALF。
-                   而世界 scale = 父世界 scale × 局部 scale，
-                   所以局部要写「目标 / 父目标」：
-                     T0（父是粒子骨骼，scale 1）：局部 = 目标
-                     Ti：局部 = 目标_i / 目标_{i-1}
-                   连锁验证：wsx_1 = (L0/10) × (L1/L0) = L1/10 ✓ */
-                sx: (function () {
-                  var wsx = REST_LEN > 1e-6 ? (w.len / REST_LEN) : 1;
-                  if (bk2 === 0) return wsx;
-                  var psx = REST_LEN > 1e-6 ? (bWorld[bk2 - 1].len / REST_LEN) : 1;
-                  return Math.abs(psx) > 1e-6 ? (wsx / psx) : 1;
-                })(),
-                sy: (function () {
-                  var wsy = REST_HALF > 1e-6 ? (w.half / REST_HALF) : 1;
-                  if (bk2 === 0) return wsy;
-                  var psy = REST_HALF > 1e-6 ? (bWorld[bk2 - 1].half / REST_HALF) : 1;
-                  /* 上一段半宽为 0（末端收成尖）时没得除，退回 1 */
-                  return Math.abs(psy) > 1e-6 ? (wsy / psy) : 1;
-                })()
+                x: foot.x, y: foot.y, rot: w.ang,
+                /* 平铺结构里没有父级 scale 累乘，直接写目标值就对了 */
+                sx: REST_LEN > 1e-6 ? (w.len / REST_LEN) : 1,
+                sy: REST_HALF > 1e-6 ? (w.half / REST_HALF) : 1
               });
             }
             boneLocal.push(localList);
@@ -26935,7 +26903,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.91',
+    version: '1.92',
     enter: enter,
     leave: leave,
     getState: function () {
