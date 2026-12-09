@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.03</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.04</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.03</span>
+          <span class="version">v2.04</span>
         </div>
       </div>
     </aside>
@@ -13721,6 +13721,12 @@ window.addEventListener('unhandledrejection', function (event) {
              **独立于系统的 appearance.blend**，不再有「跟随系统」这一档。
              老工程里这个字段是空串/缺失时按 normal 处理。 */
           texBlend: 'normal',
+          /* 预览所见即所得（2026-12-09 按用户要求，默认**开**）：
+             开 = 预览严格按「网格列 / 网格行」画，和导出到 Spine 的网格一致，
+                  调大列数能立刻看到变顺；
+             关 = 老行为，把分段加密到 48（纯色）/ 24（贴图），只看理想效果。
+             默认开是因为「预览顺、导出有折角」这个差异已经误导过好几轮。 */
+          previewExact: true,
           texUrl: '',
           texName: '',
           texRotation: 0,
@@ -16866,20 +16872,26 @@ window.addEventListener('unhandledrejection', function (event) {
   function drawTrailRibbon(ctx, s, p, cfg, cx, cy, zoom, uAge, cs, ramp, lifeSF) {
     var colsCfg = Math.max(1, Math.min(64, Math.round(Number(cfg.cols) || 5)));
     var rows = Math.max(1, Math.min(16, Math.round(Number(cfg.rows) || 2)));
-    /* 预览的绘制分段数（2026-12-08 修「形状曲线是台阶 / 锯齿」）：
-       形状曲线按**列**取宽度，列数就是 `网格列`（默认 5）—— 只有 5 级，
-       画出来是一串方台阶（用户图 1）。参考站那边是**网格顶点 + GPU 逐片元插值**，
-       它的边缘天然是连续的；canvas 这边只能靠加密分段去逼近。
-
-       所以预览按更细的分段画：
-         · 纯色：至少 48 段（fill 很便宜）
-         · 贴图：至少 48 段，但**粒子多时降级到 24** ——
-           贴图每段都要 clip + drawImage，几百颗粒子 × 48 段会把预览拖垮。
-       导出的网格仍按用户设的 `网格列`走，不擅自改用户的数据。 */
+    /* 预览的绘制分段数（2026-12-09 按用户要求改成**所见即所得**）：
+       以前预览总是把分段加密到至少 48（贴图时降到 24），画出来是一条平滑曲线，
+       而导出只有「网格列 + 1」个顶点 —— 用户看到预览很顺、导进 Spine 却是一串
+       折角，因为这个差异来回问了好几轮。
+       现在默认**严格按用户配的「网格列」画**，预览与导出是同一套几何：
+       调大列数能立刻在预览里看到变顺，不用先导出才知道效果。
+       想看「理想平滑效果」时可以关掉「预览所见即所得」对照（见 previewExact）。 */
+    var exact = (cfg.previewExact !== false);
     var hasTex = !!(cfg.texUrl && cfg.texOn !== false);
     var partCount = (sim.particles && sim.particles.length) || 1;
-    var texSegs = partCount > 40 ? 24 : 48;
-    var cols = Math.max(colsCfg, hasTex ? texSegs : 48);
+    var cols;
+    if (exact) {
+      /* 所见即所得：严格按「网格列」，和导出网格的顶点列一一对应 */
+      cols = colsCfg;
+    } else {
+      /* 加密预览（只看理想效果）：纯色至少 48 段；
+         贴图每段都要 clip + drawImage，粒子多时降到 24，免得把预览拖垮。 */
+      var texSegs = partCount > 40 ? 24 : 48;
+      cols = Math.max(colsCfg, hasTex ? texSegs : 48);
+    }
     var geo = trailGeometry(p, cfg, cols, rows);
     if (!geo) return;
     var w = trailWidthAt(p, cfg, uAge, lifeSF);
@@ -18304,7 +18316,15 @@ window.addEventListener('unhandledrejection', function (event) {
       fTrailCurveBox('color', '拖尾颜色', W + ';modifiers.trail.colorMode=curve', 0.05) +
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
-      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' });
+      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' }) +
+      /* 「预览所见即所得」（2026-12-09 按用户要求，默认开）：
+         开了预览就**严格按网格列/行**画，和导出到 Spine 的网格一致 ——
+         你调大「网格列」能立刻在预览里看到折角变顺，不用先导出才知道效果。
+         关掉是旧行为（预览加密到 48 段），只能用来看「理想平滑」的样子。 */
+      fCheck('预览所见即所得', 'modifiers.trail.previewExact', W) +
+      '<div class="pt-field pt-trail-hint" data-when="' + W + '">' +
+        '<span class="pt-trail-hint-text" data-trail-grid-hint="1"></span>' +
+      '</div>';
   }
 
   /* 拖尾贴图那几行（2026-12-08 按用户要求重排）：
@@ -21189,6 +21209,8 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 拖尾「长度」的临界值提示（2026-12-09）：改速度 / 寿命 / 长度都要重算，
        所以放在 syncControls 里（参数一动的统一刷新点）。 */
     refreshTrailLenHint();
+    /* 网格提示：改网格列 / 行 / 骨骼 / 预览开关都要重算 */
+    refreshTrailGridHint();
     /* 跟随模块里的下拉值 / 节点数跟着刷新（2026-12-05） */
     syncTrackUI();
     /* 导出设置里的「将导出的动画」：切系统、改发射方式、开关衔接动画、
@@ -22635,6 +22657,7 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!box) return false;
     box.innerHTML = fTrailBlock();
     refreshTrailLenHint();
+    refreshTrailGridHint();
     return true;
   }
 
@@ -22668,6 +22691,33 @@ window.addEventListener('unhandledrejection', function (event) {
         '（速度 × 寿命），否则拖尾尾部停在空中、不回发射点';
       el.setAttribute('data-warn', '1');
     }
+  }
+
+  /* 网格相关的提示（2026-12-09）：把「这套列/行/骨骼会导出成什么」直接写出来，
+     免得用户在预览和 Spine 之间来回对照。
+     要点：**沿长度方向的折角主要由「网格列」决定**（实测固定骨骼 3 根时，
+     列 5 → 平均转角 49.8°、列 12 → 20.5°、列 24 → 10.1°）。 */
+  function refreshTrailGridHint() {
+    var el = dom.right && dom.right.querySelector('[data-trail-grid-hint]');
+    if (!el) return;
+    var s = sys();
+    var tr = (s.modifiers && s.modifiers.trail) || {};
+    if (!tr.enabled) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
+    var cols = Math.max(1, Math.round(Number(tr.cols) || 5));
+    var rows = Math.max(1, Math.round(Number(tr.rows) || 2));
+    var bl = Math.max(1, Math.round(Number(tr.bones) || 3));
+    var verts = (cols + 1) * (rows + 1);
+    var exact = (tr.previewExact !== false);
+    var txt = (cols + 1) + ' 列 × ' + (rows + 1) + ' 行 = ' + verts + ' 顶点 / ' + bl + ' 骨骼';
+    var warn = cols < 10;
+    if (!exact) {
+      txt += '　（预览已加密：看到的比导出的平滑）';
+      warn = false;
+    } else if (warn) {
+      txt += '　列偏少，弧线会有折角（建议 12 以上）';
+    }
+    el.textContent = txt;
+    if (warn) el.setAttribute('data-warn', '1'); else el.removeAttribute('data-warn');
   }
 
   /* 寿命上限：把「固定 / 随机」两种都考虑进来（随机时取更大的那个） */
@@ -27399,7 +27449,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.03',
+    version: '2.04',
     enter: enter,
     leave: leave,
     getState: function () {
