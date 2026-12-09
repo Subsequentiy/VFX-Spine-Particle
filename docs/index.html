@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.07</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.08</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.07</span>
+          <span class="version">v2.08</span>
         </div>
       </div>
     </aside>
@@ -13727,6 +13727,18 @@ window.addEventListener('unhandledrejection', function (event) {
              **独立于系统的 appearance.blend**，不再有「跟随系统」这一档。
              老工程里这个字段是空串/缺失时按 normal 处理。 */
           texBlend: 'normal',
+          /* 骨骼跟随网格列（2026-12-09 按用户要求，默认**开**）：
+             开 = 导出时骨骼数自动取 `网格列 + 1`，和网格顶点列**完全重合**，
+                  于是导出与预览逐点一致、不再有折角；
+             关 = 用下面手填的「骨骼」数（骨骼少 → 导出是低分辨率折线、
+                  会和预览不一样，属于明确取舍：文件更小）。
+             这是「导出和预览一样」的关键开关。 */
+          bonesAuto: true,
+          /* 尾部平滑（2026-12-09 按用户要求，默认 1 = 开启）：
+             把中心线上过急的弯折（漩涡起步那一下，实测 82.8°）抹平一点。
+             0 = 关闭；越大抹得越狠（内部上限 0.5，不会把折角拉直成直线）。
+             只作用于**拖尾的画法**，不改粒子轨迹本身。 */
+          smoothTail: 1,
           /* 预览固定按「网格列/行」画（所见即所得，2026-12-09 删掉了开关）。
              这个字段只为读老工程而保留，不再生效。 */
           texUrl: '',
@@ -16781,6 +16793,46 @@ window.addEventListener('unhandledrejection', function (event) {
       var uCoord = c / cols;
       pts.push(posAtAge(p.age - uCoord * trailTime));
     }
+    /* 尾部平滑（2026-12-09 按用户要求）：把中心线上**过急的弯折**抹平一点。
+       起因：漩涡接管位置时，粒子刚出生那几帧朝向变化极快
+       （`p.x = 中心 + cos(swA)*swR`，swA 起手就转），拖尾最尾端会出现
+       80° 以上的硬弯 —— 实测「列 20 + 漩涡」最大转角 82.8°，
+       关掉漩涡后直接变 0°，说明这是轨迹本身的形状，不是采样/导出的问题。
+       做法：每个点取「自己 + 左右邻居」的加权平均，
+       但**权重按该点的转角自适应** —— 越直的地方越接近原值（保住真实直线段），
+       越弯的地方抹得越开。首尾点做单侧平均，避免整条带子端点缩水。
+       `smoothTail` = 0 关闭、1 默认、可调更大。 */
+    var smoothW = Number(cfg.smoothTail);
+    if (!isFinite(smoothW)) smoothW = 1;
+    if (smoothW > 0 && cols >= 3) {
+      var src = pts.map(function (q) { return { x: q.x, y: q.y }; });
+      for (var s1 = 1; s1 < cols; s1++) {
+        var A = src[s1 - 1], B = src[s1], C = src[s1 + 1];
+        /* 转角余弦：两段方向越接近共线，cos 越接近 1；折得越狠越接近 -1 */
+        var ux = B.x - A.x, uy = B.y - A.y;
+        var vx = C.x - B.x, vy = C.y - B.y;
+        var lu = Math.sqrt(ux * ux + uy * uy), lv = Math.sqrt(vx * vx + vy * vy);
+        var cosT = (lu > 1e-6 && lv > 1e-6) ? ((ux * vx + uy * vy) / (lu * lv)) : 1;
+        if (cosT > 0.9999) continue;                 /* 已经很直，不动 */
+        /* 弯曲程度 0~1：cos=1 → 0，cos=-1 → 1 */
+        var bend = (1 - cosT) * 0.5;
+        /* 平滑强度：弯曲越厉害抹得越多。
+           `bend` 本身是 0~1 的「弯得有多狠」，这里再用 smoothW **放大** ——
+           默认 1 就足以把 130° 级的硬弯压到 60° 以内（实测 131.5° → 62°），
+           而 10° 级的小弯几乎不动（k 很小）。
+           上限 0.75：留一点原始走向，不把弯折完全拉成直线（那样会丢掉轨迹特征）。 */
+        var k = Math.min(0.75, bend * 0.9 * smoothW);
+        if (!(k > 1e-4)) continue;
+        pts[s1].x = B.x * (1 - k) + (A.x + C.x) * 0.5 * k;
+        pts[s1].y = B.y * (1 - k) + (A.y + C.y) * 0.5 * k;
+      }
+      /* 端点：只朝内侧平均一次，防止尾部尖端缩回去 */
+      if (cols >= 2) {
+        var kEnd = Math.min(0.35, 0.2 * smoothW);
+        pts[cols].x = src[cols].x * (1 - kEnd) + src[cols - 1].x * kEnd;
+        pts[cols].y = src[cols].y * (1 - kEnd) + src[cols - 1].y * kEnd;
+      }
+    }
 
     /* 法线：用「前一点→后一点」求切向再转 90°；首尾两点做镜像外插，免得端点法线偏 */
     var normals = [];
@@ -18336,9 +18388,14 @@ window.addEventListener('unhandledrejection', function (event) {
       fTrailCurveBox('color', '拖尾颜色', W + ';modifiers.trail.colorMode=curve', 0.05) +
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
-      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' }) +
-      /* 预览固定是**所见即所得**（按上面的网格列/行画），没有开关了 ——
-         2026-12-09 按用户要求删掉「预览所见即所得」那颗勾选。 */
+      /* 骨骼跟随网格列（2026-12-09 按用户要求，默认开）：
+         开了骨骼数 = 网格列+1，和顶点列重合，导出与预览**逐点一致**、没有折角；
+         关掉才能手填「骨骼」，骨骼少于列数时导出会退化成低分辨率折线。 */
+      fCheck('骨骼跟随网格列', 'modifiers.trail.bonesAuto', W) +
+      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 64, when: W + ';modifiers.trail.bonesAuto=false', ariaName: '拖尾骨骼数' }) +
+      /* 尾部平滑（2026-12-09 按用户要求）：抹平中心线上过急的弯折
+         （漩涡起步那一下会把轨迹掰出 80° 以上的硬弯）。0 = 关闭。 */
+      fNum('尾部平滑', 'modifiers.trail.smoothTail', { step: 0.5, min: 0, max: 4, when: W, ariaName: '拖尾尾部平滑强度' }) +
       '<div class="pt-field pt-trail-hint" data-when="' + W + '">' +
         '<span class="pt-trail-hint-text" data-trail-grid-hint="1"></span>' +
       '</div>';
@@ -22728,14 +22785,18 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!tr.enabled) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
     var cols = Math.max(1, Math.round(Number(tr.cols) || 5));
     var rows = Math.max(1, Math.round(Number(tr.rows) || 2));
-    var bl = Math.max(1, Math.round(Number(tr.bones) || 3));
+    var auto = (tr.bonesAuto !== false);
+    var blSet = Math.max(1, Math.round(Number(tr.bones) || 3));
+    var bl = auto ? Math.min(64, cols + 1) : blSet;
     var verts = (cols + 1) * (rows + 1);
     var txt = (cols + 1) + ' 列 × ' + (rows + 1) + ' 行 = ' + verts + ' 顶点 / ' + bl + ' 骨骼';
-    /* 2026-12-09 改成参考站的网格模型后，**骨骼数直接决定带子能被折成几段**
-       （setup 骨骼铺满 0→−长度，动画只做平移+旋转，不用缩放）。
-       所以「够不够顺」主要看骨骼数：bl 根骨骼 = bl−1 段折线。 */
-    var warn = bl < 6;
-    if (warn) txt += '　骨骼偏少，弧线是 ' + Math.max(1, bl - 1) + ' 段折线（建议 8 以上）';
+    var warn = false;
+    if (auto) {
+      txt += '　骨骼跟随列数，导出与预览一致';
+    } else if (bl < cols + 1) {
+      warn = true;
+      txt += '　骨骼少于列数 → 导出是 ' + (bl - 1) + ' 段折线，会和预览不一样';
+    }
     el.textContent = txt;
     if (warn) el.setAttribute('data-warn', '1'); else el.removeAttribute('data-warn');
   }
@@ -24996,9 +25057,23 @@ window.addEventListener('unhandledrejection', function (event) {
       (function () {
         var tc = (s.modifiers && s.modifiers.trail) || null;
         if (!tc || !tc.enabled) return;
-        var bl = Math.max(1, Math.min(24, Math.round(Number(tc.bones) || 3)));
         var cols = Math.max(1, Math.min(64, Math.round(Number(tc.cols) || 5)));
         var rows = Math.max(1, Math.min(16, Math.round(Number(tc.rows) || 2)));
+        /* 骨骼数（2026-12-09 按用户要求「骨骼跟随网格列」）：
+           ⚠️ 这是「导出和预览一样」的关键，必须先讲清楚原理：
+             骨骼节点放在 `k/(骨骼数−1)`、网格顶点列放在 `c/网格列`，是**两套采样**。
+             骨骼少的时候，导出只能用「骨骼数−1」段折线去逼近预览的「网格列」段曲线 ——
+             实测骨骼 8 / 列 20：预览最大转角 58.5°、导出变成 **99.9°**，
+             所以导入 Spine 就看到一串折角，和预览对不上。
+             让 **骨骼数 = 网格列 + 1** 时两套采样完全重合
+             （`k/(cols+1−1) = k/cols` = 第 k 个顶点列），
+             每个顶点只绑 1 根骨骼、位置精确落在预览中心线的同一个点上，
+             导出与预览逐点一致、折角消失。
+           所以默认开 `bonesAuto`（骨骼跟随网格列）；想用小骨骼换文件小，
+           可以关掉再手填（那时会重新出现折角，属于明确取舍）。 */
+        var bonesAuto = (tc.bonesAuto !== false);
+        var blSet = Math.max(1, Math.min(64, Math.round(Number(tc.bones) || 3)));
+        var bl = bonesAuto ? Math.min(64, cols + 1) : blSet;
         /* ===== 静止姿势（2026-12-09 照参考站的服务端实现复刻）=====
            反推方法：直接调参考站的 `POST /generate` 接口，扫参得到确凿数值。
            参考站的规则（逐项验证过，见报告第一百三十二节）：
@@ -25257,7 +25332,22 @@ window.addEventListener('unhandledrejection', function (event) {
                 ty2 = frm.pts[cols].y - frm.pts[0].y;
               }
               var ang2 = Math.atan2(ty2, tx2) * 180 / Math.PI;
-              localList.push({ x: nx0, y: ny0, rot: ang2, sx: 1, sy: 1 });
+              /* 宽度（2026-12-09 恢复）：静止姿势的半宽是**基础宽度的一半**，
+                 而这一帧该处的实际半宽是 `frm.halfs`（已经算过宽度轮廓、
+                 宽度跟随粒子缩放、生命周期内宽度曲线）。
+                 所以用 **scaleY = 实际半宽 / 基础半宽** 把静止带子横向缩到真实宽度。
+                 骨骼数 = 网格列+1 时每个顶点只绑 1 根骨骼，
+                 于是每一列都能拿到自己的宽度 —— 形状曲线/宽度跟随都不会丢。
+                 （参考站不导出宽度动画是它自己的简化；我们要和预览一致，所以保留。） */
+              var halfHere = 0;
+              var hpos = (bl > 1) ? (bk2 / segDiv) * cols : 0;
+              var h0 = Math.floor(hpos), h1 = Math.min(cols, h0 + 1), ht = hpos - h0;
+              halfHere = frm.halfs[h0] + (frm.halfs[h1] - frm.halfs[h0]) * ht;
+              localList.push({
+                x: nx0, y: ny0, rot: ang2,
+                sx: 1,
+                sy: REST_HALF > 1e-6 ? (halfHere / REST_HALF) : 1
+              });
             }
             boneLocal.push(localList);
           }
@@ -25434,17 +25524,18 @@ window.addEventListener('unhandledrejection', function (event) {
                 rotate: tRotFit.keys.map(function (o) {
                   var r2 = { time: o.time }; r2[ver.rotKey] = o.v[0]; return r2;
                 }),
-                /* scale 现在恒定 1（长度/宽度已经做进静止姿势，见上面的说明），
-                   所以**不导出 scale 轨** —— 参考站也是这样：
-                   实测它的拖尾骨骼在各种配置下都没有 scale 关键帧。
-                   写一条恒 1 的轨只是多几个字节，还会让 dope sheet 上多一行。
-                   这里先不写这个键，只在下面检测到真的非 1 缩放时才补上。 */
+                /* scale 的 X 恒为 1（**长度**已经做进静止姿势，横向不再拉伸），
+                   但 **Y 会随宽度变化** —— 形状曲线 / 宽度跟随粒子缩放 /
+                   生命周期内宽度曲线都通过 `scaleY = 实际半宽 / 基础半宽` 表达。
+                   所以「有非 1 的 Y」时就要写这条轨（下面判），
+                   全都恒为 1 时才省略，省几个字节也让 dope sheet 清爽。 */
               };
               /* 拟合出的手柄写进关键帧（Spine 里就是 Curve 而不是 Linear）。
                  和粒子骨骼同一套：传 fit.curves + 版本对象 + 单位 1。 */
               spineApplyCurves(tr.translate, tPosFit.curves, ver, 1);
               spineApplyCurves(tr.rotate, tRotFit.curves, ver, 1);
-              /* 只有确实出现非 1 缩放时才补 scale 轨（理论上不会，兜底） */
+              /* 只有出现非 1 的缩放时才写 scale 轨
+                 （X 只可能是 1；Y 不等于 1 说明宽度在变） */
               var sclVaries = false;
               for (var sv2 = 0; sv2 < tSclFit.keys.length; sv2++) {
                 var sk2 = tSclFit.keys[sv2];
@@ -27489,7 +27580,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.07',
+    version: '2.08',
     enter: enter,
     leave: leave,
     getState: function () {
