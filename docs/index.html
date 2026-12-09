@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.05</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.06</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.05</span>
+          <span class="version">v2.06</span>
         </div>
       </div>
     </aside>
@@ -16878,6 +16878,26 @@ window.addEventListener('unhandledrejection', function (event) {
     return k == null ? 1 : k;
   }
 
+  /* 拖尾的「基础长度 / 基础宽度」（2026-12-09）：
+     导出时静止姿势要用它铺开骨骼与顶点（照参考站的做法）。
+     随机模式取**上限** —— 静止姿势要能容下最长/最宽的那一条，
+     短的那些靠动画关键帧缩回来（和参考站一致）。 */
+  function trailBaseLength(tc) {
+    var v;
+    if (String(tc.lengthMode) === 'random') v = Number(tc.lengthMax);
+    else v = Number(tc.length);
+    if (!isFinite(v) || v <= 0) v = Number(tc.length) || 100;
+    return v;
+  }
+
+  function trailBaseWidth(tc) {
+    var v;
+    if (String(tc.widthMode) === 'random') v = Number(tc.widthMax);
+    else v = Number(tc.width);
+    if (!isFinite(v) || v <= 0) v = Number(tc.width) || 20;
+    return v;
+  }
+
   /* 在画布上画一条拖尾带（2026-12-08）。
      做法：拿 trailGeometry 的中心线 + 法线，沿法线上下各偏移半个宽度，
      按列切成一条条四边形依次填充 —— 和导出的 (rows+1)×(cols+1) 网格是同一套几何，
@@ -22711,8 +22731,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var bl = Math.max(1, Math.round(Number(tr.bones) || 3));
     var verts = (cols + 1) * (rows + 1);
     var txt = (cols + 1) + ' 列 × ' + (rows + 1) + ' 行 = ' + verts + ' 顶点 / ' + bl + ' 骨骼';
-    var warn = cols < 10;
-    if (warn) txt += '　列偏少，弧线会有折角（建议 12 以上）';
+    /* 2026-12-09 改成参考站的网格模型后，**骨骼数直接决定带子能被折成几段**
+       （setup 骨骼铺满 0→−长度，动画只做平移+旋转，不用缩放）。
+       所以「够不够顺」主要看骨骼数：bl 根骨骼 = bl−1 段折线。 */
+    var warn = bl < 6;
+    if (warn) txt += '　骨骼偏少，弧线是 ' + Math.max(1, bl - 1) + ' 段折线（建议 8 以上）';
     el.textContent = txt;
     if (warn) el.setAttribute('data-warn', '1'); else el.removeAttribute('data-warn');
   }
@@ -24976,9 +24999,23 @@ window.addEventListener('unhandledrejection', function (event) {
         var bl = Math.max(1, Math.min(24, Math.round(Number(tc.bones) || 3)));
         var cols = Math.max(1, Math.min(64, Math.round(Number(tc.cols) || 5)));
         var rows = Math.max(1, Math.min(16, Math.round(Number(tc.rows) || 2)));
-        /* 静止姿态里骨骼按等距排开：每根长 REST_LEN，半宽 REST_HALF。
-           动画再把这些量缩放到真实值。 */
-        var REST_LEN = 10, REST_HALF = 5;
+        /* ===== 静止姿势（2026-12-09 照参考站的服务端实现复刻）=====
+           反推方法：直接调参考站的 `POST /generate` 接口，扫参得到确凿数值。
+           参考站的规则（逐项验证过，见报告第一百三十二节）：
+             · 骨骼 setup x = −基础长度 × k/(bl−1)，k=0..bl−1
+               → 骨 0 在原点、最后一根退到 −基础长度，相邻间隔 = 长度/(bl−1)
+             · 顶点 setup = 长度 × (k/(bl−1) − u)，y ∈ ±基础宽度/2
+             · 骨骼 scale **恒为 1**，动画只做 translate + rotate
+             · hull = 2 × (cols + rows)
+           我们以前用的是「固定静止段 10 + scaleX 拉伸到真实段长」，
+           缩放补偿会把顶点挤歪（折角、粗细不等），也正是和参考站对不上的根源。
+           现在改成同一个模型：**长度/宽度直接做进静止姿势**，动画不再缩放。 */
+        var REST_LEN = trailBaseLength(tc);      /* 基础长度（随机取上限，最保守） */
+        var REST_HALF = trailBaseWidth(tc) * 0.5; /* 基础半宽 */
+        if (!(REST_LEN > 1e-6)) REST_LEN = 100;
+        if (!(REST_HALF > 1e-6)) REST_HALF = 10;
+        /* 骨骼数只有 1 根时没有「段」，不能除以 (bl−1) */
+        var segDiv = (bl > 1) ? (bl - 1) : 1;
 
         order.forEach(function (gid) {
           var it = anims[0].items[gid];
@@ -25026,7 +25063,10 @@ window.addEventListener('unhandledrejection', function (event) {
           var boneBase = bones.length;
           for (var bd = 0; bd < bl; bd++) {
             var boneDef2 = { name: boneNames[bd], parent: genName, length: 0 };
-            if (bd > 0) boneDef2.x = REST_LEN * bd;
+            /* 骨骼 setup x = −长度 × k/(bl−1)（2026-12-09 照参考站复刻）：
+               骨 0 在原点，最后一根退到 −长度，中间等分；方向朝 **−X**
+               （和静止顶点 `x = 长度 × (k/segDiv − u)` 同一套符号，两边必须同向）。 */
+            if (bd > 0) boneDef2.x = -REST_LEN * (bd / segDiv);
             bones.push(boneDef2);
           }
           /* 拖尾槽位的混合模式（2026-12-09 按用户要求）：
@@ -25058,56 +25098,47 @@ window.addEventListener('unhandledrejection', function (event) {
              和骨骼链的静止姿势完全对不上 —— 顶点被骨骼一带就散成了短刺，
              导出的样子和预览差得十万八千里（用户图 1 / 图 2）。 */
           var uvs = [], verts = [], tris = [];
-          /* 每列落在哪根骨骼上的权重：把列位置（0..1）映射到骨骼链（0..bl） */
+          /* 每列落在哪根骨骼上的权重 —— **完全照参考站的公式**：
+                f = u × (骨骼数 − 1)
+                骨骼 i0 = floor(f)、i1 = i0+1，权重按 f 的小数部分线性混合。
+             分母是 `(bl − 1)` 而不是 `bl`：参考站的骨骼是「铺满 0 → −长度」的
+             bl 个**节点**（不是 bl 段），所以列参数 u 要乘 (bl−1) 才对得上。
+             这也解释了它的顶点局部 x 能写成 `长度 × (k/(bl−1) − u)`。 */
           function colWeights(c) {
-            var f = (c / cols) * bl;
+            var u = (cols > 0) ? (c / cols) : 0;
+            var f = u * segDiv;
             var i0 = Math.max(0, Math.min(bl - 1, Math.floor(f)));
             var i1 = Math.max(0, Math.min(bl - 1, i0 + 1));
             var w1 = Math.max(0, Math.min(1, f - i0));
-            if (i0 === bl - 1) { i1 = i0; w1 = 0; }
+            if (i0 >= bl - 1) { i1 = i0; w1 = 0; }
             return [{ i: i0, w: 1 - w1 }, { i: i1, w: w1 }];
           }
           for (var ri = 0; ri <= rows; ri++) {
             var vv = ri / rows;
             for (var cj = 0; cj <= cols; cj++) {
               var uu = cj / cols;
-              /* 静止顶点：沿 **+X** 的直带（x = uu · bl · REST_LEN），
-                 和骨骼静止位置（+REST_LEN·bd）同向。
-                 ⚠️ 方向必须让「每段顶点落在自己的骨骼**前方**」：
-                 骨骼 bd 静止在 x = 10·bd，它负责的那段顶点在 [10·bd, 10·bd+10]，
-                 所以局部坐标 vx − 10·bd ∈ [0, +10]，三者都从骨骼原点往 +X 延伸。
-                 一开始写成粒子身后（−X）方向，结果每段的顶点都从骨骼往**反方向**
-                 长出去，三段各自错位、拼不成带子 —— 导入 Spine 就是一团乱麻。 */
-              var vx = uu * bl * REST_LEN;
+              /* 静止顶点（参考站同款）：
+                   y = ±基础半宽（REST_HALF 已经是「宽度 / 2」）
+                   x = 长度 × (k/segDiv − u)，对每个受影响的骨骼 k 分别算
+                 代入 length=100 / bl=3 / u 按 0.2 步进，得到局部 x 恰好铺满
+                 [−40, 40]，与参考站输出逐个数字吻合。 */
               var vy = (vv - 0.5) * 2 * REST_HALF;
               var wts = colWeights(cj);
-              /* 蒙皮顶点格式（Spine 3.8 JSON，**官方解析器的顺序**）：
+              /* 蒙皮顶点格式（Spine 3.8 JSON，官方解析器顺序）：
                    [ 骨骼数, (骨骼全局下标, x, y, 权重) × 骨骼数 ]
-                 注意三点，都是踩过的坑：
-                 ① 每个顶点要**以骨骼数量开头** —— 解析器第一步就是
-                    `int boneCount = (int)vertices[i++]`，然后按 boneCount×4 往后跳。
-                    以前写成 [x, y, boneIndex, weight]，解析器把 x 当成骨骼数量，
-                    一跳就飞出数组 → 整个 JSON 被判无效（日志里的
-                    `ArrayIndexOutOfBoundsException: 90`）。
-                 ② x / y 在**每一组里都要重复**（不是只写一次），
-                    因为解析器是按 `(index, x, y, weight)` 四元组逐个读的。
-                 ③ **x / y 是「该骨骼局部空间」里的坐标**，不是全局坐标！
-                    Spine 算世界位置时是
-                       world = Σ w · ( R_k · (x_k, y_k) + T_k )
-                    其中 (T_k, R_k) 是骨骼 k 当前的世界变换 —— 也就是说它会
-                    **自己把骨骼的世界位置加上去**。所以局部坐标要先把骨骼的
-                    静止世界位置**减掉**：
-                       x_k = 直带全局位置 − 骨骼 k 的静止位置( = 链内序号 × REST_LEN )
-                    以前直接写全局位置，静止时 Spine 会算出
-                    `vx + 序号×REST_LEN`，整条带子被推歪、散开，正是
-                    「导入 Spine 后和预览差太多」的直接原因。 */
-              var wtsUse = (wts[1].w > 1e-6) ? [wts[0], wts[1]] : [wts[0]];
+                 ① 每个顶点以骨骼数量开头（解析器先读 boneCount 再按 ×4 跳）；
+                 ② x / y 在每一组里都要重复；
+                 ③ x / y 是**该骨骼局部空间**的坐标 —— Spine 会自己加上骨骼的
+                    世界位置（world = Σ w·(R_k·(x,y) + T_k)），
+                    所以写的是相对该骨骼静止位置的偏移，由上面的公式天然满足。 */
+              var wtsUse = [{ i: wts[0].i, w: wts[0].w }];
+              if (wts[1].i !== wts[0].i && wts[1].w > 1e-6) wtsUse.push({ i: wts[1].i, w: wts[1].w });
+              if (wtsUse.length === 1) wtsUse[0].w = 1;
               verts.push(wtsUse.length);
               for (var wi = 0; wi < wtsUse.length; wi++) {
                 var bi3 = wtsUse[wi].i;
-                /* 局部坐标 = 直带全局位置 − 该骨骼静止位置( = +REST_LEN·bi3 )，
-                   于是每段顶点都在自己骨骼的 [0, +REST_LEN] 上（往 +X 长）。 */
-                verts.push(boneBase + bi3, spineR4(vx - bi3 * REST_LEN), spineR4(vy), spineR4(wtsUse[wi].w));
+                var lx = REST_LEN * ((bi3 / segDiv) - uu);
+                verts.push(boneBase + bi3, spineR4(lx), spineR4(vy), spineR4(wtsUse[wi].w));
               }
               uvs.push(spineR4(uu), spineR4(1 - vv));
             }
@@ -25150,17 +25181,15 @@ window.addEventListener('unhandledrejection', function (event) {
             }
           }
           var mMax = Math.max(1, Math.max(trailTex.w || 1, trailTex.h || 1));
-          /* hull（凸包顶点数）**必须给真实值**，这是导入失败的原因所在
-             （2026-12-08 用户报「导出后到导入 Spine 报错：请务必选择一个有效的骨架 JSON」）：
-             Spine 的 mesh attachment 要拿 hull 去建命中测试用的凸包，
-             最早这里写的是 `hull: 0` —— 0 个顶点的凸包，Spine 3.8 直接判整个 JSON 无效。
-             hull 计的是**顶点个数**（不是 vertices 数组长度，加权顶点一个占好几项）。
-             这里把全部顶点都算进 hull：网格的顶点本来就围出这条带子，
-             全给进去最省事也最安全（Spine 只拿它做粗略的 hit test）。 */
-          var vCount = verts ? 0 : 0;
-          /* 数顶点：加权顶点是 [x,y,b0,w0(,b1,w1)] 的变长数组，
-             用 UV 的对数反推最稳 —— uvs 每 2 项对应 1 个顶点。 */
-          vCount = Math.floor(uvs.length / 2);
+          /* hull（凸包顶点数）＝ **2 × (列 + 行)** —— 照参考站复刻（2026-12-09）。
+             这是 (rows+1)×(cols+1) 矩形网格的**周长顶点数**：
+             左右两列 2×(rows+1)、上下两行各去掉两个角 2×(cols−1)，合计
+             2·rows + 2·cols。实测参考站各档位全部吻合：
+               cols=5,rows=2 → 14 ｜ cols=3,rows=2 → 10 ｜ cols=8,rows=2 → 20
+               cols=5,rows=1 → 12 ｜ cols=5,rows=3 → 16 ｜ cols=5,rows=5 → 20
+             以前写的是「全部顶点数」（uvs/2）：Spine 拿 hull 建命中测试用的凸包，
+             给多了不报错，但和参考站的结构对不上。 */
+          var hullCount = 2 * (cols + rows);
           var meshAtt = {
             type: 'mesh',
             /* width / height 是贴图尺寸（Spine 用它算 UV 对应的像素大小） */
@@ -25172,7 +25201,7 @@ window.addEventListener('unhandledrejection', function (event) {
             uvs: uvs,
             triangles: tris,
             vertices: verts,
-            hull: vCount
+            hull: hullCount
           };
           skinAtt[slotName] = {};
           skinAtt[slotName][meshName] = meshAtt;
@@ -25195,40 +25224,40 @@ window.addEventListener('unhandledrejection', function (event) {
               });
               khalf.push(frm.halfs[i0b] + (frm.halfs[i1b] - frm.halfs[i0b]) * ttb);
             }
-            /* 骨骼的世界位置 / 朝向 / 段长 */
-            var bWorld = [];
-            for (var bk = 0; bk < bl; bk++) {
-              var a = knots[bk], b2 = knots[bk + 1];
-              var dx2 = b2.x - a.x, dy2 = b2.y - a.y;
-              bWorld.push({
-                x: a.x, y: a.y,
-                ang: Math.atan2(dy2, dx2) * 180 / Math.PI,
-                len: Math.sqrt(dx2 * dx2 + dy2 * dy2),
-                half: khalf[bk]
-              });
-            }
-            /* 换算成**系统局部坐标系**里的绝对量（2026-12-09，挂 _GEN 之后）。
-               拖尾骨骼的父是 `_GEN`，而 `_GEN` 只承担系统位置/朝向，
-               所以骨骼的 translate 直接用 `frm.pts` 那套局部坐标即可 ——
-               **不要**再逆转粒子旋转（以前挂粒子骨骼下才需要，而且因为导出时
-               粒子旋转差 180°，一补就翻到粒子前面去了）：
-                 · translate：该段起点在该系统局部坐标里的位置
-                 · rotate   ：该段朝向（系统局部坐标里的绝对角度）
-                 · scaleX   ：本段真实长 / REST_LEN
-                 · scaleY   ：当前半宽 / REST_HALF
-               静止时骨骼在 x = −REST_LEN·bd、静止顶点也在那儿；
-               蒙皮按「当前 × 静止⁻¹」搬顶点，于是直带被弯成真实形状。 */
+            /* 骨骼节点直接在本帧中心线上按 k/(bl−1) 取点，
+               不再需要预先算 knots / bWorld（2026-12-09 照参考站改）。 */
+            /* 换算成**系统局部坐标系**里的绝对量（2026-12-09，照参考站复刻）。
+               拖尾骨骼的父是 `_GEN`（只承担系统位置/朝向），所以直接用
+               `frm.pts` 那套局部坐标，**不要**逆转粒子旋转：
+                 · translate：骨骼节点在中心线上的位置 ——
+                   按 `k / (bl−1)` 在**整条带子**上等分取点（不是「段起点」）。
+                   参考站就是这么取的：它的 setup 骨骼铺 0 → −长度，
+                   动画里把每个节点搬到中心线上的等分点，于是整条带子
+                   既被摆到正确位置、又被拉成真实长度 —— **不用 scale**。
+                 · rotate   ：该处切向（系统局部坐标里的绝对角度）
+                 · scale    ：**恒为 1**（参考站的 scale 关键帧实测全是 1.0）
+               以前这里写「段起点 + scaleX = 段长/REST_LEN」，靠缩放把静止的
+               固定段拉长；缩放补偿会让顶点被挤歪（折角、粗细不匀），
+               正是和参考站对不上的根源。 */
             var localList = [];
             for (var bk2 = 0; bk2 < bl; bk2++) {
-              var w = bWorld[bk2];
-              /* 该段起点：第 0 段用中心线第 0 个点 */
-              var foot = (bk2 === 0) ? knots[0] : knots[bk2];
-              localList.push({
-                x: foot.x, y: foot.y, rot: w.ang,
-                /* 平铺结构里没有父级 scale 累乘，直接写目标值就对了 */
-                sx: REST_LEN > 1e-6 ? (w.len / REST_LEN) : 1,
-                sy: REST_HALF > 1e-6 ? (w.half / REST_HALF) : 1
-              });
+              /* 节点位置：k/(bl−1) 处的中心线取样点 */
+              var fr = (bl > 1) ? (bk2 / segDiv) : 0;
+              var fpos2 = fr * cols;
+              var q0 = Math.floor(fpos2), q1 = Math.min(cols, q0 + 1);
+              var qt = fpos2 - q0;
+              var nx0 = frm.pts[q0].x + (frm.pts[q1].x - frm.pts[q0].x) * qt;
+              var ny0 = frm.pts[q0].y + (frm.pts[q1].y - frm.pts[q0].y) * qt;
+              /* 切向：用相邻取样点的差（首尾做单侧差分）来定朝向 */
+              var ia2 = Math.max(0, q0 - 1), ib2 = Math.min(cols, q1 + 1);
+              var tx2 = frm.pts[ib2].x - frm.pts[ia2].x;
+              var ty2 = frm.pts[ib2].y - frm.pts[ia2].y;
+              if (!(Math.abs(tx2) > 1e-9) && !(Math.abs(ty2) > 1e-9)) {
+                tx2 = frm.pts[cols].x - frm.pts[0].x;
+                ty2 = frm.pts[cols].y - frm.pts[0].y;
+              }
+              var ang2 = Math.atan2(ty2, tx2) * 180 / Math.PI;
+              localList.push({ x: nx0, y: ny0, rot: ang2, sx: 1, sy: 1 });
             }
             boneLocal.push(localList);
           }
@@ -25405,17 +25434,31 @@ window.addEventListener('unhandledrejection', function (event) {
                 rotate: tRotFit.keys.map(function (o) {
                   var r2 = { time: o.time }; r2[ver.rotKey] = o.v[0]; return r2;
                 }),
-                scale: tSclFit.keys.map(function (o) { return { time: o.time, x: o.v[0], y: o.v[1] }; })
+                /* scale 现在恒定 1（长度/宽度已经做进静止姿势，见上面的说明），
+                   所以**不导出 scale 轨** —— 参考站也是这样：
+                   实测它的拖尾骨骼在各种配置下都没有 scale 关键帧。
+                   写一条恒 1 的轨只是多几个字节，还会让 dope sheet 上多一行。
+                   这里先不写这个键，只在下面检测到真的非 1 缩放时才补上。 */
               };
               /* 拟合出的手柄写进关键帧（Spine 里就是 Curve 而不是 Linear）。
                  和粒子骨骼同一套：传 fit.curves + 版本对象 + 单位 1。 */
               spineApplyCurves(tr.translate, tPosFit.curves, ver, 1);
               spineApplyCurves(tr.rotate, tRotFit.curves, ver, 1);
-              spineApplyCurves(tr.scale, tSclFit.curves, ver, 1);
+              /* 只有确实出现非 1 缩放时才补 scale 轨（理论上不会，兜底） */
+              var sclVaries = false;
+              for (var sv2 = 0; sv2 < tSclFit.keys.length; sv2++) {
+                var sk2 = tSclFit.keys[sv2];
+                if (Math.abs(sk2.v[0] - 1) > 1e-4 || Math.abs(sk2.v[1] - 1) > 1e-4) { sclVaries = true; break; }
+              }
+              if (sclVaries) {
+                tr.scale = tSclFit.keys.map(function (o) { return { time: o.time, x: o.v[0], y: o.v[1] }; });
+                spineApplyCurves(tr.scale, tSclFit.curves, ver, 1);
+              }
               if (!tr.translate.length) continue;
               animBones[tb[bi]] = tr;
               anyKey = true;
-              keyCount.frames += tr.translate.length + tr.rotate.length + tr.scale.length;
+              keyCount.frames += tr.translate.length + tr.rotate.length
+                + (tr.scale ? tr.scale.length : 0);
               keyCount.tracks += 3;
             }
             /* 槽位挂 / 摘网格附件：和粒子同步（出生挂、死亡摘）。
@@ -27446,7 +27489,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.05',
+    version: '2.06',
     enter: enter,
     leave: leave,
     getState: function () {
