@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.04</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.05</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.04</span>
+          <span class="version">v2.05</span>
         </div>
       </div>
     </aside>
@@ -3479,11 +3479,12 @@ body.particle-active .sidebar { display: none !important; }
            2026-12-05 按用户要求**默认收起**（原来默认展开占地方）：
            不带 open 属性，用户点标题才展开。 -->
       <!-- 「轨道」卡片（2026-12-09 按用户要求默认隐藏）：
-           轨道是给「发射器跟随」用的，不开这个功能平时根本用不上，
-           所以默认不显示；只有**打开发射器跟随**（里面会出现「跟随轨道」下拉）
-           时才露出来 —— 这时它既是那条下拉的数据源，也是新建/改名/删除/绘制的入口。
-           之前它一直常驻在最上面，占掉一整块版面。 -->
-      <div class="pt-card" id="pt-track-card" data-when="modifiers.follow.enabled=true">
+           轨道平时用不到，只有这两种情况才需要它：
+             ① **发射器类型选「轨道」** —— 粒子沿轨道发射，得先有轨道
+             ② **打开发射器跟随** —— 发射器沿轨道移动（里面有「跟随轨道」下拉）
+           所以显示条件是这两者的**或**（data-when 用逗号分隔表示 OR）。
+           之前只写了 ②，漏了 ①，导致发射器选「轨道」时看不到这一块。 -->
+      <div class="pt-card" id="pt-track-card" data-when="emitter.type=track,modifiers.follow.enabled=true">
         <details class="pt-group" id="pt-track-group">
           <summary class="pt-group-head">
             <span class="pt-group-title">轨道</span>
@@ -13617,7 +13618,12 @@ window.addEventListener('unhandledrejection', function (event) {
           x: 0,
           y: 0,
           radius: 0,
-          falloff: 'constant'
+          falloff: 'constant',
+          /* 「吸到中心即死亡」（2026-12-09 按用户要求，默认**关**）：
+             扩散速度为负数（内吸）时，半径收到 0 会被夹住、粒子**停在原点**
+             等生命结束才消失。打开这个开关则改成：半径一触 0 就当场结束这颗粒子。
+             位置在「漩涡」那一组里，只对内吸有意义。 */
+          dieAtCenter: false
         },
         /* 拖尾（2026-12-08 按用户要求新增，照参考站 miaomiaospineparticle 的实现）：
            不是「把贴图拉长」，而是**逐帧记录粒子位置**，再回溯一段时间窗生成一条带子。
@@ -13721,12 +13727,8 @@ window.addEventListener('unhandledrejection', function (event) {
              **独立于系统的 appearance.blend**，不再有「跟随系统」这一档。
              老工程里这个字段是空串/缺失时按 normal 处理。 */
           texBlend: 'normal',
-          /* 预览所见即所得（2026-12-09 按用户要求，默认**开**）：
-             开 = 预览严格按「网格列 / 网格行」画，和导出到 Spine 的网格一致，
-                  调大列数能立刻看到变顺；
-             关 = 老行为，把分段加密到 48（纯色）/ 24（贴图），只看理想效果。
-             默认开是因为「预览顺、导出有折角」这个差异已经误导过好几轮。 */
-          previewExact: true,
+          /* 预览固定按「网格列/行」画（所见即所得，2026-12-09 删掉了开关）。
+             这个字段只为读老工程而保留，不再生效。 */
           texUrl: '',
           texName: '',
           texRotation: 0,
@@ -15176,7 +15178,18 @@ window.addEventListener('unhandledrejection', function (event) {
             } else {
               swSpread = Number(mSwirl.spreadSpeed) || 0;
             }
+            var spreadPrev = p.swR;
             p.swR = Math.max(0, p.swR + swSpread * swDecay * dt);
+            /* 「吸到中心即死亡」（2026-12-09 按用户要求，开关 mSwirl.dieAtCenter）：
+               内吸（扩散速度为负）把半径顶到 0 时，默认是**夹住停在那儿**
+               等生命结束；打开开关就改成当场结束这颗粒子 ——
+               用它模拟「被吸进去消化掉」而不是「堆在中心不动」。
+               只在「这一拍本来是往下减、并且确实减到了 0」时才判死，
+               免得一个本来就静止在中心的粒子（半径恒 0）被误杀。 */
+            if (p.swR <= 1e-6 && spreadPrev > 1e-6 && swSpread < 0 && mSwirl.dieAtCenter) {
+              parts.splice(i, 1);
+              continue;
+            }
           }
           /* 极坐标 → 直角坐标（注意模型 y 朝上，和屏幕无关）。
              再叠加「额外力」的偏移 p.swOx / p.swOy —— 见下面那段说明。 */
@@ -16872,26 +16885,13 @@ window.addEventListener('unhandledrejection', function (event) {
   function drawTrailRibbon(ctx, s, p, cfg, cx, cy, zoom, uAge, cs, ramp, lifeSF) {
     var colsCfg = Math.max(1, Math.min(64, Math.round(Number(cfg.cols) || 5)));
     var rows = Math.max(1, Math.min(16, Math.round(Number(cfg.rows) || 2)));
-    /* 预览的绘制分段数（2026-12-09 按用户要求改成**所见即所得**）：
+    /* 预览的绘制分段数（2026-12-09 按用户要求：**固定为所见即所得**）。
        以前预览总是把分段加密到至少 48（贴图时降到 24），画出来是一条平滑曲线，
-       而导出只有「网格列 + 1」个顶点 —— 用户看到预览很顺、导进 Spine 却是一串
-       折角，因为这个差异来回问了好几轮。
-       现在默认**严格按用户配的「网格列」画**，预览与导出是同一套几何：
-       调大列数能立刻在预览里看到变顺，不用先导出才知道效果。
-       想看「理想平滑效果」时可以关掉「预览所见即所得」对照（见 previewExact）。 */
-    var exact = (cfg.previewExact !== false);
-    var hasTex = !!(cfg.texUrl && cfg.texOn !== false);
-    var partCount = (sim.particles && sim.particles.length) || 1;
-    var cols;
-    if (exact) {
-      /* 所见即所得：严格按「网格列」，和导出网格的顶点列一一对应 */
-      cols = colsCfg;
-    } else {
-      /* 加密预览（只看理想效果）：纯色至少 48 段；
-         贴图每段都要 clip + drawImage，粒子多时降到 24，免得把预览拖垮。 */
-      var texSegs = partCount > 40 ? 24 : 48;
-      cols = Math.max(colsCfg, hasTex ? texSegs : 48);
-    }
+       而导出只有「网格列 + 1」个顶点 —— 预览很顺、导进 Spine 却是一串折角，
+       这个差异来回问了好几轮。现在**没有开关，永远按用户配的「网格列」画**：
+       预览与导出是同一套几何，调大列数能立刻看到变顺，不用先导出才知道效果。
+       参考站的预览也是直接用 config.trail.columns，同样不加密。 */
+    var cols = colsCfg;
     var geo = trailGeometry(p, cfg, cols, rows);
     if (!geo) return;
     var w = trailWidthAt(p, cfg, uAge, lifeSF);
@@ -18317,11 +18317,8 @@ window.addEventListener('unhandledrejection', function (event) {
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
       fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 24, when: W, ariaName: '拖尾骨骼数' }) +
-      /* 「预览所见即所得」（2026-12-09 按用户要求，默认开）：
-         开了预览就**严格按网格列/行**画，和导出到 Spine 的网格一致 ——
-         你调大「网格列」能立刻在预览里看到折角变顺，不用先导出才知道效果。
-         关掉是旧行为（预览加密到 48 段），只能用来看「理想平滑」的样子。 */
-      fCheck('预览所见即所得', 'modifiers.trail.previewExact', W) +
+      /* 预览固定是**所见即所得**（按上面的网格列/行画），没有开关了 ——
+         2026-12-09 按用户要求删掉「预览所见即所得」那颗勾选。 */
       '<div class="pt-field pt-trail-hint" data-when="' + W + '">' +
         '<span class="pt-trail-hint-text" data-trail-grid-hint="1"></span>' +
       '</div>';
@@ -21053,6 +21050,12 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 衰减只剩两项：半径删掉后「线性」（1−d/r）已经没有 r 可用。
          实际算法见 updateParticles：非「反比」一律按恒定处理（老工程存着 linear 也不会出错）。 */
       fCycle('衰减', 'modifiers.swirl.falloff', [['constant', '恒定'], ['inverse', '反比']], 'modifiers.swirl.enabled=true', true) +
+      /* 「吸到中心即死亡」（2026-12-09 按用户要求，默认关）：
+         内吸时默认是半径夹在 0、粒子停在原点等生命结束；
+         勾上就改成触到中心立刻消失。只对「运动 + 负的扩散速度」有意义，
+         所以放在「运动」模式下显示。 */
+      fCheck('吸到中心即死亡', 'modifiers.swirl.dieAtCenter',
+        'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread') +
       fNum('X', 'modifiers.swirl.x', {
         step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心 X',
         extra: '<button class="pt-pos-reset" type="button" data-swirl-reset="x" aria-label="漩涡中心 X 归零">&#8635;</button>'
@@ -22707,15 +22710,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var rows = Math.max(1, Math.round(Number(tr.rows) || 2));
     var bl = Math.max(1, Math.round(Number(tr.bones) || 3));
     var verts = (cols + 1) * (rows + 1);
-    var exact = (tr.previewExact !== false);
     var txt = (cols + 1) + ' 列 × ' + (rows + 1) + ' 行 = ' + verts + ' 顶点 / ' + bl + ' 骨骼';
     var warn = cols < 10;
-    if (!exact) {
-      txt += '　（预览已加密：看到的比导出的平滑）';
-      warn = false;
-    } else if (warn) {
-      txt += '　列偏少，弧线会有折角（建议 12 以上）';
-    }
+    if (warn) txt += '　列偏少，弧线会有折角（建议 12 以上）';
     el.textContent = txt;
     if (warn) el.setAttribute('data-warn', '1'); else el.removeAttribute('data-warn');
   }
@@ -27449,7 +27446,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.04',
+    version: '2.05',
     enter: enter,
     leave: leave,
     getState: function () {
