@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.92</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.93</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.92</span>
+          <span class="version">v1.93</span>
         </div>
       </div>
     </aside>
@@ -24629,7 +24629,7 @@ window.addEventListener('unhandledrejection', function (event) {
           var boneBase = bones.length;
           for (var bd = 0; bd < bl; bd++) {
             var boneDef2 = { name: boneNames[bd], parent: genName, length: 0 };
-            if (bd > 0) boneDef2.x = -REST_LEN * bd;
+            if (bd > 0) boneDef2.x = REST_LEN * bd;
             bones.push(boneDef2);
           }
           var slotDef2 = { name: slotName, bone: boneNames[0], blend: blend };
@@ -24659,11 +24659,14 @@ window.addEventListener('unhandledrejection', function (event) {
             var vv = ri / rows;
             for (var cj = 0; cj <= cols; cj++) {
               var uu = cj / cols;
-              /* 静止顶点：沿 **−X** 的直带（x = −uu · bl · REST_LEN），
-                 和骨骼静止位置（也是 −X 方向的 −REST_LEN·bd）**同向同距**。
-                 方向必须和参考站一致：它的骨骼静止在 0/−100/−200、
-                 顶点 localX 也是负的，两边对齐蒙皮才不会把带子翻到粒子前面去。 */
-              var vx = -uu * bl * REST_LEN;
+              /* 静止顶点：沿 **+X** 的直带（x = uu · bl · REST_LEN），
+                 和骨骼静止位置（+REST_LEN·bd）同向。
+                 ⚠️ 方向必须让「每段顶点落在自己的骨骼**前方**」：
+                 骨骼 bd 静止在 x = 10·bd，它负责的那段顶点在 [10·bd, 10·bd+10]，
+                 所以局部坐标 vx − 10·bd ∈ [0, +10]，三者都从骨骼原点往 +X 延伸。
+                 一开始写成粒子身后（−X）方向，结果每段的顶点都从骨骼往**反方向**
+                 长出去，三段各自错位、拼不成带子 —— 导入 Spine 就是一团乱麻。 */
+              var vx = uu * bl * REST_LEN;
               var vy = (vv - 0.5) * 2 * REST_HALF;
               var wts = colWeights(cj);
               /* 蒙皮顶点格式（Spine 3.8 JSON，**官方解析器的顺序**）：
@@ -24690,9 +24693,9 @@ window.addEventListener('unhandledrejection', function (event) {
               verts.push(wtsUse.length);
               for (var wi = 0; wi < wtsUse.length; wi++) {
                 var bi3 = wtsUse[wi].i;
-                /* 局部坐标 = 直带全局位置 − 该骨骼静止位置( = −REST_LEN·bi3 )。
-                   减去一个负数，所以这里是 **加** 号。 */
-                verts.push(boneBase + bi3, spineR4(vx + bi3 * REST_LEN), spineR4(vy), spineR4(wtsUse[wi].w));
+                /* 局部坐标 = 直带全局位置 − 该骨骼静止位置( = +REST_LEN·bi3 )，
+                   于是每段顶点都在自己骨骼的 [0, +REST_LEN] 上（往 +X 长）。 */
+                verts.push(boneBase + bi3, spineR4(vx - bi3 * REST_LEN), spineR4(vy), spineR4(wtsUse[wi].w));
               }
               uvs.push(spineR4(uu), spineR4(1 - vv));
             }
@@ -26903,7 +26906,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.92',
+    version: '1.93',
     enter: enter,
     leave: leave,
     getState: function () {
