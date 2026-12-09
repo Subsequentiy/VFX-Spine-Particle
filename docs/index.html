@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.13</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.14</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.13</span>
+          <span class="version">v2.14</span>
         </div>
       </div>
     </aside>
@@ -25377,6 +25377,39 @@ window.addEventListener('unhandledrejection', function (event) {
                固定段拉长；缩放补偿会让顶点被挤歪（折角、粗细不匀），
                正是和参考站对不上的根源。 */
             var localList = [];
+            /* 带子「太短」时方向不可信（2026-12-09 修「Spine 里拖尾先扭一下再位移」）。
+               现象：带子刚出现的第一帧，19 段里有 2 段是**180° 的完整掉头**、
+               合计转角 367°，下一帧（17ms 后）立刻恢复正常 —— 在 Spine 里就是
+               「先扭一下再飞出去」。
+               原因：这一帧带子总弧长只有 14.1，而 20 个采样点平均每段才 0.7，
+               相邻点的差分方向几乎全是数值噪声，`atan2` 会随机翻到相反方向；
+               而每根骨骼的 rotate 是**独立**取的，于是相邻骨骼相差 180°，
+               带子被来回对折。
+               判据：总弧长 < REST_LEN × 0.18（约 1/5 个段长）时，认为方向不可信，
+               所有骨骼统一用**头尾连线**的方向；再不行就退回带子首个非零差分方向。
+               这样短带子在那一两帧里是一根「直棍」，而不会自己对折。 */
+            var arcTotal = 0;
+            for (var ai = 1; ai <= cols; ai++) {
+              var adx = frm.pts[ai].x - frm.pts[ai - 1].x;
+              var ady = frm.pts[ai].y - frm.pts[ai - 1].y;
+              arcTotal += Math.sqrt(adx * adx + ady * ady);
+            }
+            var dirUnreliable = (arcTotal < Math.max(1e-6, REST_LEN * 0.18));
+            var uxU = 0, uyU = 0;
+            if (dirUnreliable) {
+              uxU = frm.pts[cols].x - frm.pts[0].x;
+              uyU = frm.pts[cols].y - frm.pts[0].y;
+              if (!(Math.abs(uxU) > 1e-9) && !(Math.abs(uyU) > 1e-9)) {
+                /* 首尾也重合：找第一个长度可忽略以外的差分 */
+                uxU = 0; uyU = 0;
+                for (var aj = 1; aj <= cols; aj++) {
+                  var bdx = frm.pts[aj].x - frm.pts[aj - 1].x;
+                  var bdy = frm.pts[aj].y - frm.pts[aj - 1].y;
+                  if (Math.abs(bdx) > 1e-9 || Math.abs(bdy) > 1e-9) { uxU = bdx; uyU = bdy; break; }
+                }
+                if (!(Math.abs(uxU) > 1e-9) && !(Math.abs(uyU) > 1e-9)) { uxU = 1; uyU = 0; }
+              }
+            }
             for (var bk2 = 0; bk2 < bl; bk2++) {
               /* 节点位置：k/(bl−1) 处的中心线取样点 */
               var fr = (bl > 1) ? (bk2 / segDiv) : 0;
@@ -25385,15 +25418,21 @@ window.addEventListener('unhandledrejection', function (event) {
               var qt = fpos2 - q0;
               var nx0 = frm.pts[q0].x + (frm.pts[q1].x - frm.pts[q0].x) * qt;
               var ny0 = frm.pts[q0].y + (frm.pts[q1].y - frm.pts[q0].y) * qt;
-              /* 切向：用相邻取样点的差（首尾做单侧差分）来定朝向 */
-              var ia2 = Math.max(0, q0 - 1), ib2 = Math.min(cols, q1 + 1);
-              var tx2 = frm.pts[ib2].x - frm.pts[ia2].x;
-              var ty2 = frm.pts[ib2].y - frm.pts[ia2].y;
-              if (!(Math.abs(tx2) > 1e-9) && !(Math.abs(ty2) > 1e-9)) {
-                tx2 = frm.pts[cols].x - frm.pts[0].x;
-                ty2 = frm.pts[cols].y - frm.pts[0].y;
+              /* 切向：用相邻取样点的差（首尾做单侧差分）来定朝向。
+                 带子太短时（见上面 dirUnreliable）改用统一方向，避免相邻骨骼差 180°。 */
+              var ang2;
+              if (dirUnreliable) {
+                ang2 = Math.atan2(uyU, uxU) * 180 / Math.PI;
+              } else {
+                var ia2 = Math.max(0, q0 - 1), ib2 = Math.min(cols, q1 + 1);
+                var tx2 = frm.pts[ib2].x - frm.pts[ia2].x;
+                var ty2 = frm.pts[ib2].y - frm.pts[ia2].y;
+                if (!(Math.abs(tx2) > 1e-9) && !(Math.abs(ty2) > 1e-9)) {
+                  tx2 = frm.pts[cols].x - frm.pts[0].x;
+                  ty2 = frm.pts[cols].y - frm.pts[0].y;
+                }
+                ang2 = Math.atan2(ty2, tx2) * 180 / Math.PI;
               }
-              var ang2 = Math.atan2(ty2, tx2) * 180 / Math.PI;
               /* 宽度（2026-12-09 恢复）：静止姿势的半宽是**基础宽度的一半**，
                  而这一帧该处的实际半宽是 `frm.halfs`（已经算过宽度轮廓、
                  宽度跟随粒子缩放、生命周期内宽度曲线）。
@@ -27679,7 +27718,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.13',
+    version: '2.14',
     enter: enter,
     leave: leave,
     getState: function () {
