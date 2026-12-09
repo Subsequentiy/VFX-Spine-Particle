@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.11</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.12</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.11</span>
+          <span class="version">v2.12</span>
         </div>
       </div>
     </aside>
@@ -25614,10 +25614,21 @@ window.addEventListener('unhandledrejection', function (event) {
                  会把它覆盖成真正的网格名（同一时刻后来者胜，Spine 读 JSON 时
                  也是按顺序覆盖的）。 */
               tAtt.push({ time: 0, name: null });
+              /* ⚠️ 附件「挂上」的时间要用**骨骼动画的首帧时间**，不能直接用粒子出生时间
+                 （2026-12-09 修「导进 Spine 里拖尾变成短直条/塌陷」）。
+                 原因：骨骼轨道是从 `frames` 拟合出来的，而 `frames` 可能把最初一两帧
+                 跳掉了（长度≈0、方向未定义的那一拍，见上面 trailGeometry 的说明）。
+                 于是出现「附件在 0.100s 挂上、骨骼首帧却是 0.133s」这种 0.033 的错位 ——
+                 Spine 在首个关键帧之前**保持该帧的值**，那 0.033 秒里整条带子的骨骼
+                 全部叠在同一个姿态上 → 看起来就是「一瞬间塌成一点、然后弹开」。
+                 这里用 te.keys[0].time（= 实际首帧）对齐，两边就不会错开了。 */
+              var tFirst = (te.keys && te.keys.length) ? te.keys[0].time : null;
               for (var tsi = 0; tsi < teIt.segs.length; tsi++) {
                 var tsg = teIt.segs[tsi];
                 var tnext = teIt.segs[tsi + 1];
                 var tFrom = spineTime(tsg.from);
+                /* 第一段的挂上时间改成与骨骼首帧一致（只提前不推后） */
+                if (tsi === 0 && tFirst != null && tFirst > tFrom - 1e-9) tFrom = spineTime(tFirst);
                 if (tAtt.length && Math.abs(tAtt[tAtt.length - 1].time - tFrom) < 1e-9) {
                   tAtt[tAtt.length - 1] = { time: tFrom, name: te.meshName };
                 } else {
@@ -25687,6 +25698,12 @@ window.addEventListener('unhandledrejection', function (event) {
                 }
                 if (cDense.length < 2) {
                   return cDense.map(function (q3) { return { time: q3.time, color: spineHex(q3.cv) }; });
+                }
+                /* 颜色轨也从**骨骼首帧**开始（和上面附件挂上时间同一条口径）。
+                   dc 里包含被跳过的退化帧，直接用它会让颜色轨比几何轨早开始 ——
+                   那种「有颜色但没几何」的段落在 Spine 里没有意义。 */
+                if (tFirst != null) {
+                  while (cDense.length > 1 && cDense[0].time < tFirst - 1e-9) cDense.shift();
                 }
                 var cTol = spineTrackTol(cDense, 'cv',
                   [SPINE_TOL_COLOR, SPINE_TOL_COLOR, SPINE_TOL_COLOR, SPINE_TOL_COLOR],
@@ -27624,7 +27641,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.11',
+    version: '2.12',
     enter: enter,
     leave: leave,
     getState: function () {
