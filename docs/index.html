@@ -3035,7 +3035,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.94</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v1.95</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3163,7 +3163,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v1.94</span>
+          <span class="version">v1.95</span>
         </div>
       </div>
     </aside>
@@ -16904,9 +16904,35 @@ window.addEventListener('unhandledrejection', function (event) {
       if (timg) { imgW = timg.width || 1; imgH = timg.height || 1; }
     }
 
-    ctx.save();
-    ctx.globalAlpha = a;
-    ctx.fillStyle = col;
+    /* 贴图模式：**先画到离屏画布、再整体按透明度合成**（2026-12-09 修
+       「降低拖尾透明度后出现一条条横纹」）。
+       原因：逐格 clip + drawImage 时每一格都带着 globalAlpha = a，
+       而相邻格为了盖住抗锯齿缝有 0.7px 的重叠 —— 重叠处的 alpha 会累加成
+       `1−(1−a)²`（a=0.3 时是 0.51），比单层深一大截；几十格密排连着看，
+       就是一条条等间距的横纹。不透明度 1 时重叠前后都是 1，所以这个问题
+       只在半透明下暴露。
+       修法：整条带子先画到一张**不透明**的离屏画布上（层内 alpha=1，
+       重叠区域叠出来还是 1，看不出深浅），再一次性用 globalAlpha=a 贴回主画布。 */
+    /* 只有**贴图模式 + 半透明**才需要离屏层：
+       纯色模式是「整条一次 fill」，压根没有逐格重叠，直接用主画布即可。 */
+    var useLayer = !!timg && (a < 0.999);
+    var tctx = ctx;
+    var layerCv = null;
+    if (useLayer) {
+      layerCv = trailLayerFor(ctx.canvas);
+      tctx = layerCv.getContext('2d');
+      var tm0 = ctx.getTransform();
+      tctx.setTransform(tm0.a, tm0.b, tm0.c, tm0.d, tm0.e, tm0.f);
+      /* 清空：先回到设备像素再整块清 */
+      tctx.save();
+      tctx.setTransform(1, 0, 0, 1, 0, 0);
+      tctx.clearRect(0, 0, layerCv.width, layerCv.height);
+      tctx.restore();
+    }
+
+    tctx.save();
+    tctx.globalAlpha = useLayer ? 1 : a;
+    tctx.fillStyle = col;
     /* 纯色模式：**整条带子一次填充**（2026-12-08 继续优化锯齿）。
        逐格 fill 时每格边界都会被抗锯齿，哪怕外扩 0.7px 也还是会在密排时
        留下发丝级接缝，边缘也还是一段段直线。这里改成：
@@ -16915,24 +16941,24 @@ window.addEventListener('unhandledrejection', function (event) {
        锯齿只取决于分段数（现在 48 段足够细）。
        贴图模式做不到这一点：贴图要按格取不同切片，只能逐格 clip+drawImage。 */
     if (!timg) {
-      ctx.beginPath();
+      tctx.beginPath();
       for (var up = 0; up <= cols; up++) {
         var uu = up / cols;
         var wu = w * trailWidthProfile(cfg, uu) * 0.5;
         var pu = geo.pts[up], nu = geo.normals[up];
         var sp = toScreen(pu.x + nu.x * wu, pu.y + nu.y * wu);
-        if (up === 0) ctx.moveTo(sp[0], sp[1]); else ctx.lineTo(sp[0], sp[1]);
+        if (up === 0) tctx.moveTo(sp[0], sp[1]); else tctx.lineTo(sp[0], sp[1]);
       }
       for (var dn = cols; dn >= 0; dn--) {
         var ud = dn / cols;
         var wd = w * trailWidthProfile(cfg, ud) * 0.5;
         var pd = geo.pts[dn], nd = geo.normals[dn];
         var sd = toScreen(pd.x - nd.x * wd, pd.y - nd.y * wd);
-        ctx.lineTo(sd[0], sd[1]);
+        tctx.lineTo(sd[0], sd[1]);
       }
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      tctx.closePath();
+      tctx.fill();
+      tctx.restore();
       return;
     }
     for (var c = 0; c < cols; c++) {
@@ -16962,23 +16988,43 @@ window.addEventListener('unhandledrejection', function (event) {
              ① 单位方块 (u,v) → 屏幕（用这一格的两条边向量）
              ② 贴图像素 → 该格的 u,v 切片（含平移 -c）
            角度已经在 trailTexRotated 里把图转好了，这里不再动。 */
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(a0e[0], a0e[1]);
-        ctx.lineTo(a1e[0], a1e[1]);
-        ctx.lineTo(b1e[0], b1e[1]);
-        ctx.lineTo(b0e[0], b0e[1]);
-        ctx.closePath();
-        ctx.clip();
+        tctx.save();
+        tctx.beginPath();
+        tctx.moveTo(a0e[0], a0e[1]);
+        tctx.lineTo(a1e[0], a1e[1]);
+        tctx.lineTo(b1e[0], b1e[1]);
+        tctx.lineTo(b0e[0], b0e[1]);
+        tctx.closePath();
+        tctx.clip();
         var ex = a1[0] - a0[0], ey = a1[1] - a0[1];
         var fx = b0[0] - a0[0], fy = b0[1] - a0[1];
-        ctx.transform(ex, ey, fx, fy, a0[0], a0[1]);
-        ctx.transform(cols / imgW, 0, 0, 1 / imgH, -c, 0);
-        ctx.drawImage(timg, 0, 0);
-        ctx.restore();
+        tctx.transform(ex, ey, fx, fy, a0[0], a0[1]);
+        tctx.transform(cols / imgW, 0, 0, 1 / imgH, -c, 0);
+        tctx.drawImage(timg, 0, 0);
+        tctx.restore();
       }
     }
-    ctx.restore();
+    tctx.restore();
+    /* 离屏合成：整条带子一次性按目标透明度贴回主画布（重叠区已在层内合成为不透明，
+       所以不会出现「重叠处更深」的横纹）。 */
+    if (useLayer) {
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(layerCv, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  /* 复用的离屏画布（2026-12-09）：拖尾半透明时先把整条带子画到这儿，
+     再整体按透明度贴回主画布，避免逐格重叠处 alpha 累加成横纹。
+     全局只留一张、按主画布尺寸复用 —— 每帧每颗粒子新建 canvas 会把预览拖垮。 */
+  var trailLayerCv = null;
+  function trailLayerFor(mainCanvas) {
+    if (!trailLayerCv) trailLayerCv = document.createElement('canvas');
+    if (trailLayerCv.width !== mainCanvas.width) trailLayerCv.width = mainCanvas.width;
+    if (trailLayerCv.height !== mainCanvas.height) trailLayerCv.height = mainCanvas.height;
+    return trailLayerCv;
   }
 
   /* 把拖尾贴图按 90° 的倍数**预旋转**到一张离屏画布（2026-12-08）。
@@ -26909,7 +26955,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '1.94',
+    version: '1.95',
     enter: enter,
     leave: leave,
     getState: function () {
