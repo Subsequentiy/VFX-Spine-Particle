@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.12</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.13</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.12</span>
+          <span class="version">v2.13</span>
         </div>
       </div>
     </aside>
@@ -24742,6 +24742,31 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 现在拆成两步：buildOneSystem 把一个系统烤成一套骨架 + 三段动画，     */
   /* buildSpineBundle 把所有「眼睛」开着的系统拼进同一个 json。           */
   /* ------------------------------------------------------------------ */
+  /* 角度展开（unwrap）（2026-12-09 修「导进 Spine 后拖尾绞成一团」）：
+     `atan2` 出来的角度永远落在 (−180, 180]，所以一条真正转了 300~600° 的轨迹
+     （漩涡驱动的高速旋转）会被**绕回**成锯齿：本该 −2° 的一步变成 +358°。
+     Spine 的旋转关键帧是**线性插值数值**的 —— 它看到 +358 就会**反着转一整圈**，
+     整条带子瞬间绞在一起，看起来就是「Spine 里和预览完全不一样」。
+     实测（用户文件 21）：60 条拖尾旋转轨里有 **15 条**单步变化 > 180°，
+     其中一条是 `1.6, -358.4, 30.1, +306.2, 20.1`（正负剧烈交替，典型绕回特征）。
+     这里把序列展开成**连续**值（每步取离上一步最近的那一圈），
+     Spine 线性插值就会沿正确方向转过去，多圈旋转也能正确表达。
+     注意：本函数必须在模块顶层（buildOneSystem 之外）—— 它同时被
+     粒子骨骼与拖尾骨骼两处调用，塞进内层作用域会直接 ReferenceError。 */
+  function spineUnwrapAngles(vals) {
+    var out = [], prev = null;
+    for (var i = 0; i < vals.length; i++) {
+      var a = Number(vals[i]);
+      if (!isFinite(a)) a = 0;
+      if (prev == null) { out.push(a); prev = a; continue; }
+      while (a - prev > 180) a -= 360;
+      while (a - prev < -180) a += 360;
+      out.push(a);
+      prev = a;
+    }
+    return out;
+  }
+
 
   async function buildOneSystem(plan) {
     var idx = plan.index;
@@ -24912,18 +24937,22 @@ window.addEventListener('unhandledrejection', function (event) {
             }
             keys = out;
           }
-          /* 逐帧采样摊平成一份按通道分组的原始数据，四条轨道共用：
+
+  /* 逐帧采样摊平成一份按通道分组的原始数据，四条轨道共用：
              每条轨道各自拟合关键帧与曲线（见 spineFit）。
              收尾帧（close）现在带的是粒子死亡那一刻真实的 x / y / rot，和普通
              采样帧没有区别，所以四条轨道统一吃完整的 dense。第三十三至三十四轮
              这里另摊过一份剔掉收尾帧的 denseCore 只喂位移 / 旋转 —— 那会让这两条
              轨道的拟合区间比缩放 / 颜色短一格，dope sheet 上就是「缩放颜色齐到
              死亡帧、位移差一格」，正是用户拿参考动画比对时指出的那处差异。 */
-          var dense = keys.map(function (k) {
+          /* 旋转先**展开**成连续角度（见 spineUnwrapAngles 的说明）——
+             atan2 出来的 ±180 会让 Spine 反着转一整圈。 */
+          var rotU = spineUnwrapAngles(keys.map(function (k) { return k.rot; }));
+          var dense = keys.map(function (k, ki) {
             return {
               time: k.t,
               pv: [k.x, k.y],
-              rv: [k.rot],
+              rv: [rotU[ki]],
               sv: [k.sc, k.sc2 == null ? k.sc : k.sc2],
               cv: spineRgbaParts(k.c, k.a),
               close: !!k.close
@@ -25528,7 +25557,16 @@ window.addEventListener('unhandledrejection', function (event) {
                粒子骨骼的轨道本来就走 spineFit，拖尾这边漏了。 */
             var anyKey = false;
             for (var bi = 0; bi < tb.length; bi++) {
-              /* 先把每帧的局部量收成 dense（time + pv/rv/sv），再交给拟合器 */
+              /* 先把每帧的局部量收成 dense（time + pv/rv/sv），再交给拟合器。
+                 旋转**必须先展开成连续角度**（见 spineUnwrapAngles）——
+                 拖尾骨骼的 rotate 是中心线切向，漩涡会让它扫过 300~600°，
+                 atan2 绕回 ±180 之后 Spine 会反着转一整圈，带子绞成一团。 */
+              var rotRaw = [];
+              for (var fr0 = 0; fr0 < tk.length; fr0++) {
+                var sg0 = te.boneLocal[fr0][bi];
+                rotRaw.push(sg0 ? sg0.rot : 0);
+              }
+              var rotUn = spineUnwrapAngles(rotRaw);
               var dense = [];
               for (var fi = 0; fi < tk.length; fi++) {
                 var seg = te.boneLocal[fi][bi];
@@ -25536,7 +25574,7 @@ window.addEventListener('unhandledrejection', function (event) {
                 dense.push({
                   time: tk[fi].time,
                   pv: [seg.x, seg.y],
-                  rv: [seg.rot],
+                  rv: [rotUn[fi]],
                   sv: [seg.sx, seg.sy]
                 });
               }
@@ -27641,7 +27679,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.12',
+    version: '2.13',
     enter: enter,
     leave: leave,
     getState: function () {
