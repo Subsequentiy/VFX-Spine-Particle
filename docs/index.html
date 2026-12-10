@@ -3111,7 +3111,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.47</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.48</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3239,7 +3239,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.47</span>
+          <span class="version">v2.48</span>
         </div>
       </div>
     </aside>
@@ -3555,6 +3555,20 @@ body.particle-active .sidebar { display: none !important; }
           </summary>
           <div class="pt-fold-body">
             <div class="pt-fields" id="pt-track-fields"></div>
+          </div>
+        </details>
+      </div>
+      <!-- 碰撞体（2026-12-10 按用户要求「参考参考站加入粒子碰撞完美复刻」）：
+           和「轨道」同一套卡片做法 —— 独立的 pt-card + 动态字段容器。
+           碰撞体是**场景级**对象（不属于某个粒子系统），所以放在系统参数之外。
+           默认折叠：不是每次都用，展开着占一屏。 -->
+      <div class="pt-card" id="pt-collider-card">
+        <details class="pt-group" id="pt-collider-group">
+          <summary class="pt-group-head">
+            <span class="pt-group-title">粒子碰撞</span>
+          </summary>
+          <div class="pt-fold-body">
+            <div class="pt-fields" id="pt-collider-fields"></div>
           </div>
         </details>
       </div>
@@ -12954,9 +12968,19 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
 
+  /* 路径根解析（2026-12-10）：大部分 data-path 是「相对当前系统」的字段路径，
+     但碰撞体是**场景级**对象，它的控件路径写成 `colliders.<下标>.<字段>`。
+     在这里统一把这种前缀换成真正的根，`pathGet` / `pathSet` 的调用点一行都不用改。 */
+  function pathRootFor(path, fallback) {
+    var s = String(path);
+    if (s.indexOf('colliders.') === 0) return { root: { colliders: colliders }, rest: s };
+    return { root: fallback, rest: s };
+  }
+
   function pathGet(obj, path) {
-    var parts = String(path).split('.');
-    var cur = obj;
+    var rr = pathRootFor(path, obj);
+    var parts = String(rr.rest).split('.');
+    var cur = rr.root;
     for (var i = 0; i < parts.length; i++) {
       if (cur == null) return undefined;
       cur = cur[parts[i]];
@@ -12970,11 +12994,12 @@ window.addEventListener('unhandledrejection', function (event) {
   var UNSAFE_PATH_KEY = /^(__proto__|constructor|prototype)$/;
 
   function pathSet(obj, path, value) {
-    var parts = String(path).split('.');
+    var rr = pathRootFor(path, obj);
+    var parts = String(rr.rest).split('.');
     for (var k = 0; k < parts.length; k++) {
       if (UNSAFE_PATH_KEY.test(parts[k])) return;
     }
-    var cur = obj;
+    var cur = rr.root;
     for (var i = 0; i < parts.length - 1; i++) {
       if (cur[parts[i]] == null || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
       cur = cur[parts[i]];
@@ -13059,6 +13084,44 @@ window.addEventListener('unhandledrejection', function (event) {
      凭空塞一条「轨道 1」既占地方又让人以为已经建好了。要画先点「新建轨道」。 */
   var tracks = [];
   var trackSeq = 0;
+
+  /* 全局碰撞体表（2026-12-10 按用户要求「参考参考站加入粒子碰撞完美复刻」）。
+     和轨道一样放在**系统之外**：一个碰撞体对所有系统生效（参考站用 tag 区分，
+     我们没做 tag，等价于全部命中「Default」标签），所以存工程顶层一份。
+     默认空 —— 碰撞体是用户自己摆出来的东西，凭空塞一个会让人以为已经配好了。
+     字段与参考站 addCollider() 逐项对齐（见 newCollider 的注释）。 */
+  var colliders = [];
+  var colliderSeq = 0;
+  /* 当前选中的碰撞体 id（画布上只有它可拖、属性面板显示它的参数），
+     和轨道选择同一套思路。 */
+  var colliderSel = '';
+
+  /* 新建一个碰撞体（字段、默认值全部照参考站 addCollider）。 */
+  function newCollider() {
+    return {
+      id: 'col' + (++colliderSeq) + '_' + Math.floor(Math.random() * 1e6).toString(36),
+      name: '碰撞体 ' + (colliders.length + 1),
+      type: 'circle',            /* circle / rectangle / ellipse / polygon / custom */
+      enabled: true,
+      tag: 'Default',            /* 参考站用它筛粒子系统；我们等价于「全部生效」 */
+      x: 0, y: 0, rotation: 0,
+      radius: 50,                /* circle */
+      radiusX: 80, radiusY: 50,  /* ellipse */
+      width: 100, height: 50,    /* rectangle */
+      sides: 6, polyRadius: 60,  /* polygon */
+      points: [],                /* custom：贝塞尔锚点 [{x,y,cpIn,cpOut}] */
+      closed: true,              /* custom：闭合区域 / 开放路径 */
+      collisionSide: 'left',     /* custom 开放路径：哪一侧是阻挡面 */
+      bounce: 0.8,               /* 反弹系数 */
+      friction: 0.3,             /* 摩擦（内部下限夹到 0.05，与参考站一致） */
+      responseMode: 'physics',   /* physics / pause / vanish */
+      followTrackEnabled: false, /* 沿轨道移动 */
+      followTrackId: '',
+      followDuration: 2.0,
+      followCurveMode: 'auto',
+      followCurveKeys: [{ t: 0.0, v: 0.0 }, { t: 2.0, v: 1.0 }]
+    };
+  }
 
   /* 以前这里有个 ensureTracks()，会在「一条都没有」时自动补一条默认轨道。
      现在默认就是空的，这个函数没有存在的意义了 —— 但它被 init 调用过，
@@ -13382,6 +13445,454 @@ window.addEventListener('unhandledrejection', function (event) {
       u = clamp((v - lo) / (hi - lo), 0, 1);
     }
     return u;
+  }
+
+  /* ================================================================== */
+  /* 粒子碰撞（2026-12-10 按用户要求「参考参考站完美复刻」）              */
+  /* ================================================================== */
+  /* 参考站的碰撞体系照抄在这几个函数里，参数名、临界值、算法顺序全部一致，
+     只是把它的 `_xxx` 命名换成这里的 `colliderXxx`：
+       · 5 种形状：circle / rectangle / ellipse / polygon / custom（贝塞尔路径）
+       · 3 种响应：physics（反射+摩擦）/ pause（停住）/ vanish（消失）
+       · 只修正**法线方向**的穿透、保留切向位置 —— 这是参考站刻意的做法：
+         直接瞬移到表面会把噪波等造成的切向位移一起抹掉，看起来像「复位」。
+       · 反射后整体乘 0.85（参考站的「碰撞能量损失」常数，固定值、不可调）
+       · 切向速度上限 = |法向速度| × 1.5（防止擦边时切向爆炸）
+       · 反弹系数默认 0.8、摩擦默认 0.3（参考站里 friction 下限夹到 0.05） */
+
+  /* 正多边形顶点（局部坐标，第一个顶点朝正上方） */
+  function colliderPolygonVertices(sides, radius) {
+    sides = Math.max(3, Math.min(12, Math.floor(sides || 6)));
+    radius = Math.max(0.001, radius || 60);
+    var verts = [];
+    var step = (Math.PI * 2) / sides;
+    var start = -Math.PI / 2;
+    for (var i = 0; i < sides; i++) {
+      var a = start + i * step;
+      verts.push({ x: Math.cos(a) * radius, y: Math.sin(a) * radius });
+    }
+    return verts;
+  }
+
+  /* 点是否在多边形内（射线法）+ 最近边的法线与穿透深度。
+     返回 { inside, nx, ny, penetration }，法线指向**多边形外部**。 */
+  function colliderPointInPolygon(px, py, verts) {
+    var inside = false, n = verts.length, i, j;
+    for (i = 0, j = n - 1; i < n; j = i++) {
+      var xi = verts[i].x, yi = verts[i].y;
+      var xj = verts[j].x, yj = verts[j].y;
+      if (((yi > py) !== (yj > py)) &&
+          (px < (xj - xi) * (py - yi) / (yj - yi + 1e-9) + xi)) {
+        inside = !inside;
+      }
+    }
+    if (!inside) return { inside: false };
+    var minDist = Infinity, bestNx = 0, bestNy = 0;
+    for (i = 0, j = n - 1; i < n; j = i++) {
+      var ax = verts[j].x, ay = verts[j].y;
+      var bx = verts[i].x, by = verts[i].y;
+      var dx = bx - ax, dy = by - ay;
+      var len2 = dx * dx + dy * dy;
+      var t = len2 > 1e-9 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      var cx = ax + dx * t, cy = ay + dy * t;
+      var ddx = px - cx, ddy = py - cy;
+      var dist = Math.sqrt(ddx * ddx + ddy * ddy);
+      if (dist < minDist) {
+        minDist = dist;
+        var edgeLen = Math.sqrt(len2) || 1;
+        var nx = ddx / (dist || 1), ny = ddy / (dist || 1);
+        bestNx = -nx; bestNy = -ny;
+        if (dist < 1e-6) { bestNx = dy / edgeLen; bestNy = -dx / edgeLen; }
+      }
+    }
+    return { inside: true, nx: bestNx, ny: bestNy, penetration: minDist };
+  }
+
+  /* 把自定义碰撞体的贝塞尔路径采样成多边形顶点（局部坐标） */
+  function colliderCustomVertices(points, closed, samplesPerSeg) {
+    if (!points || !points.length) return [];
+    samplesPerSeg = Math.max(4, samplesPerSeg || 16);
+    if (points.length === 1) return [{ x: points[0].x, y: points[0].y }];
+    var verts = [];
+    var segCount = closed ? points.length : Math.max(0, points.length - 1);
+    for (var i = 0; i < segCount; i++) {
+      var i1 = (i + 1) % points.length;
+      var p0 = points[i];
+      var p1 = p0.cpOut || p0;
+      var p2 = points[i1].cpIn || points[i1];
+      var p3 = points[i1];
+      var start = (i === 0) ? 0 : 1;
+      for (var s = start; s <= samplesPerSeg; s++) {
+        var t = s / samplesPerSeg, u = 1 - t;
+        verts.push({
+          x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+          y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y
+        });
+      }
+    }
+    return verts;
+  }
+
+  /* 开放路径：点是否在路径某侧的阈值范围内（含两端圆帽） */
+  function colliderPointNearOpenPath(px, py, verts, collisionSide, threshold) {
+    if (!verts || verts.length < 2) return { hit: false };
+    var best = { hit: false, dist: Infinity };
+    var isLeftBlock = collisionSide === 'left';
+    var i, dx, dy, len2, t, cx, cy, ddx, ddy, dist, len, leftNX, leftNY, sideSign, onBlock;
+    for (i = 0; i < verts.length - 1; i++) {
+      var ax = verts[i].x, ay = verts[i].y;
+      var bx = verts[i + 1].x, by = verts[i + 1].y;
+      dx = bx - ax; dy = by - ay;
+      len2 = dx * dx + dy * dy;
+      if (len2 < 1e-9) continue;
+      t = ((px - ax) * dx + (py - ay) * dy) / len2;
+      t = Math.max(0, Math.min(1, t));
+      cx = ax + dx * t; cy = ay + dy * t;
+      ddx = px - cx; ddy = py - cy;
+      dist = Math.sqrt(ddx * ddx + ddy * ddy);
+      len = Math.sqrt(len2);
+      leftNX = -dy / len; leftNY = dx / len;
+      sideSign = ddx * leftNX + ddy * leftNY;
+      onBlock = isLeftBlock ? (sideSign > 0) : (sideSign < 0);
+      if (onBlock && dist < threshold && dist < best.dist) {
+        best = {
+          hit: true,
+          nx: isLeftBlock ? leftNX : -leftNX,
+          ny: isLeftBlock ? leftNY : -leftNY,
+          dist: dist, projX: cx, projY: cy
+        };
+      }
+    }
+    /* 两端圆帽：防止粒子从开放路径端点绕过去 */
+    var caps = [
+      { v: verts[0], n: verts[1] },
+      { v: verts[verts.length - 1], n: verts[verts.length - 2] }
+    ];
+    for (var ci = 0; ci < caps.length; ci++) {
+      var v = caps[ci].v, nb = caps[ci].n;
+      ddx = px - v.x; ddy = py - v.y;
+      dist = Math.sqrt(ddx * ddx + ddy * ddy);
+      if (!(dist < threshold) || !(dist < best.dist)) continue;
+      var dirX = ci === 0 ? (nb.x - v.x) : (v.x - nb.x);
+      var dirY = ci === 0 ? (nb.y - v.y) : (v.y - nb.y);
+      var dirLen = Math.sqrt(dirX * dirX + dirY * dirY);
+      if (dirLen <= 1e-9) continue;
+      leftNX = -dirY / dirLen; leftNY = dirX / dirLen;
+      sideSign = ddx * leftNX + ddy * leftNY;
+      onBlock = isLeftBlock ? (sideSign > 0) : (sideSign < 0);
+      if (onBlock) {
+        best = {
+          hit: true,
+          nx: isLeftBlock ? leftNX : -leftNX,
+          ny: isLeftBlock ? leftNY : -leftNY,
+          dist: dist, projX: v.x, projY: v.y
+        };
+      }
+    }
+    return best;
+  }
+
+  /* 线段相交 */
+  function colliderSegmentIntersection(x1, y1, x2, y2, x3, y3, x4, y4) {
+    var d1x = x2 - x1, d1y = y2 - y1;
+    var d2x = x4 - x3, d2y = y4 - y3;
+    var denom = d1x * d2y - d1y * d2x;
+    if (Math.abs(denom) < 1e-9) return { intersects: false };
+    var s = ((x1 - x3) * d2y - (y1 - y3) * d2x) / -denom;
+    var t = ((x1 - x3) * d1y - (y1 - y3) * d1x) / -denom;
+    if (s >= 0 && s <= 1 && t >= 0 && t <= 1) {
+      return { intersects: true, ix: x1 + s * d1x, iy: y1 + s * d1y };
+    }
+    return { intersects: false };
+  }
+
+  /* 开放路径连续碰撞：近距检测 + 射线穿越检测（只在「非阻挡侧→阻挡侧」时触发） */
+  function colliderRayPathCollision(prevX, prevY, currX, currY, verts, collisionSide, threshold) {
+    if (!verts || verts.length < 2) return { hit: false };
+    var isLeftBlock = collisionSide === 'left';
+    var near = colliderPointNearOpenPath(currX, currY, verts, collisionSide, threshold);
+    if (near.hit) return near;
+    for (var i = 0; i < verts.length - 1; i++) {
+      var ax = verts[i].x, ay = verts[i].y;
+      var bx = verts[i + 1].x, by = verts[i + 1].y;
+      var r = colliderSegmentIntersection(prevX, prevY, currX, currY, ax, ay, bx, by);
+      if (!r.intersects) continue;
+      var dx = bx - ax, dy = by - ay;
+      var len = Math.sqrt(dx * dx + dy * dy);
+      if (len < 1e-9) continue;
+      var leftNX = -dy / len, leftNY = dx / len;
+      var prevDx = prevX - r.ix, prevDy = prevY - r.iy;
+      var prevSideSign = prevDx * leftNX + prevDy * leftNY;
+      var prevOnBlock = isLeftBlock ? (prevSideSign > 0) : (prevSideSign < 0);
+      if (prevOnBlock) continue;      /* 正在离开阻挡侧 → 正常通过 */
+      return {
+        hit: true,
+        nx: isLeftBlock ? leftNX : -leftNX,
+        ny: isLeftBlock ? leftNY : -leftNY,
+        dist: 0, projX: r.ix, projY: r.iy
+      };
+    }
+    /* 端点圆帽穿越：防止高速从端点侧面绕过 */
+    var endPoints = [verts[0], verts[verts.length - 1]];
+    for (var ei = 0; ei < endPoints.length; ei++) {
+      var ex = endPoints[ei].x, ey = endPoints[ei].y;
+      var rad = threshold;
+      var rdx = currX - prevX, rdy = currY - prevY;
+      var rlen2 = rdx * rdx + rdy * rdy;
+      if (rlen2 < 1e-9) continue;
+      var fx = prevX - ex, fy = prevY - ey;
+      var a2 = rlen2;
+      var b2 = 2 * (fx * rdx + fy * rdy);
+      var c2 = fx * fx + fy * fy - rad * rad;
+      var disc = b2 * b2 - 4 * a2 * c2;
+      if (disc < 0) continue;
+      var sq = Math.sqrt(disc);
+      var t1 = (-b2 - sq) / (2 * a2), t2 = (-b2 + sq) / (2 * a2);
+      var hitT = -1;
+      if (t1 >= 0 && t1 <= 1) hitT = t1;
+      else if (t2 >= 0 && t2 <= 1) hitT = t2;
+      if (hitT < 0) continue;
+      var ix2 = prevX + rdx * hitT, iy2 = prevY + rdy * hitT;
+      var nX = (ix2 - ex) / rad, nY = (iy2 - ey) / rad;
+      var sideSign2 = (prevX - ex) * nX + (prevY - ey) * nY;
+      var prevOnBlock2 = isLeftBlock ? (sideSign2 < 0) : (sideSign2 > 0);
+      if (prevOnBlock2) continue;
+      return { hit: true, nx: -nX, ny: -nY, dist: 0, projX: ix2, projY: iy2 };
+    }
+    return { hit: false };
+  }
+
+  /* 局部坐标系碰撞响应（圆/矩形/椭圆/多边形/自定义 通用）。
+     参考站原样：反射 + 摩擦 + 切向限幅 + 整体 ×0.85 + 速度上限。 */
+  function colliderRespondLocal(vx, vy, localNX, localNY, cosR, sinR,
+                                bounce, friction, maxSpeed, responseMode, p) {
+    if (responseMode === 'pause') {
+      /* 停住：粒子不再移动（参考站用 p.paused，这里用我们自己的标记） */
+      p.colPaused = true;
+      return { vx: 0, vy: 0 };
+    }
+    if (responseMode === 'vanish') {
+      p.colVanish = true;          /* 让调用方删掉这颗粒子（参考站是 age=lifetime） */
+      return { vx: vx, vy: vy };
+    }
+    var localVX = vx * cosR + vy * sinR;
+    var localVY = -vx * sinR + vy * cosR;
+    var localVN = localVX * localNX + localVY * localNY;
+    if (localVN < 0) {
+      var localVtX = localVX - localVN * localNX;
+      var localVtY = localVY - localVN * localNY;
+      var newLocalVn = -localVN * bounce;
+      var localVtMag = Math.sqrt(localVtX * localVtX + localVtY * localVtY);
+      var maxLocalVtMag = Math.abs(localVN) * 1.5;
+      var clampedLocalVtMag = Math.min(localVtMag, maxLocalVtMag);
+      var localVtScale = localVtMag > 0.001 ? (clampedLocalVtMag / localVtMag) : 0;
+      var newLocalVtX = localVtX * (1 - friction) * localVtScale;
+      var newLocalVtY = localVtY * (1 - friction) * localVtScale;
+      var newLocalVX = newLocalVn * localNX + newLocalVtX;
+      var newLocalVY = newLocalVn * localNY + newLocalVtY;
+      vx = (newLocalVX * cosR - newLocalVY * sinR) * 0.85;
+      vy = (newLocalVX * sinR + newLocalVY * cosR) * 0.85;
+    }
+    var currentSpeed = Math.sqrt(vx * vx + vy * vy);
+    if (currentSpeed > maxSpeed && currentSpeed > 0.001) {
+      var sc = maxSpeed / currentSpeed;
+      vx *= sc; vy *= sc;
+    }
+    return { vx: vx, vy: vy };
+  }
+
+  /* 世界坐标 → 系统局部（worldFromLocal 的逆变换） */
+  function localFromWorld(s, wx, wy, t) {
+    var pp = systemPosAt(s, t);
+    var lx = wx - pp.x, ly = wy - pp.y;
+    var a = rad(Number(s.rotation) || 0);
+    if (!a) return [lx, ly];
+    var c = Math.cos(a), sn = Math.sin(a);
+    return [lx * c + ly * sn, -lx * sn + ly * c];
+  }
+
+  /* 碰撞体标签匹配（照参考站）：标签为空 / 'Default' / 与系统标签有交集 → 参与。
+     我们的系统模型里没有 tag 字段，所以统一按「默认标签」处理 ——
+     即所有碰撞体对所有系统生效，和参考站默认配置的行为一致。 */
+  function colliderMatchesSystem(collider, s) {
+    return !!collider && collider.enabled !== false;
+  }
+
+  /* 碰撞体在时刻 t 的中心（含「跟随轨道」偏移） */
+  function colliderCenterAt(collider, t) {
+    var ox = 0, oy = 0;
+    if (collider.followTrackEnabled && collider.followTrackId) {
+      var tr = resolveTrack(collider.followTrackId);
+      if (tr && tr.nodes && tr.nodes.length >= 2) {
+        var prog = colliderFollowProgress(collider, t);
+        var pt = trackPointAt(tr, prog);
+        ox = pt.x; oy = pt.y;
+      }
+    }
+    return { x: (Number(collider.x) || 0) + ox, y: (Number(collider.y) || 0) + oy };
+  }
+
+  /* 跟随轨道的进度（照参考站：曲线 keys 的 t 是**实际秒数**，v 是进度 0~1） */
+  function colliderFollowProgress(collider, t) {
+    var dur = Number(collider.followDuration);
+    if (!isFinite(dur) || dur <= 0) dur = 2;
+    var keys = collider.followCurveKeys;
+    if (!keys || !keys.length) {
+      var lin = t / dur;
+      return clamp(lin, 0, 1);
+    }
+    var u = clamp(t / dur, 0, 1) * dur;            /* 曲线自变量按实际秒数取 */
+    return clamp(curveAt(keys, u, collider.followCurveMode), 0, 1);
+  }
+
+  /* 核心：对一颗粒子做一次碰撞检测与修正。
+     `p` 用**世界坐标**（wx/wy）与速度（wvx/wvy）传进来，返回修正后的
+     { wx, wy, wvx, wvy, vanished }；`s` 只用于标签匹配。
+     形状判定与响应全部照参考站，一处不改。 */
+  function resolveCollisions(s, wx, wy, wvx, wvy, speedRef, p) {
+    var collided = false, vanished = false;
+    var list = (typeof colliders !== 'undefined' && colliders) ? colliders : [];
+    for (var ci = 0; ci < list.length; ci++) {
+      var col = list[ci];
+      if (!colliderMatchesSystem(col, s)) continue;
+      var center = colliderCenterAt(col, time);
+      var cx = center.x, cy = center.y;
+      var rot = rad(Number(col.rotation) || 0);
+      var cosR = Math.cos(rot), sinR = Math.sin(rot);
+      var bounce = (col.bounce !== undefined) ? Number(col.bounce) : 0.8;
+      if (!isFinite(bounce)) bounce = 0.8;
+      var frRaw = (col.friction !== undefined) ? Number(col.friction) : 0.0;
+      var friction = Math.max(0.05, isFinite(frRaw) ? frRaw : 0.0);
+      var responseMode = String(col.responseMode || 'physics');
+      var maxSpeed = speedRef * 1.5;
+      var isInside = false;
+      var nx = 0, ny = 0, nwx = wx, nwy = wy;
+      var lx = 0, ly = 0;
+
+      if (String(col.type) === 'circle') {
+        var cradius = Number(col.radius) || 50;
+        var dx0 = wx - cx, dy0 = wy - cy;
+        var d0 = Math.sqrt(dx0 * dx0 + dy0 * dy0);
+        if (d0 < cradius && d0 > 0.001) {
+          isInside = true;
+          nx = dx0 / d0; ny = dy0 / d0;
+          /* 只修正法线方向的穿透，保留切向位置（参考站刻意如此，避免「复位感」） */
+          var pen = cradius - d0;
+          nwx = wx + nx * (pen + 0.5);
+          nwy = wy + ny * (pen + 0.5);
+        }
+      } else if (String(col.type) === 'rectangle') {
+        var hw = (Number(col.width) || 100) / 2;
+        var hh = (Number(col.height) || 50) / 2;
+        var dxr = wx - cx, dyr = wy - cy;
+        var lxr = dxr * cosR + dyr * sinR;
+        var lyr = -dxr * sinR + dyr * cosR;
+        if (lxr > -hw && lxr < hw && lyr > -hh && lyr < hh) {
+          isInside = true;
+          var dL = lxr + hw, dR = hw - lxr, dB = lyr + hh, dT = hh - lyr;
+          var minD = Math.min(dL, dR, dB, dT);
+          var lnx = 0, lny = 0;
+          if (minD === dL) lnx = -1;
+          else if (minD === dR) lnx = 1;
+          else if (minD === dB) lny = -1;
+          else lny = 1;
+          var nlx = lxr, nly = lyr;
+          if (lnx !== 0) nlx = (lnx < 0) ? -hw - 0.5 : hw + 0.5;
+          else if (lny !== 0) nly = (lny < 0) ? -hh - 0.5 : hh + 0.5;
+          nwx = cx + nlx * cosR - nly * sinR;
+          nwy = cy + nlx * sinR + nly * cosR;
+          nx = lnx * cosR - lny * sinR;
+          ny = lnx * sinR + lny * cosR;
+        }
+      } else if (String(col.type) === 'ellipse') {
+        var rx = Number(col.radiusX) || 80;
+        var ry = Number(col.radiusY) || 50;
+        var dxe = wx - cx, dye = wy - cy;
+        var lxe = dxe * cosR + dye * sinR;
+        var lye = -dxe * sinR + dye * cosR;
+        var ellDist = (lxe * lxe) / (rx * rx) + (lye * lye) / (ry * ry);
+        if (ellDist < 1 && Math.sqrt(lxe * lxe + lye * lye) > 0.001) {
+          isInside = true;
+          var enx = lxe / (rx * rx), eny = lye / (ry * ry);
+          var eLen = Math.sqrt(enx * enx + eny * eny) || 1;
+          enx /= eLen; eny /= eLen;
+          var toSurf = 1 / Math.sqrt(ellDist);
+          var sxp = lxe * toSurf, syp = lye * toSurf;
+          var nlx2 = sxp + enx * 0.5, nly2 = syp + eny * 0.5;
+          nwx = cx + nlx2 * cosR - nly2 * sinR;
+          nwy = cy + nlx2 * sinR + nly2 * cosR;
+          nx = enx * cosR - eny * sinR;
+          ny = enx * sinR + eny * cosR;
+        }
+      } else if (String(col.type) === 'polygon') {
+        var pverts = colliderPolygonVertices(col.sides, col.polyRadius);
+        var dxp = wx - cx, dyp = wy - cy;
+        var lxp = dxp * cosR + dyp * sinR;
+        var lyp = -dxp * sinR + dyp * cosR;
+        var phit = colliderPointInPolygon(lxp, lyp, pverts);
+        if (phit.inside) {
+          isInside = true;
+          var push = (phit.penetration || 0) + 0.5;
+          var plx = lxp + phit.nx * push, ply = lyp + phit.ny * push;
+          nwx = cx + plx * cosR - ply * sinR;
+          nwy = cy + plx * sinR + ply * cosR;
+          nx = phit.nx * cosR - phit.ny * sinR;
+          ny = phit.nx * sinR + phit.ny * cosR;
+        }
+      } else if (String(col.type) === 'custom') {
+        var isClosed = col.closed !== false;
+        var cverts = colliderCustomVertices(col.points, isClosed, 32);
+        var dxc = wx - cx, dyc = wy - cy;
+        var lxc = dxc * cosR + dyc * sinR;
+        var lyc = -dxc * sinR + dyc * cosR;
+        if (isClosed) {
+          if (cverts.length >= 3) {
+            var chit = colliderPointInPolygon(lxc, lyc, cverts);
+            if (chit.inside) {
+              isInside = true;
+              var cpush = (chit.penetration || 0) + 0.5;
+              var clx = lxc + chit.nx * cpush, cly = lyc + chit.ny * cpush;
+              nwx = cx + clx * cosR - cly * sinR;
+              nwy = cy + clx * sinR + cly * cosR;
+              nx = chit.nx * cosR - chit.ny * sinR;
+              ny = chit.nx * sinR + chit.ny * cosR;
+            }
+          }
+        } else if (cverts.length >= 2) {
+          var side = String(col.collisionSide || 'left');
+          var THRESH = 6;                       /* 参考站的近距阈值，固定值 */
+          var pwx = (p && p.prevWX !== undefined) ? p.prevWX : (wx - wvx * dt);
+          var pwy = (p && p.prevWY !== undefined) ? p.prevWY : (wy - wvy * dt);
+          var pdx = pwx - cx, pdy = pwy - cy;
+          var plxc = pdx * cosR + pdy * sinR;
+          var plyc = -pdx * sinR + pdy * cosR;
+          var near = colliderRayPathCollision(plxc, plyc, lxc, lyc, cverts, side, THRESH);
+          if (near.hit) {
+            isInside = true;
+            var opush = THRESH + 1;
+            var olx = near.projX - near.nx * opush;
+            var oly = near.projY - near.ny * opush;
+            nwx = cx + olx * cosR - oly * sinR;
+            nwy = cy + olx * sinR + oly * cosR;
+            /* 法线反转：_pointNearOpenPath 给的是「指向阻挡侧」，
+               响应函数要的是「把粒子推离」的方向 */
+            nx = -near.nx * cosR + near.ny * sinR;
+            ny = -near.nx * sinR - near.ny * cosR;
+          }
+        }
+      }
+
+      if (!isInside) continue;
+      collided = true;
+      var resp = colliderRespondLocal(wvx, wvy, nx, ny, cosR, sinR,
+        bounce, friction, maxSpeed, responseMode, p);
+      wvx = resp.vx; wvy = resp.vy;
+      wx = nwx; wy = nwy;
+      if (p && p.colVanish) { vanished = true; break; }
+      if (p && p.colPaused) { wvx = 0; wvy = 0; break; }
+    }
+    return { wx: wx, wy: wy, wvx: wvx, wvy: wvy, collided: collided, vanished: vanished };
   }
 
   /* 力场：最多几个（2026-12-10 按用户要求「最多 3 个，可以增加删除」） */
@@ -15496,6 +16007,36 @@ window.addEventListener('unhandledrejection', function (event) {
           }
         }
       }
+      /* ⚠️ 碰撞检测（2026-12-10 按用户要求「参考参考站完美复刻」）。
+         位置放在**所有位移都算完之后、记录拖尾历史之前** —— 这样：
+           · 碰撞修正的是这一帧的最终位置，不会被后面的力再推开；
+           · 拖尾记到的是碰撞后的位置，带子不会穿进碰撞体。
+         坐标：碰撞体是**世界坐标**（场景里摆的），粒子是系统局部坐标，
+         所以先转成世界坐标做判定，修正完再转回局部。
+         `p.prevWX/prevWY` 供「开放路径」的射线穿越检测用（参考站也留了这一对）。 */
+      if (colliders.length) {
+        var wpos = worldFromLocal(s, p.x, p.y, time);
+        var wvx = p.vx, wvy = p.vy;
+        var sref = Math.sqrt((Number(p.isx) || 0) * (Number(p.isx) || 0)
+                           + (Number(p.isy) || 0) * (Number(p.isy) || 0));
+        if (!(sref > 1e-6)) sref = 100;      /* 没有初速度时用参考站的默认 100 */
+        var res = resolveCollisions(s, wpos[0], wpos[1], wvx, wvy, sref, p);
+        if (res.vanished) {
+          /* 消失模式：当场结束这颗粒子（参考站是 age=lifetime，效果等价，
+             这里直接移除更干净，拖尾也不会在碰撞体里留一截） */
+          parts.splice(i, 1);
+          continue;
+        }
+        if (res.collided) {
+          var back = localFromWorld(s, res.wx, res.wy, time);
+          p.x = back[0]; p.y = back[1];
+          p.vx = res.wvx; p.vy = res.wvy;
+          p.prevWX = res.wx; p.prevWY = res.wy;
+        } else {
+          p.prevWX = wpos[0]; p.prevWY = wpos[1];
+        }
+        delete p.colVanish;
+      }
       /* 拖尾历史采样（2026-12-08）：每帧把当前位置压进 p.history。
          和参考站的做法一致 —— 拖尾不是「贴图拉长」，而是回溯这些历史点连成带子。
          只在该系统开了拖尾时才记，关着时零开销。
@@ -16273,6 +16814,84 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 轨道卡片的内容：没有轨道时只有一行提示 + 新建按钮；
      有轨道时是「当前轨道」下拉 + 管理条 + 显示 / 闭合 / 颜色。
      节点数那一行按用户要求删掉了（2026-12-05）。 */
+  /* 碰撞体面板（2026-12-10 按用户要求「参考参考站加入粒子碰撞完美复刻」）。
+     交互照参考站：顶部「当前碰撞体」下拉 + ＋ / ⧉ / ✕，下面按类型显示各自的尺寸参数，
+     再下面是位置 / 旋转 / 反弹 / 摩擦 / 响应模式 / 跟随轨道。
+     用和右栏其它行同一套控件（fNum / fCycle / fCheck），
+     所以宽度、右边缘、内边距自动与全栏对齐。
+     `data-path` 走 `colliders.<下标>.<字段>` 这条路（见 colliderPathSet）。 */
+  function renderColliderPanel() {
+    var box = $('pt-collider-fields');
+    if (!box) return;
+    if (!colliders.length) {
+      box.innerHTML =
+        '<div class="pt-track-bar">' +
+          '<button class="pt-track-btn" type="button" data-col-add="1">＋ 新建</button>' +
+        '</div>' +
+        '<div class="pt-field pt-trail-hint"><span class="pt-trail-hint-text">' +
+          '新建一个碰撞体，粒子碰到它会被弹开（或按「响应模式」停住 / 消失）' +
+        '</span></div>';
+      return;
+    }
+    var cur = selCollider();
+    if (!cur) { colliderSel = colliders[0].id; cur = colliders[0]; }
+    var idx = colliders.indexOf(cur);
+    var optHtml = '';
+    for (var i = 0; i < colliders.length; i++) {
+      optHtml += '<option value="' + escapeHtml(colliders[i].id) + '"' +
+        (colliders[i].id === cur.id ? ' selected' : '') + '>' +
+        escapeHtml(colliders[i].name || ('碰撞体 ' + (i + 1))) + '</option>';
+    }
+    var P = 'colliders.' + idx + '.';
+    var vis = P + 'enabled=true';
+    var type = String(cur.type);
+    var html =
+      '<div class="pt-track-bar">' +
+        '<select class="pt-select" data-col-pick="1" aria-label="当前碰撞体">' + optHtml + '</select>' +
+        '<button class="pt-track-btn" type="button" data-col-add="1" title="新建碰撞体">＋</button>' +
+        '<button class="pt-track-btn" type="button" data-col-dup="1" title="复制当前碰撞体">⧉</button>' +
+        '<button class="pt-track-btn danger" type="button" data-col-del="1" title="删除当前碰撞体">✕</button>' +
+      '</div>' +
+      fCheck('启用', P + 'enabled', null, null, { head: true }) +
+      fCycle('形状', P + 'type',
+        [['circle', '圆'], ['rectangle', '矩形'], ['ellipse', '椭圆'],
+         ['polygon', '多边形'], ['custom', '自定义路径']], null, true) +
+      fXYRow('位置', P, 'data-col-reset', { step: 10, when: vis, ariaName: '碰撞体位置' }) +
+      fNum('旋转', P + 'rotation', { step: 1, when: vis, ariaName: '碰撞体旋转' }) +
+      /* 按形状显示各自尺寸（与参考站一致：只有当前形状相关的那些出现） */
+      (type === 'circle'
+        ? fNum('半径', P + 'radius', { step: 5, min: 1, when: vis, ariaName: '碰撞体半径' })
+        : '') +
+      (type === 'rectangle'
+        ? fNum('宽度', P + 'width', { step: 5, min: 1, when: vis, ariaName: '碰撞体宽度' }) +
+          fNum('高度', P + 'height', { step: 5, min: 1, when: vis, ariaName: '碰撞体高度' })
+        : '') +
+      (type === 'ellipse'
+        ? fNum('横半径', P + 'radiusX', { step: 5, min: 1, when: vis, ariaName: '椭圆横半径' }) +
+          fNum('纵半径', P + 'radiusY', { step: 5, min: 1, when: vis, ariaName: '椭圆纵半径' })
+        : '') +
+      (type === 'polygon'
+        ? fNum('边数', P + 'sides', { step: 1, min: 3, max: 12, when: vis, ariaName: '多边形边数' }) +
+          fNum('半径', P + 'polyRadius', { step: 5, min: 1, when: vis, ariaName: '多边形半径' })
+        : '') +
+      (type === 'custom'
+        ? fCheck('闭合', P + 'closed', vis) +
+          fCycle('阻挡侧', P + 'collisionSide', [['left', '左侧'], ['right', '右侧']],
+            vis + ';' + P + 'closed=false', true) +
+          '<div class="pt-field pt-trail-hint" data-when="' + vis + '"><span class="pt-trail-hint-text">' +
+            '当前 ' + (cur.points ? cur.points.length : 0) + ' 个锚点（用钢笔工具在画布上绘制）' +
+          '</span></div>'
+        : '') +
+      fNum('反弹', P + 'bounce', { step: 0.05, min: 0, max: 1, when: vis, ariaName: '反弹系数' }) +
+      fNum('摩擦', P + 'friction', { step: 0.05, min: 0, max: 1, when: vis, ariaName: '摩擦系数' }) +
+      fCycle('响应模式', P + 'responseMode',
+        [['physics', '物理'], ['pause', '停住'], ['vanish', '消失']], vis, true) +
+      fCheck('跟随轨道', P + 'followTrackEnabled', vis);
+    box.innerHTML = html;
+    /* 折叠组里的 data-when 需要重新求值一次 */
+    if (typeof updateVisibility === 'function') updateVisibility();
+  }
+
   function renderTrackPanel() {
     var box = $('pt-track-fields');
     if (!box) return;
@@ -18468,6 +19087,10 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 轨道画在所有手柄之前：轨道是「场景级的路径」，粒子、发射器图标都压在
        它上面，这样拖节点时能看清粒子是否从路径上长出来。
        录制（overlays === false）时不画 —— 轨道是编辑辅助，不属于特效本体。 */
+    /* 碰撞体（2026-12-10）：和轨道同为**场景级**参考物，画在轨道之前（更底层），
+       这样粒子和各系统手柄都压在它上面、不会被虚线框挡住。
+       录制（overlays === false）时不画 —— 和轨道一样，属于编辑辅助。 */
+    drawColliders(ctx, cx, cy, zoom);
     drawTracks(ctx, s, cx, cy, zoom);
     if (s.visible) drawEmitterGizmo(ctx, s, cx, cy, zoom);
     /* 力场标记（2026-12-07 按用户要求加）：画在位置手柄之前，
@@ -18532,6 +19155,124 @@ window.addEventListener('unhandledrejection', function (event) {
     if (Array.isArray(m.forces)) return m.forces;
     if (m.force && typeof m.force === 'object') return [m.force];
     return [];
+  }
+
+  /* ================================================================== */
+  /* 碰撞体：画布绘制（2026-12-10）                                       */
+  /* ================================================================== */
+  /* 碰撞体是**场景级**对象（世界坐标），所以和轨道一样在 renderScene 里画一次，
+     不按系统重复画。选中那个用高亮色 + 中心可拖，其余暗色。
+     观感参考参考站的 drawDebugColliders：虚线轮廓 + 中心十字。 */
+  var colliderHandle = { sx: 0, sy: 0, r: 0, drag: null };
+
+  function colliderById(id) {
+    for (var i = 0; i < colliders.length; i++) if (colliders[i].id === id) return colliders[i];
+    return null;
+  }
+  function selCollider() { return colliderById(colliderSel) || colliders[0] || null; }
+
+  /* 碰撞体轮廓 → 世界坐标点列（用于绘制 / 命中测试）。
+     返回 { closed, pts:[{x,y}...] }，坐标是**世界坐标**。 */
+  function colliderOutline(c, t) {
+    var center = colliderCenterAt(c, t);
+    var cx = center.x, cy = center.y;
+    var rot = rad(Number(c.rotation) || 0);
+    var cosR = Math.cos(rot), sinR = Math.sin(rot);
+    var toWorld = function (lx, ly) {
+      return { x: cx + lx * cosR - ly * sinR, y: cy + lx * sinR + ly * cosR };
+    };
+    var pts = [], closed = true, i;
+    var tp = String(c.type);
+    if (tp === 'circle') {
+      var r = Number(c.radius) || 50;
+      for (i = 0; i < 48; i++) {
+        var a = (Math.PI * 2) * i / 48;
+        pts.push(toWorld(Math.cos(a) * r, Math.sin(a) * r));
+      }
+    } else if (tp === 'rectangle') {
+      var hw = (Number(c.width) || 100) / 2, hh = (Number(c.height) || 50) / 2;
+      pts = [toWorld(-hw, -hh), toWorld(hw, -hh), toWorld(hw, hh), toWorld(-hw, hh)];
+    } else if (tp === 'ellipse') {
+      var rx = Number(c.radiusX) || 80, ry = Number(c.radiusY) || 50;
+      for (i = 0; i < 48; i++) {
+        var ae = (Math.PI * 2) * i / 48;
+        pts.push(toWorld(Math.cos(ae) * rx, Math.sin(ae) * ry));
+      }
+    } else if (tp === 'polygon') {
+      var pv = colliderPolygonVertices(c.sides, c.polyRadius);
+      for (i = 0; i < pv.length; i++) pts.push(toWorld(pv[i].x, pv[i].y));
+    } else if (tp === 'custom') {
+      closed = c.closed !== false;
+      var cv2 = colliderCustomVertices(c.points, closed, 16);
+      for (i = 0; i < cv2.length; i++) pts.push(toWorld(cv2[i].x, cv2[i].y));
+    }
+    return { closed: closed, pts: pts, cx: cx, cy: cy };
+  }
+
+  function drawColliders(ctx, cx, cy, zoom) {
+    if (!colliders.length) { colliderHandle.r = 0; return; }
+    var dpr = canvasMetrics().dpr;
+    colliderHandle.r = 0;
+    for (var i = 0; i < colliders.length; i++) {
+      var c = colliders[i];
+      if (c.enabled === false) continue;
+      var isSel = (c.id === colliderSel);
+      var col = isSel ? '#ff9f43' : '#8a8f9c';
+      var oc = colliderOutline(c, time);
+      if (oc.pts.length < 2) continue;
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      /* 轮廓（虚线） */
+      ctx.setLineDash([5 * dpr, 4 * dpr]);
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = isSel ? 0.95 : 0.55;
+      ctx.lineWidth = (isSel ? 1.8 : 1.2) * dpr;
+      ctx.beginPath();
+      for (var k = 0; k < oc.pts.length; k++) {
+        var sx = cx + oc.pts[k].x * zoom;
+        var sy = cy - oc.pts[k].y * zoom;
+        if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      if (oc.closed) ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      /* 极淡的填充，让「碰撞范围」有面感 */
+      ctx.globalAlpha = isSel ? 0.07 : 0.035;
+      ctx.fillStyle = col;
+      ctx.fill();
+      /* 中心标记（选中才画准星；未选中只画小点） */
+      var ccx = cx + oc.cx * zoom;
+      var ccy = cy - oc.cy * zoom;
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6 * dpr;
+      if (isSel) {
+        ctx.beginPath();
+        ctx.arc(ccx, ccy, 6 * dpr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(ccx - 10 * dpr, ccy); ctx.lineTo(ccx - 3 * dpr, ccy);
+        ctx.moveTo(ccx + 3 * dpr, ccy); ctx.lineTo(ccx + 10 * dpr, ccy);
+        ctx.moveTo(ccx, ccy - 10 * dpr); ctx.lineTo(ccx, ccy - 3 * dpr);
+        ctx.moveTo(ccx, ccy + 3 * dpr); ctx.lineTo(ccx, ccy + 10 * dpr);
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(ccx, ccy, 2.2 * dpr, 0, Math.PI * 2);
+        ctx.fill();
+        /* 只有选中的碰撞体可拖：登记命中圆 */
+        colliderHandle.sx = ccx;
+        colliderHandle.sy = ccy;
+        colliderHandle.r = 14 * dpr;
+      } else {
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.7;
+        ctx.beginPath();
+        ctx.arc(ccx, ccy, 2 * dpr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 
   function drawForceGizmo(ctx, s, cx, cy, zoom) {
@@ -22403,6 +23144,8 @@ window.addEventListener('unhandledrejection', function (event) {
     if (addImg) addImg.addEventListener('click', function () { dom.imgInput.click(); });
     /* 轨道卡片是独立的一块（不在 dom.panels 里），单独渲染 */
     renderTrackPanel();
+    /* 碰撞体卡片同理（2026-12-10） */
+    renderColliderPanel();
     /* 曲线 canvas 是**逐个直接绑**事件的（不是委托），面板整块重建之后
        旧的监听跟着旧节点一起没了 —— 不重挂的话，切系统 / 导入工程 / 新建轨道
        之后曲线就再也拖不动。buildPanels 在 init 里也走这条路，所以首次绑定
@@ -22867,6 +23610,13 @@ window.addEventListener('unhandledrejection', function (event) {
     if (path && document.querySelectorAll('#particle-view [data-path="' + path + '"]').length > 1) {
       syncPath(path);
     }
+
+    /* 碰撞体的「形状 / 闭合」改了要重建面板 —— 不同形状显示的尺寸行不一样
+       （圆只显示半径、矩形显示宽高…，见 renderColliderPanel）。 */
+    if (path && /^colliders\.\d+\.(type|closed|collisionSide)$/.test(path)) {
+      renderColliderPanel();
+    }
+    if (path && path.indexOf('colliders.') === 0) draw();
 
     if (oldBox && lifeRange) rescaleLifeCurves(lifeRange[1], oldBox[0], oldBox[1]);
 
@@ -23572,6 +24322,31 @@ window.addEventListener('unhandledrejection', function (event) {
           })
         };
       }),
+      /* 碰撞体（2026-12-10）：和轨道一样是**场景级**表，跟工程一起走。
+         字段全部照参考站 addCollider，全是纯数字 / 字符串，直接存。 */
+      colliders: colliders.map(function (c) {
+        return {
+          id: c.id, name: c.name, type: c.type, enabled: c.enabled !== false,
+          tag: c.tag, x: c.x, y: c.y, rotation: c.rotation,
+          radius: c.radius, radiusX: c.radiusX, radiusY: c.radiusY,
+          width: c.width, height: c.height, sides: c.sides, polyRadius: c.polyRadius,
+          points: (c.points || []).map(function (pt) {
+            return {
+              x: pt.x, y: pt.y,
+              cpIn: { x: (pt.cpIn && pt.cpIn.x) || 0, y: (pt.cpIn && pt.cpIn.y) || 0 },
+              cpOut: { x: (pt.cpOut && pt.cpOut.x) || 0, y: (pt.cpOut && pt.cpOut.y) || 0 }
+            };
+          }),
+          closed: c.closed !== false,
+          collisionSide: c.collisionSide,
+          bounce: c.bounce, friction: c.friction, responseMode: c.responseMode,
+          followTrackEnabled: !!c.followTrackEnabled,
+          followTrackId: c.followTrackId || '',
+          followDuration: c.followDuration,
+          followCurveMode: c.followCurveMode,
+          followCurveKeys: (c.followCurveKeys || []).map(function (k) { return { t: k.t, v: k.v }; })
+        };
+      }),
       systems: list
     };
   }
@@ -23718,6 +24493,35 @@ window.addEventListener('unhandledrejection', function (event) {
       var f = s.modifiers && s.modifiers.follow;
       if (f && f.trackId && !trackById(f.trackId)) f.trackId = '';
     });
+
+    /* 碰撞体一起恢复（2026-12-10）。老工程没有 colliders 字段 → 保持空表。
+       每项都过一遍 newCollider() 当骨架，缺字段 / 手改工程都能兜住；
+       `id` 重新发，避免和之后新建的撞上。 */
+    var srcCols = Array.isArray(data.colliders) ? data.colliders : [];
+    var builtCols = [];
+    srcCols.forEach(function (c) {
+      if (!c || typeof c !== 'object') return;
+      var fresh = newCollider();
+      fresh.id = 'col' + (++colliderSeq) + '_' + Math.floor(Math.random() * 1e6).toString(36);
+      deepAssign(fresh, c);
+      fresh.id = 'col' + Date.now().toString(36) + (++colliderSeq);
+      fresh.points = (Array.isArray(fresh.points) ? fresh.points : []).map(function (pt) {
+        return {
+          x: Number(pt.x) || 0, y: Number(pt.y) || 0,
+          cpIn: { x: Number(pt.cpIn && pt.cpIn.x) || 0, y: Number(pt.cpIn && pt.cpIn.y) || 0 },
+          cpOut: { x: Number(pt.cpOut && pt.cpOut.x) || 0, y: Number(pt.cpOut && pt.cpOut.y) || 0 }
+        };
+      });
+      fresh.followCurveKeys = (Array.isArray(fresh.followCurveKeys) && fresh.followCurveKeys.length >= 2)
+        ? fresh.followCurveKeys.map(function (k) { return { t: Number(k.t) || 0, v: Number(k.v) || 0 }; })
+        : [{ t: 0, v: 0 }, { t: 2, v: 1 }];
+      if (['circle', 'rectangle', 'ellipse', 'polygon', 'custom'].indexOf(fresh.type) < 0) fresh.type = 'circle';
+      if (['physics', 'pause', 'vanish'].indexOf(fresh.responseMode) < 0) fresh.responseMode = 'physics';
+      if (fresh.collisionSide !== 'right') fresh.collisionSide = 'left';
+      builtCols.push(fresh);
+    });
+    colliders = builtCols;
+    colliderSel = colliders.length ? colliders[0].id : '';
 
     if (data.animNames && typeof data.animNames === 'object') {
       ['born', 'idle', 'die'].forEach(function (k) {
@@ -27587,6 +28391,13 @@ window.addEventListener('unhandledrejection', function (event) {
           return 'force';
         }
       }
+      /* 碰撞体中心（2026-12-10）：只有**选中**的那个可拖（其余只画轮廓）。
+         优先级放在力场之后、漩涡之前 —— 碰撞体是场景级的「背景参考物」，
+         被系统手柄压住时应该让系统手柄先响应。 */
+      if (colliderHandle.r) {
+        var cdx = px - colliderHandle.sx, cdy = py - colliderHandle.sy;
+        if (Math.sqrt(cdx * cdx + cdy * cdy) <= colliderHandle.r) return 'collider';
+      }
       /* 漩涡中心同样可拖（2026-12-08 独立模块后） */
       if (swirlHandle.r) {
         var sdx = px - swirlHandle.sx, sdy = py - swirlHandle.sy;
@@ -27738,6 +28549,16 @@ window.addEventListener('unhandledrejection', function (event) {
         draw();
         return;
       }
+      /* 碰撞体中心拖拽（2026-12-10）：拖的是**当前选中的**那个碰撞体
+         （只有它登记了 hit 半径，见 drawColliders）。 */
+      if (event.button === 0 && handleAt(event) === 'collider') {
+        colliderHandle.drag = { pointerId: event.pointerId };
+        stage.setPointerCapture(event.pointerId);
+        stage.classList.remove('panning');
+        setHover('');
+        draw();
+        return;
+      }
       /* 漩涡中心拖拽（2026-12-08） */
       if (event.button === 0 && handleAt(event) === 'swirl') {
         swirlHandle.drag = { pointerId: event.pointerId };
@@ -27809,6 +28630,27 @@ window.addEventListener('unhandledrejection', function (event) {
           }
           draw();
         }
+        return;
+      }
+      /* 拖碰撞体中心（2026-12-10）：碰撞体是**世界坐标**（场景级对象），
+         所以这里不做「世界 → 系统局部」的换算 —— 指针的世界坐标直接就是它的 x/y。 */
+      if (colliderHandle.drag && colliderHandle.drag.pointerId === event.pointerId) {
+        var mcC = canvasMetrics();
+        var ctrC = trackCanvasCenter();
+        if (!mcC.zoom) return;
+        var cpx = (event.clientX - mcC.rect.left) * mcC.dpr;
+        var cpy = (event.clientY - mcC.rect.top) * mcC.dpr;
+        var cwx = (cpx - ctrC.cx) / mcC.zoom;
+        var cwy = (ctrC.cy - cpy) / mcC.zoom;
+        var curC = selCollider();
+        if (curC) {
+          curC.x = Math.round(cwx * 10) / 10;
+          curC.y = Math.round(cwy * 10) / 10;
+          var cIdx = colliders.indexOf(curC);
+          syncPath('colliders.' + cIdx + '.x');
+          syncPath('colliders.' + cIdx + '.y');
+        }
+        draw();
         return;
       }
       /* 拖漩涡中心（2026-12-08）：和力场中心同一套换算（世界 → 系统局部） */
@@ -27952,6 +28794,15 @@ window.addEventListener('unhandledrejection', function (event) {
         if (stage.hasPointerCapture && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
         swirlHandle.drag = null;
         swirlHandle.hover = handleAt(event) === 'swirl';
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        draw();
+        return;
+      }
+      if (colliderHandle.drag && colliderHandle.drag.pointerId === event.pointerId) {
+        if (stage.hasPointerCapture && stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+        colliderHandle.drag = null;
+        setHover(handleAt(event));
+        /* 拖完才记一次历史（拖动过程中每帧都记会把撤销栈塞满） */
         if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
         draw();
         return;
@@ -28202,6 +29053,18 @@ window.addEventListener('unhandledrejection', function (event) {
        （那样每个字符会被处理两次）。 */
     dom.right.addEventListener('input', onFieldInput);
     dom.right.addEventListener('change', function (event) {
+      /* 碰撞体下拉（2026-12-10）：切「当前碰撞体」。它不在 data-path 体系里
+         （那是「值 → 模型」的单向映射，这个要换的是**作用对象**），所以单独处理。 */
+      var colPick = event.target.closest ? event.target.closest('[data-col-pick]') : null;
+      if (colPick) {
+        var wantId = String(colPick.value || '');
+        if (colliderById(wantId)) {
+          colliderSel = wantId;
+          renderColliderPanel();
+          draw();
+        }
+        return;
+      }
       /* 拖尾曲线预设下拉（2026-12-08）：它在 change 上，不是 input */
       if (onTrailCurvePresetChange(event)) return;
       onFieldInput(event);
@@ -28240,6 +29103,54 @@ window.addEventListener('unhandledrejection', function (event) {
          增删点直接在曲线上双击。 */
       if (event.target.closest && event.target.closest('[data-track-add]')) { addTrack(); return; }
       if (event.target.closest && event.target.closest('[data-track-del]')) { deleteTrack(); return; }
+      /* 碰撞体：新建 / 复制 / 删除（2026-12-10） */
+      if (event.target.closest && event.target.closest('[data-col-add]')) {
+        var nc = newCollider();
+        colliders.push(nc);
+        colliderSel = nc.id;
+        renderColliderPanel();
+        draw();
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        return;
+      }
+      if (event.target.closest && event.target.closest('[data-col-dup]')) {
+        var cc0 = selCollider();
+        if (cc0) {
+          var dup = JSON.parse(JSON.stringify(cc0));
+          dup.id = 'col' + Date.now().toString(36) + (++colliderSeq);
+          dup.name = (cc0.name || '碰撞体') + ' 副本';
+          colliders.push(dup);
+          colliderSel = dup.id;
+          renderColliderPanel();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
+      if (event.target.closest && event.target.closest('[data-col-del]')) {
+        var cd = selCollider();
+        if (cd) {
+          var di = colliders.indexOf(cd);
+          if (di >= 0) colliders.splice(di, 1);
+          colliderSel = colliders.length ? colliders[Math.min(di, colliders.length - 1)].id : '';
+          renderColliderPanel();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
+      if (event.target.closest && event.target.closest('[data-col-reset]')) {
+        var cr = selCollider();
+        if (cr) {
+          cr.x = 0; cr.y = 0;
+          var ci2 = colliders.indexOf(cr);
+          syncPath('colliders.' + ci2 + '.x');
+          syncPath('colliders.' + ci2 + '.y');
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
       /* 力场贴图：点虚线区选图 / 点 ✕ 移除（2026-12-07） */
       if (event.target.closest && event.target.closest('[data-field-pick]')) {
         if (dom.fieldInput) dom.fieldInput.click();
@@ -28451,6 +29362,13 @@ window.addEventListener('unhandledrejection', function (event) {
         var cyVal = cyRow ? cyRow.querySelector('[data-cycle-val]') : null;
         if (!cyVal && cyPath) cyVal = document.querySelector('[data-cycle-val="' + cyPath + '"]');
         if (cyVal) onCycleToggle(cyVal);
+        /* 碰撞体的「形状」切完要重建面板（不同形状显示的尺寸行不一样）。
+           `onCycleToggle` 走的是自己的 pathSet，不经过 onFieldInput，
+           所以那个函数里的重建分支收不到 —— 这里补一次。 */
+        if (cyPath && /^colliders\.\d+\.(type|responseMode|collisionSide)$/.test(cyPath)) {
+          renderColliderPanel();
+          draw();
+        }
         return;
       }
       var roll = event.target.closest('[data-seed-roll]');
@@ -29216,7 +30134,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.47',
+    version: '2.48',
     enter: enter,
     leave: leave,
     getState: function () {
@@ -29311,7 +30229,25 @@ window.addEventListener('unhandledrejection', function (event) {
        必须用 getter：写 `_sim: sim` 只会在接口建好那一刻取一次，
        之后切换系统 / 画布轮着算别人的时候，外面拿到的还是最早那个对象。 */
     get _sim() { return simOf(current); },
-    _bg: function () { return { name: bgLayer.name, show: bgLayer.show, loaded: !!bgLayer.img }; }
+    _bg: function () { return { name: bgLayer.name, show: bgLayer.show, loaded: !!bgLayer.img }; },
+    /* 碰撞体（2026-12-10）：给外部脚本 / 自动化测试用。
+       addColliderForTest 直接往场景表里塞一个，返回它的 id；
+       listColliders 返回当前所有碰撞体（只读副本）。 */
+    addColliderForTest: function (opts) {
+      var c = newCollider();
+      if (opts) deepAssign(c, opts);
+      colliders.push(c);
+      if (!colliderSel) colliderSel = c.id;
+      draw();
+      return c.id;
+    },
+    clearCollidersForTest: function () {
+      colliders = [];
+      colliderSel = '';
+      draw();
+    },
+    listColliders: function () { return JSON.parse(JSON.stringify(colliders)); },
+    _colliderHandle: function () { return { sx: colliderHandle.sx, sy: colliderHandle.sy, r: colliderHandle.r }; }
   };
 
   if (document.readyState === 'loading') {
