@@ -2229,7 +2229,11 @@ body.particle-active .sidebar { display: none !important; }
    所以悬停时描边变紫（下面这条 :hover）作为提示。行本身的列宽不变
    （还是「1fr + 半宽 + 18px 空列」），值那格的右边缘仍落在 1843 那条线上。 */
 .pt-cycle-val {
-  width: 100%; height: 25px; padding: 0 8px;
+  /* ⚠️ 内边距统一成 `0 6px`（2026-12-10 按用户要求）——
+     原来值格是 8px、数字框（.pt-num）是 6px，两者在同一列里相邻出现时
+     文字离边框的距离差 2px，看起来像两种控件。现在全右栏的「格子」
+     （值格 / 数字框 / 清除按钮）统一 6px。 */
+  width: 100%; height: 25px; padding: 0 6px;
   border: 1px solid var(--line); border-radius: 6px;
   background: #0c0e13; color: var(--text);
   font-size: 11px; text-align: right;
@@ -2493,36 +2497,28 @@ body.particle-active .sidebar { display: none !important; }
 #pt-right .pt-field.pt-trail-tex-row .pt-field-thumb-wide {
   width: calc(100% - 12px); height: 36px; border-radius: 5px;
 }
-/* 第 2 行：标签「贴图旋转」在左，**输入框（值格 + ▾）靠右**（2026-12-08 按用户要求）。
-   值格固定 78px（和别的输入框同宽），不能 1fr 撑满 —— 撑满右边缘就跑到中间去了。
-   .pt-inline 自带外边距要清掉，否则值格和 ▾ 之间多出 24px。 */
-#pt-right .pt-field.pt-trail-rot-row {
-  display: flex; align-items: center; gap: 5px;
-}
-#pt-right .pt-field.pt-trail-rot-row > .pt-label { flex: none; margin-right: auto; }
-#pt-right .pt-field.pt-trail-rot-row > .pt-inline { flex: none; width: 78px; margin-right: 0; }
-/* 第 3 行：清除贴图单独一行、**和上面输入框同宽同右边缘**（2026-12-10 按用户要求）。
-   原来写的是 `width: auto; padding: 0 8px` —— 按钮宽度跟着文字走（实测 60px），
-   比右边的 78px 输入框窄一圈，右边缘也要靠右边距去凑。
-   现在复用 `.pt-val-field` 的三列网格，按钮放进**控件列**，
-   宽度与右边缘就自动和上面的数值框完全一致。 */
+/* 第 2 行：贴图旋转。
+   ⚠️ 2026-12-10 按用户要求**统一到标准值格**：这一行原来有两套自绘样式
+   （`.pt-trail-rot-row` 的 flex 布局 + `.pt-trail-rot` 自己的
+   背景 `#0f1218`、边框 `#2a3040`、内边距 `6px`、`display:block`），
+   而其它值格（`.pt-cycle-val`）是 `#0c0e13` / `var(--line)` / `8px` / `flex`。
+   结果两个「看起来一样」的框其实不是同一套东西：
+   背景、边框、内边距、文字基线全不同，右边缘还偏 1px（实测 1844 vs 1843）——
+   用户放大截图就看出来了（「为啥我觉得他俩的框不一样宽」）。
+   自绘样式整段删掉，直接复用 `.pt-val-field` 三列 + `.pt-cycle-val`，
+   于是盒子模型与所有值格逐项相同。 */
 #pt-right .pt-field.pt-trail-clear-row {
   display: grid; padding: 0;
   grid-template-columns: minmax(0, 1fr) calc((100% - 82px - 12px - 18px - 5px) / 2) 18px;
 }
 #pt-right .pt-field.pt-trail-clear-row > .pt-field-clear {
-  grid-column: 2; width: 100%; padding: 0 8px; height: 25px;
+  grid-column: 2; width: 100%; padding: 0 6px; height: 25px;
   box-sizing: border-box; white-space: nowrap;
 }
-.pt-trail-rot {
-  display: block; width: 100%; text-align: right;
-  height: 25px; line-height: 25px; box-sizing: border-box;
-  padding: 0 6px; border-radius: 6px;
-  background: #0f1218; border: 1px solid #2a3040;
-  font-size: 11px; color: var(--fg);
-  /* 只显示、不可编辑（角度靠行尾那颗 ▾ 切） */
-  cursor: default; user-select: none;
-}
+/* `.pt-trail-rot` 的自绘样式已删除（2026-12-10）——
+   现在它只是普通 `.pt-cycle-val`，和「贴图模式」「透明度」等值格完全同一样式。
+   删除的字段：background #0f1218 / border #2a3040 / padding 6px /
+   display:block / line-height / 以及后面那条 `width:100%` 的覆盖。 */
 /* 拖尾块（2026-12-08 按用户要求）：贴图那一组三行（缩略图 / 角度 / 清除）
    原来各自的上下留白很大，看着像三个互不相干的东西。这里把这一块的行距收小，
    让它们读起来是一组。 */
@@ -2541,8 +2537,9 @@ body.particle-active .sidebar { display: none !important; }
   word-break: break-all;
 }
 .pt-trail-hint-text[data-warn] { color: var(--warn, #f0b862); }
-/* 贴图角度那一格：和数字框同宽同高 */
-.pt-trail-rot { width: 100%; }
+/* 贴图角度那一格：和数字框同宽同高。
+   （`.pt-trail-rot` 的自绘样式已删，这条 `width:100%` 也一并删掉 ——
+   `.pt-cycle-val` 本身就是块级 100% 宽，重复声明只会是噪音。） */
 .pt-pick-label {
   display: flex; align-items: center;
   /* 标签列默认有 82px 宽（文字用），这里要放 48px 的贴图块，靠左即可 */
@@ -3063,7 +3060,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.37</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.38</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3191,7 +3188,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.37</span>
+          <span class="version">v2.38</span>
         </div>
       </div>
     </aside>
@@ -19254,9 +19251,13 @@ window.addEventListener('unhandledrejection', function (event) {
           '<span class="pt-field-thumb pt-field-thumb-wide' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
         '</span>' +
       '</div>' +
-      '<div class="pt-field pt-trail-rot-row" data-when="' + showWhen + '">' +
+      /* 贴图旋转：和「贴图模式」「透明度」用**完全相同**的结构与类
+         （.pt-val-field 三列 + .pt-cycle-val 值格 + 行尾 ▾）。
+         2026-12-10 按用户要求统一 —— 原来是自绘的 pt-trail-rot-row / pt-trail-rot，
+         盒子模型与值格不一致（背景、边框、内边距、右边缘全差一点）。 */
+      '<div class="pt-field pt-val-field" data-when="' + showWhen + '">' +
         '<span class="pt-label">贴图旋转</span>' +
-        '<span class="pt-inline"><span class="pt-cycle-val pt-trail-rot" data-trail-rot-val="1">' + rotLabel + '</span></span>' +
+        '<span class="pt-inline"><span class="pt-cycle-val" data-trail-rot-val="1">' + rotLabel + '</span></span>' +
         '<button class="pt-cycle-arrow" type="button" data-trail-rot="1" aria-label="贴图旋转：切换到下一档">' +
           '<span class="pt-mode-arrow"></span></button>' +
       '</div>' +
@@ -28608,7 +28609,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.37',
+    version: '2.38',
     enter: enter,
     leave: leave,
     getState: function () {
