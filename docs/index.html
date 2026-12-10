@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.18</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.19</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.18</span>
+          <span class="version">v2.19</span>
         </div>
       </div>
     </aside>
@@ -17128,32 +17128,46 @@ window.addEventListener('unhandledrejection', function (event) {
       var a0e = [a0[0] - ox, a0[1] - oy], b0e = [b0[0] - ox, b0[1] - oy];
       var a1e = [a1[0] + ox, a1[1] + oy], b1e = [b1[0] + ox, b1[1] + oy];
       if (!timg) {
-        /* 纯色：直接填这一格的四边形（用外扩后的四角盖住缝） */
+        /* 纯色：把这一格拆成**两个三角形**再填（2026-12-10 修「加了贴图/纯色
+           在急弯处仍有缺口」）。
+           为什么必须拆：噪波会让轨迹剧烈抖动，折叠时四边形本身是**自交**的
+           （蝴蝶结），`beginPath()+fill()` 的 nonzero 规则会在自交处互相抵消，
+           于是带子被啃掉一块；`clip()` 更严重，每格累积叠上去，
+           会把后面所有格都裁掉一部分 —— 这就是贴图模式里那些细碎缺口。
+           三角形**不可能自交**，所以按三角形画就彻底没有抵消问题；
+           这也正是导出网格用的三角剖分（`a0,b1,b0` 与 `a0,a1,b1`），
+           预览和 Spined 的形状因此严格一致。 */
         tctx.beginPath();
-        tctx.moveTo(a0e[0], a0e[1]);
-        tctx.lineTo(a1e[0], a1e[1]);
-        tctx.lineTo(b1e[0], b1e[1]);
-        tctx.lineTo(b0e[0], b0e[1]);
+        tctx.moveTo(a0e[0], a0e[1]); tctx.lineTo(a1e[0], a1e[1]); tctx.lineTo(b1e[0], b1e[1]);
+        tctx.closePath();
+        tctx.moveTo(a0e[0], a0e[1]); tctx.lineTo(b1e[0], b1e[1]); tctx.lineTo(b0e[0], b0e[1]);
         tctx.closePath();
         tctx.fill();
         continue;
       }
       {
-        /* 先按屏幕坐标裁出这一格，再把「贴图像素 → 这一格」的仿射矩阵压上去。
-           两次变换按调用顺序复合，几何点先过最后一次调用的变换：
+        /* 贴图：把这一格拆成**两个三角形**放进同一个路径，再裁一次、画一次贴图。
+           以前是「整格四边形 clip + drawImage」：四边形自交时（噪波让轨迹抖动，
+           折叠处就是蝴蝶结）clip 区域被 nonzero 规则**互相抵消**，
+           而且 clip 是**每格累积**叠上去的 —— 一格算错，后面所有格都被吃掉一块，
+           表现就是贴图拖尾被啃出细碎缺口。
+           三角形**不可能自交**，两个三角形合成一个路径后它们的并集就是这一格，
+           不存在抵消。只调一次 clip / 一次 drawImage，开销和以前一样。
              ① 单位方块 (u,v) → 屏幕（用这一格的两条边向量）
              ② 贴图像素 → 该格的 u,v 切片（含平移 -c）
+           两次变换按调用顺序复合，几何点先过最后一次调用的变换。
            角度已经在 trailTexRotated 里把图转好了，这里不再动。 */
-        tctx.save();
-        tctx.beginPath();
-        tctx.moveTo(a0e[0], a0e[1]);
-        tctx.lineTo(a1e[0], a1e[1]);
-        tctx.lineTo(b1e[0], b1e[1]);
-        tctx.lineTo(b0e[0], b0e[1]);
-        tctx.closePath();
-        tctx.clip();
         var ex = a1[0] - a0[0], ey = a1[1] - a0[1];
         var fx = b0[0] - a0[0], fy = b0[1] - a0[1];
+        tctx.save();
+        tctx.beginPath();
+        /* 三角形 1：a0 - a1 - b1 */
+        tctx.moveTo(a0e[0], a0e[1]); tctx.lineTo(a1e[0], a1e[1]); tctx.lineTo(b1e[0], b1e[1]);
+        tctx.closePath();
+        /* 三角形 2：a0 - b1 - b0（与三角形 1 同向，并集即整格） */
+        tctx.moveTo(a0e[0], a0e[1]); tctx.lineTo(b1e[0], b1e[1]); tctx.lineTo(b0e[0], b0e[1]);
+        tctx.closePath();
+        tctx.clip();
         tctx.transform(ex, ey, fx, fy, a0[0], a0[1]);
         tctx.transform(cols / imgW, 0, 0, 1 / imgH, -c, 0);
         tctx.drawImage(timg, 0, 0);
@@ -27765,7 +27779,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.18',
+    version: '2.19',
     enter: enter,
     leave: leave,
     getState: function () {
