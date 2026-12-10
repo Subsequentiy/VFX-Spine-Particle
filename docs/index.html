@@ -571,6 +571,15 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; marg
   color: var(--dim);
 }
 
+/* 滑杆 + 数字框那一行（2026-12-10 加，拖尾透明度「固定」用）：
+   滑杆吃掉剩余宽度、数字框固定 78px（和别的输入框同宽，右边缘对齐）。 */
+#pt-right .pt-slider-row { align-items: center; }
+#pt-right .pt-slider-inline {
+  display: flex; align-items: center; gap: 6px;
+  grid-column: 2 / -1; min-width: 0;
+}
+#pt-right .pt-slider-inline .pt-range { flex: 1 1 auto; min-width: 0; }
+#pt-right .pt-slider-inline .pt-num { flex: none; width: 78px; }
 input[type="range"] {
   appearance: none;
   -webkit-appearance: none;
@@ -3047,7 +3056,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.35</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.36</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3184,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.35</span>
+          <span class="version">v2.36</span>
         </div>
       </div>
     </aside>
@@ -13647,7 +13656,10 @@ window.addEventListener('unhandledrejection', function (event) {
               widthCurve/...   宽度曲线 + 范围
               profileMode2     形状曲线模式：fixed（等宽）/ curve（形状曲线）
               widthProfile/... 形状曲线 + 范围（自变量 = 沿拖尾方向的 u，0=尾端 1=首段）
-              opacityMode      透明度：follow（跟随粒子）/ fixed（=1）/ curve（生命周期内）
+              opacityMode      透明度：follow（跟随粒子）/ fixed（用 opacityValue）/ curve（生命周期内）
+              opacityValue     固定模式的不透明度，**0~100**（2026-12-10 按用户要求加）。
+                               100 = 完全不透明；对应 Spine 里槽位颜色的 alpha 255
+                               （导出时按 100 → 1.0 映射）。以前 fixed 写死 =1、没有可调值。
               opacityCurve/... 透明度曲线 + 范围
               colorMode        颜色：fixed（单色）/ curve（沿生命进度取色）
               color / colorKeys
@@ -13705,6 +13717,9 @@ window.addEventListener('unhandledrejection', function (event) {
           widthProfileMin: 0,
           widthProfileMax: 1,
           opacityMode: 'follow',
+          /* 固定模式的不透明度：0~100，默认 100（= 完全不透明）。
+             （2026-12-10 按用户要求加；对应 Spine 里 alpha 255） */
+          opacityValue: 100,
           opacity: 1,
           /* 透明度曲线的纵轴范围（2026-12-08 跟着图 4 的「范围」那一行加） */
           opacityCurveMin: 0,
@@ -16805,6 +16820,17 @@ window.addEventListener('unhandledrejection', function (event) {
     return out;
   }
 
+  /* 拖尾「固定」透明度的取值（2026-12-10 按用户要求加）。
+     模型里存 **0~100**（界面直观），这里换算成渲染用的 0~1。
+     老工程没有这个字段时按 100（=完全不透明），与改动前 `tA = 1` 行为一致。
+     ⚠️ 预览（2D 与 WebGL 两条路径）和导出都必须走这一个函数，
+     否则又会「预览一个样、Spine 另一个样」。 */
+  function trailOpacityFixed(cfg) {
+    var v = Number(cfg && cfg.opacityValue);
+    if (!isFinite(v)) v = 100;
+    return clamp(v / 100, 0, 1);
+  }
+
   function trailGeometry(p, cfg, cols, rows, nodeCount, lifeSF) {
     var hist = p.history;
     /* 至少要有 1 个历史点才谈得上几何。
@@ -17071,7 +17097,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var opMode = String(cfg.opacityMode || 'follow');
     var a;
     if (opMode === 'fixed') {
-      a = 1;                             /* 固定 = 完全不透明，与粒子无关 */
+      /* 固定 = 用「不透明度」那个 0~100 的值（2026-12-10 起可调） */
+      a = trailOpacityFixed(cfg);
     } else if (opMode === 'curve') {
       /* 生命周期内透明度：曲线点存绝对值，按范围归一化回 0~1 */
       a = clamp(lifeValue((s.life || {}).opacity, uAge), 0, 1) * cs.a * ramp;
@@ -17500,7 +17527,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var trailVisible = false;
       if (trailCfg.enabled) {
         var tOp = String(trailCfg.opacityMode || 'follow');
-        if (tOp === 'fixed') trailVisible = true;
+        if (tOp === 'fixed') trailVisible = trailOpacityFixed(trailCfg) > 0.002;
         else if (tOp === 'curve') {
           var tcv = trailCurveValue(trailCfg.opacityCurve, u);
           var tk = (tcv == null) ? 1 : trailCurveNorm(tcv, trailCfg.opacityCurveMin, trailCfg.opacityCurveMax);
@@ -17874,12 +17901,20 @@ window.addEventListener('unhandledrejection', function (event) {
     }
 
     /* 每帧结束：把离屏 GL 画布整张贴到 2D 主画布上 */
-    function composite(ctx) {
+    /* 把 GL 内容层贴回主画布。
+       ⚠️ `op` 必须按混合模式分开传（2026-12-10 修「相加模式不跟背景产生反应」）：
+         · normal → 'source-over'：正常遮挡；
+         · add    → **'lighter'**：与主画布已有内容（网格、底图、更下层的内容）**相加**。
+       为什么不能一律 source-over：相加批次的 alpha 在层内会累加饱和到 1，
+       再以 source-over 贴回就等于把背景**整块替换**掉 —— 看起来相加完全不跟背景反应。
+       分开合成后，加法批次真正落到底层像素上是 `bg + Σ(颜色×透明度)`，
+       与 Spine 直接画在背景上的行为一致。 */
+    function composite(ctx, op) {
       if (!ok || !cv) return false;
       flush();
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalCompositeOperation = (op === 'add') ? 'lighter' : 'source-over';
       ctx.globalAlpha = 1;
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
@@ -17919,7 +17954,12 @@ window.addEventListener('unhandledrejection', function (event) {
      另外：**不做几何收窄**（参考站也没有）——
      GPU 逐三角形独立光栅化，格子自交只会重叠、不会像 Canvas2D 的 nonzero
      那样挖掉一块，所以这里直接用真实半宽，折叠处如实呈现。 */
-  function drawSystemParticlesGL(idx, cx, cy, zoom) {
+  /* 只画「属于指定混合模式」的那部分（2026-12-10 加 `blendFilter`）。
+     为什么要它：相加必须用 `lighter` 合成到主画布才真正与背景相加
+     （见 glLayer.composite 的说明），而 normal 必须用 source-over，
+     两者不能混在同一次合成里 —— 所以调用方按 'normal' / 'add' 各跑一遍。
+     不传 filter 时全画（老行为，供兼容 / 诊断用）。 */
+  function drawSystemParticlesGL(idx, cx, cy, zoom, blendFilter) {
     var s = systems[idx];
     focusSim(idx);
     /* 粒子的混合模式用**系统**外观里的那一档（正常 / 相加） */
@@ -17950,6 +17990,10 @@ window.addEventListener('unhandledrejection', function (event) {
          2D 路径本来就是读 `cfg.texBlend`，两边口径现已一致。 */
       trailBlend = (String(trailCfg.texBlend || '') === 'add') ? 'add' : 'normal';
     }
+    /* 分遍绘制：本遍只处理 `blendFilter` 指定的混合模式（不传则全画） */
+    var wantTrail = !blendFilter || (trailBlend === blendFilter);
+    var wantBody = !blendFilter || (blend === blendFilter);
+    if (!wantTrail && !wantBody) { unfocusSim(); return; }
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
       var u = clamp(p.age / p.life, 0, 1);
@@ -17959,7 +18003,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var trailVisible = false;
       if (trailCfg.enabled) {
         var tOp = String(trailCfg.opacityMode || 'follow');
-        if (tOp === 'fixed') trailVisible = true;
+        if (tOp === 'fixed') trailVisible = trailOpacityFixed(trailCfg) > 0.002;
         else if (tOp === 'curve') {
           var tcv = trailCurveValue(trailCfg.opacityCurve, u);
           var tk = (tcv == null) ? 1 : trailCurveNorm(tcv, trailCfg.opacityCurveMin, trailCfg.opacityCurveMax);
@@ -17974,7 +18018,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var px = cx + wp[0] * zoom;
       var py = cy - wp[1] * zoom;
 
-      if (trailVisible && cols) {
+      if (wantTrail && trailVisible && cols) {
         var geo = trailGeometry(p, trailCfg, cols, rows, trailNodeCount(trailCfg, cols), sf);
         if (geo) {
           var tw = trailWidthAt(p, trailCfg, u, sf);
@@ -17982,7 +18026,7 @@ window.addEventListener('unhandledrejection', function (event) {
             /* 拖尾自己的透明度模式（与 drawTrailRibbon 同口径） */
             var tA;
             var tMode = String(trailCfg.opacityMode || 'follow');
-            if (tMode === 'fixed') tA = 1;
+            if (tMode === 'fixed') tA = trailOpacityFixed(trailCfg);
             else if (tMode === 'curve') {
               var ocv = trailCurveValue(trailCfg.opacityCurve, u);
               var ok2 = (ocv == null) ? null : trailCurveNorm(ocv, trailCfg.opacityCurveMin, trailCfg.opacityCurveMax);
@@ -18078,6 +18122,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var sizeY = p.baseSize * yScale * zoom;
       var dw = sizeX * Math.max(0, sf[0]) * (Number(p.aw) > 0 ? Number(p.aw) : 1);
       var dh = sizeY * Math.max(0, sf[1]) * (Number(p.ah) > 0 ? Number(p.ah) : 1);
+      if (!wantBody) continue;
       if (dw < 0.3 && dh < 0.3) continue;
       var attIm = p.img >= 0 ? s.appearance.images[p.img] : null;
       var pvX = attIm ? clamp(Number(attIm.pivotX) || 0, -1, 1) : 0;
@@ -18149,13 +18194,46 @@ window.addEventListener('unhandledrejection', function (event) {
        以及出问题时能一键对照（2026-12-10 加）。 */
     var useGL = !window.__forceCanvas2D && glLayer.available() && glLayer.begin(W, H);
     if (useGL) glLayer.flush();      /* 先把 2D 已经画好的背景/网格落定 */
-    for (var li = systems.length - 1; li >= 0; li--) {
-      if (!systems[li].visible) continue;
-      if (useGL) drawSystemParticlesGL(li, cx, cy, zoom);
-      else drawSystemParticles(ctx, li, cx, cy, zoom);
+    /* ⚠️ 按混合模式**分两遍画 + 分两种方式合成**（2026-12-10 修
+       「相加模式不跟背景产生反应」）。
+       相加批次的 alpha 在层内累加饱和到 1，若整层一律 source-over 贴回，
+       等于把背景整块替换掉 —— 加法效果落不到背景上。
+       所以：normal 那遍 source-over（正常遮挡），add 那遍 **lighter**（真正相加）。
+       顺序上 normal 先、add 后 —— 加法只加不减、不遮挡，
+       放上层与 Spine 里「槽位顺序」的观感一致。 */
+    var glPasses = [];
+    if (useGL) {
+      /* 先扫一遍场景，看实际用到了哪些混合模式：只有 normal 时不必多跑一遍 */
+      var needAdd = false, needNormal = false;
+      for (var pi = 0; pi < systems.length; pi++) {
+        var ps2 = systems[pi];
+        if (!ps2.visible) continue;
+        var pb = (ps2.appearance.blend === 'normal') ? 'normal' : 'add';
+        var ptc = ps2.modifiers && ps2.modifiers.trail;
+        var ptb = (ptc && ptc.enabled && String(ptc.texBlend || '') === 'add') ? 'add' : 'normal';
+        if (pb === 'add' || ptb === 'add') needAdd = true;
+        if (pb === 'normal' || ptb === 'normal') needNormal = true;
+      }
+      if (needNormal && needAdd) glPasses = ['normal', 'add'];
+      else if (needAdd) glPasses = ['add'];
+      else glPasses = ['normal'];
+      /* 每遍各自重画：begin 会清空层，几何按该遍的模式重新提交 */
+      for (var gp = 0; gp < glPasses.length; gp++) {
+        var passMode = glPasses[gp];
+        glLayer.begin(W, H);
+        for (var lj = systems.length - 1; lj >= 0; lj--) {
+          if (!systems[lj].visible) continue;
+          drawSystemParticlesGL(lj, cx, cy, zoom, passMode);
+        }
+        glLayer.flush();
+        glLayer.composite(ctx, passMode);
+      }
+    } else {
+      for (var li = systems.length - 1; li >= 0; li--) {
+        if (!systems[li].visible) continue;
+        drawSystemParticles(ctx, li, cx, cy, zoom);
+      }
     }
-    /* 把 GL 内容层盖到主画布上（此时主画布上是背景 + 网格） */
-    if (useGL) glLayer.composite(ctx);
 
     /* 发射器图标和原点手柄只画当前系统：它们是「正在编辑的那一个」的手柄，
        每个系统都画一套会糊成一团。系统被隐藏时手柄照画：它是用来摆放特效的，
@@ -18960,6 +19038,26 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
+  /* 滑杆 + 数字框（2026-12-10 按用户要求加，用于「拖尾透明度 → 固定」）。
+     两件控件**共用同一个 `data-path`** —— syncControls 是按 path 遍历所有元素的，
+     于是模型一变两边同时刷新、谁改谁都能推动对方，不需要额外的联动代码。
+     数字框负责精确输入，滑杆负责快速拖动。 */
+  function fSliderNum(label, path, opts) {
+    opts = opts || {};
+    var min = (opts.min != null) ? opts.min : 0;
+    var max = (opts.max != null) ? opts.max : 100;
+    var step = (opts.step != null) ? opts.step : 1;
+    var attrs = ' data-path="' + path + '" data-kind="num" min="' + min + '" max="' + max + '" step="' + step + '"';
+    if (opts.ariaName) attrs += ' aria-label="' + opts.ariaName + '"';
+    return '<div class="pt-field pt-slider-row"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
+      '<span class="pt-label">' + label + '</span>' +
+      '<div class="pt-slider-inline">' +
+        '<input class="pt-range" type="range"' + attrs + ' aria-label="' + (opts.ariaName || label) + '（滑杆）">' +
+        '<input class="pt-num" type="number"' + attrs + '>' +
+      '</div>' +
+      '</div>';
+  }
+
   function fModeRow(label, modePath, minPath, maxPath, opts) {
     opts = opts || {};
     var fixedPath = opts.fixedPath || minPath;
@@ -19093,7 +19191,12 @@ window.addEventListener('unhandledrejection', function (event) {
       fCycle('宽度缩放', 'modifiers.trail.widthScaleMode', [['follow', '跟随'], ['fixed', '固定'], ['curve', '曲线']], W, true) +
       fTrailCurveBox('width', '拖尾宽度', W + ';modifiers.trail.widthScaleMode=curve', 0.1) +
       fCycle('透明度', 'modifiers.trail.opacityMode', [['follow', '跟随'], ['fixed', '固定'], ['curve', '曲线']], W, true) +
-      /* 「固定」不再给输入框：固定就是不透明 1 */
+      /* 「固定」的数值（2026-12-10 按用户要求加）：
+         滑杆 + 数字框，范围 **0~100**，默认 **100**（= 完全不透明，
+         对应 Spine 里槽位颜色的 alpha 255）。只在「固定」模式下显示；
+         以前 fixed 是把 tA 写死 =1、界面上没有可调项，用户只能看到「固定」。 */
+      fSliderNum('不透明度', 'modifiers.trail.opacityValue',
+        { min: 0, max: 100, step: 1, when: W + ';modifiers.trail.opacityMode=fixed', ariaName: '拖尾固定不透明度' }) +
       fTrailCurveBox('opacity', '拖尾透明度', W + ';modifiers.trail.opacityMode=curve', 0.05) +
       /* 颜色（2026-12-08 按用户要求改法）：
          取色器放在**控件列**（和上面的数字框同一列、同宽、右边缘对齐），
@@ -22138,6 +22241,9 @@ window.addEventListener('unhandledrejection', function (event) {
           if (want !== '') el.value = want;
         }
         else el.value = v == null ? '' : String(v);
+        /* 滑杆（type=range）的已填充高亮靠 CSS 变量 `--fill` 画，
+           程序改值必须顺手补一次，否则条上那条进度永远停在 0%（2026-12-10）。 */
+        if (el.type === 'range') fillRange(el);
       }
     );
   }
@@ -22366,6 +22472,17 @@ window.addEventListener('unhandledrejection', function (event) {
     }
 
     pathSet(sys(), path, val);
+
+    /* ⚠️ 把**同一个 path 的其它控件**也刷一遍（2026-12-10 加）。
+       起因：新增的「滑杆 + 数字框」是**两个控件共用一个 path**
+       （见 fSliderNum），而以前改完只更新模型、不同步兄弟控件 ——
+       于是拖滑杆时数字框不动、打数字时滑杆不动，看着像两个独立的参数。
+       只刷这一个 path（不是整块 syncControls），
+       避免把用户正在输入的其他数字框重写掉；
+       syncPath 内部本身就有「activeElement 不回写」的保护。 */
+    if (path && document.querySelectorAll('#particle-view [data-path="' + path + '"]').length > 1) {
+      syncPath(path);
+    }
 
     if (oldBox && lifeRange) rescaleLifeCurves(lifeRange[1], oldBox[0], oldBox[1]);
 
@@ -26513,7 +26630,7 @@ window.addEventListener('unhandledrejection', function (event) {
                   var cv2 = dc[ci2].cv;              /* [r,g,b,a]，a 是 0~255 */
                   var rgb = [cv2[0], cv2[1], cv2[2]];
                   var al = clamp(cv2[3] / 255, 0, 1);   /* 粒子当帧的 alpha */
-                  if (opMode2 === 'fixed') al = 1;
+                  if (opMode2 === 'fixed') al = trailOpacityFixed(tcfg);
                   else if (opMode2 === 'curve') {
                     var ocv2 = trailCurveValue(tcfg.opacityCurve, uAge2);
                     if (ocv2 != null) {
@@ -28479,7 +28596,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.35',
+    version: '2.36',
     enter: enter,
     leave: leave,
     getState: function () {
