@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.14</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.15</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.14</span>
+          <span class="version">v2.15</span>
         </div>
       </div>
     </aside>
@@ -25176,6 +25176,29 @@ window.addEventListener('unhandledrejection', function (event) {
                拖尾本来就从 0 长出来，丢掉最初这一两拍没有视觉损失。 */
             var dxr = pts[colsGot].x - pts[0].x, dyr = pts[colsGot].y - pts[0].y;
             if (Math.sqrt(dxr * dxr + dyr * dyr) < 0.5) continue;
+            /* 宽度≈0 的帧也跳过（2026-12-10 修「带子刚出现先扭一下」）。
+               用户把「宽度缩放」设成曲线 (0,1)→(1,0) 时，宽度是按**生命进度**取的：
+               出生那一拍 uAge=0 → 宽度 0。预览里宽度 0 就是看不见，没问题；
+               但导出会把这一帧当成正常关键帧写下去 —— 此时带子**长度还在变、旋转还在变**
+               （实测文件 29 首帧 rotate 94°，到 1.03s 变 141°），
+               零宽度下发生旋转，Spine 里看起来就是「先扭一下再飞出去」。
+               判据：这一帧整条带子的**最大半宽 < 0.05 单位**（远小于一个像素）时，
+               视为「还看不见」，不产出关键帧 —— 让拖尾从「真的有宽度」那一刻开始。
+               这和上面「长度≈0 跳过」是同一条思路，也让无漩涡/有漩涡两种情况都一致。 */
+            var maxHalf = 0;
+            for (var hh = 0; hh <= colsGot; hh++) {
+              var hv = Math.abs(halfs[hh]);
+              if (hv > maxHalf) maxHalf = hv;
+            }
+            /* 阈值：**满宽的 10%**（且不低于 0.05 单位）。
+               实测（用户录屏逐帧看）：宽度≈0 的那些帧在 Spine 里会渲染成
+               **发丝一样的细线** —— 细线没有形状，可它的 rotate 还在变，
+               看起来就是「先扭一下再飞出去」。预览里宽度 0 是直接看不见，
+               所以两边观感不一致。
+               取满宽的 10% 能把这些「看不见的细线帧」挡掉，
+               而正常有宽度的帧一个都不会丢（固定宽度时阈值恒不生效）。 */
+            var halfFloor = Math.max(0.05, REST_HALF * 0.1);
+            if (!(maxHalf > halfFloor)) continue;
             frames.push({ time: kk.t, x: kk.x, y: kk.y, rot: kk.rot, pts: pts, halfs: halfs });
           }
           if (frames.length < 2) return;
@@ -27718,7 +27741,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.14',
+    version: '2.15',
     enter: enter,
     leave: leave,
     getState: function () {
