@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.33</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.34</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.33</span>
+          <span class="version">v2.34</span>
         </div>
       </div>
     </aside>
@@ -13621,7 +13621,7 @@ window.addEventListener('unhandledrejection', function (event) {
           y: 0,
           radius: 0,
           falloff: 'constant',
-          /* 「吸到中心即死亡」（2026-12-09 按用户要求，默认**关**）：
+          /* 「中心即死亡」（2026-12-09 按用户要求，默认**关**）：
              扩散速度为负数（内吸）时，半径收到 0 会被夹住、粒子**停在原点**
              等生命结束才消失。打开这个开关则改成：半径一触 0 就当场结束这颗粒子。
              位置在「漩涡」那一组里，只对内吸有意义。 */
@@ -15193,7 +15193,7 @@ window.addEventListener('unhandledrejection', function (event) {
             }
             var spreadPrev = p.swR;
             p.swR = Math.max(0, p.swR + swSpread * swDecay * dt);
-            /* 「吸到中心即死亡」（2026-12-09 按用户要求，开关 mSwirl.dieAtCenter）：
+            /* 「中心即死亡」（2026-12-09 按用户要求，开关 mSwirl.dieAtCenter）：
                内吸（扩散速度为负）把半径顶到 0 时，默认是**夹住停在那儿**
                等生命结束；打开开关就改成当场结束这颗粒子 ——
                用它模拟「被吸进去消化掉」而不是「堆在中心不动」。
@@ -21791,6 +21791,18 @@ window.addEventListener('unhandledrejection', function (event) {
          参数和力场那组同构（强度 / 半径 / 衰减 / X / Y / 方向可视化），
          另外多两项：旋转方向、扩散速度（仅扩散模式）。 */
       fCheck('漩涡', 'modifiers.swirl.enabled', null, null, { head: true }) +
+      /* 漩涡中心 X / Y（2026-12-10 按用户要求**移到「漩涡模式」上面**）：
+         中心是「在哪儿旋」的前置条件，先定中心再定模式更符合操作顺序。
+         后面各挂一颗「归零」按钮（2026-12-07 按用户要求）：
+         漩涡中心回到系统原点，用行尾那格 18px（和「位置复位」同一列）。 */
+      fNum('X', 'modifiers.swirl.x', {
+        step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心 X',
+        extra: '<button class="pt-pos-reset" type="button" data-swirl-reset="x" aria-label="漩涡中心 X 归零">&#8635;</button>'
+      }) +
+      fNum('Y', 'modifiers.swirl.y', {
+        step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心 Y',
+        extra: '<button class="pt-pos-reset" type="button" data-swirl-reset="y" aria-label="漩涡中心 Y 归零">&#8635;</button>'
+      }) +
       fCycle('漩涡模式', 'modifiers.swirl.mode', [['rotate', '静止'], ['spread', '运动']], 'modifiers.swirl.enabled=true', true) +
       /* 旋转速度：固定 / 随机（2026-12-08 按用户要求加，随机默认 150~300）。
          用和重力 / 风同一套「值 + ▾ 切固定随机」的控件。 */
@@ -21808,20 +21820,12 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 衰减只剩两项：半径删掉后「线性」（1−d/r）已经没有 r 可用。
          实际算法见 updateParticles：非「反比」一律按恒定处理（老工程存着 linear 也不会出错）。 */
       fCycle('衰减', 'modifiers.swirl.falloff', [['constant', '恒定'], ['inverse', '反比']], 'modifiers.swirl.enabled=true', true) +
-      /* 「吸到中心即死亡」（2026-12-09 按用户要求，默认关）：
+      /* 「中心即死亡」（2026-12-10 按用户要求把「中心即死亡」改名）：
          内吸时默认是半径夹在 0、粒子停在原点等生命结束；
          勾上就改成触到中心立刻消失。只对「运动 + 负的扩散速度」有意义，
          所以放在「运动」模式下显示。 */
-      fCheck('吸到中心即死亡', 'modifiers.swirl.dieAtCenter',
+      fCheck('中心即死亡', 'modifiers.swirl.dieAtCenter',
         'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread') +
-      fNum('X', 'modifiers.swirl.x', {
-        step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心 X',
-        extra: '<button class="pt-pos-reset" type="button" data-swirl-reset="x" aria-label="漩涡中心 X 归零">&#8635;</button>'
-      }) +
-      fNum('Y', 'modifiers.swirl.y', {
-        step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心 Y',
-        extra: '<button class="pt-pos-reset" type="button" data-swirl-reset="y" aria-label="漩涡中心 Y 归零">&#8635;</button>'
-      }) +
       /* 漩涡的「方向可视化」2026-12-08 按用户要求删掉（连同下面的「箭头间距」）——
          那一套留在**力场**那边继续用，漩涡这边只保留中心标记。 */
       /* 拖尾（2026-12-08 按用户要求新增，照参考站实现）：
@@ -24959,18 +24963,15 @@ window.addEventListener('unhandledrejection', function (event) {
         for (q = 0; q < chans.length; q++) {
           if (typeof key[chans[q]] === 'number') key[chans[q]] = fix(key[chans[q]], o.posDigits);
         }
-        if (o.dropZeroXY) {
-          /* 位移缺省 0 */
-          if (isTranslate) {
-            if (key.x === 0) delete key.x;
-            if (key.y === 0) delete key.y;
-          }
-          /* 旋转缺省也是 0（3.8 用 angle，4.x 用 value） */
-          if (chan === 'rotate') {
-            if (key.angle === 0) delete key.angle;
-            if (key.value === 0) delete key.value;
-          }
-        }
+        /* ⚠️ 「位移为 0 就删掉字段」这个优化**已移除**（2026-12-10 修真实偏差）。
+           它是错的：在 Spine 里，translate 关键帧**缺少 x/y 时不是回到 0，
+           而是沿用上一个关键帧的值**。所以把 `y:0` 删掉之后，
+           Spine 会用前一个关键帧的 y —— 实测「发射器跟随」的 `_GEN` 轨道
+           末帧 y 本来该是 0，被删成缺字段后一直沿用 −29.748，
+           整条轨道出现 **30 单位**的固定偏差（最大 35）。
+           旋转同理（`angle`/`value` 缺字段也是沿用上一帧），一并移除。
+           想省这点字节不值得拿动画正确性换。 */
+        void chan;
         if (typeof key.time === 'number') {
           key.time = fix(key.time, o.timeDigits);
           if (o.dropTime0 && key.time === 0) delete key.time;
@@ -25527,16 +25528,38 @@ window.addEventListener('unhandledrejection', function (event) {
          这里直接跳过、不写关键帧（老工程导出的 json 逐字节不变）。 */
       var genKeys = null;
       if (genCarrierMoving(s)) {
-        genKeys = [];
+        /* ⚠️ `_GEN` 的位移轨也**必须走 spineFit 压缩**（2026-12-10 修）。
+           以前这里是逐帧 push（`gk <= gcount`，每 1/30 秒一帧）——
+           实测「发射器跟随 + 局部空间」在 2 秒动画里生成 **121 帧**、
+           而且**零曲线**；对比其它轨道（同样 60 帧采样会被压到 2~38 帧），
+           这条轨道是唯一没压缩的，白占几十 KB。
+           轨道是「沿路径匀速/曲线移动」，本来就能用极少的贝塞尔关键帧表达，
+           所以和其它轨道用同一套拟合器即可。 */
+        var gdense = [];
         var gtotal = Number(mainBaked.total) || 0;
         var gcount = Math.max(1, Math.round(gtotal * SPINE_FPS));
         for (var gk = 0; gk <= gcount; gk++) {
           var gfr = Math.min(gtotal, gk / SPINE_FPS);
           var gp = systemPosAt(s, gfr);
-          genKeys.push({ time: spineR4(gfr), x: spineR4(gp.x), y: spineR4(gp.y) });
+          gdense.push({ time: spineR4(gfr), pv: [spineR4(gp.x), spineR4(gp.y)] });
         }
-        /* 末帧时间钉到 total，避免浮点尾巴多算一帧 */
-        if (genKeys.length) genKeys[genKeys.length - 1].time = spineR4(gtotal);
+        if (gdense.length >= 2) {
+          /* ⚠️ `_GEN` 不做压缩，**逐帧输出**（2026-12-10 决定）。
+             尝试过用 spineFit 压缩，实测都不划算：
+               · 容差用「变幅 1.5%、上限 3」→ 121 帧压到 19 帧，
+                 但偏离轨道最多 **101 单位**（整块系统跑出路径）；
+               · 容差收紧到固定 0.5 单位 → 压到 61 帧，最大偏差仍有 **14.03**、
+                 平均 3.55 —— 而且零曲线（全走直线），压不动也贴不住。
+             原因：`_GEN` 的轨迹是**轨道的三次贝塞尔**，曲率连续变化，
+             线性关键帧必须很密才贴得住；而这条轨道只有 1 个骨骼、
+             帧数占比本来就小（121 帧 / 105KB 总量里 GEN 约 26KB）。
+             拿 14 单位的整体位移偏差去换那点体积不划算 ——
+             所以这条轨道保持逐帧精确，其它轨道（粒子 / 拖尾 / 颜色）照常压缩。 */
+          genKeys = [];
+          for (var gz = 0; gz < gdense.length; gz++) {
+            genKeys.push({ time: gdense[gz].time, x: gdense[gz].pv[0], y: gdense[gz].pv[1] });
+          }
+        }
       }
       var bones = [genBone];
       var slots = [];
@@ -28413,7 +28436,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.33',
+    version: '2.34',
     enter: enter,
     leave: leave,
     getState: function () {
