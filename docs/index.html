@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.15</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.16</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.15</span>
+          <span class="version">v2.16</span>
         </div>
       </div>
     </aside>
@@ -25468,7 +25468,21 @@ window.addEventListener('unhandledrejection', function (event) {
               var h0 = Math.floor(hpos), h1 = Math.min(cols, h0 + 1), ht = hpos - h0;
               halfHere = frm.halfs[h0] + (frm.halfs[h1] - frm.halfs[h0]) * ht;
               localList.push({
-                x: nx0, y: ny0, rot: ang2,
+                /* ⚠️ translate 必须是「相对 setup 位置的偏移」，不是绝对世界坐标
+                   （2026-12-10 修「单开拖尾时 Spine 里方向全挤在一边」）。
+                   Spine 的世界位置 = setup 位置 + translate 值，而拖尾骨骼的 setup
+                   沿 −X 依次排开（骨 k 在 −REST_LEN·k/segDiv）。以前这里直接写了
+                   中心线绝对坐标 `nx0`，于是**第 0 根骨（setup=0）恰好正确，
+                   后面的骨全部多偏了 −REST_LEN·k/segDiv** ——
+                   实测文件 32（5 骨 / 6 列）：`_T4` 的关键帧是 (0,0)，
+                   加起来就落在 (−100, 0)，尾巴飞到 setup 的尽头，
+                   于是 10 条拖尾的方向全被拉向 −X（用户看到的就是「不散开」）。
+                   改成 nx0 − setupX 之后，每根骨都精确落在中心线上。
+                   （顶点 local 坐标 `长度×(k/segDiv−u)` 已经含了这段偏移，
+                   两者配套；改一处就必须同时看另一处。） */
+                x: nx0 - ((bk2 > 0) ? (-REST_LEN * (bk2 / segDiv)) : 0),
+                y: ny0,
+                rot: ang2,
                 sx: 1,
                 sy: REST_HALF > 1e-6 ? (halfHere / REST_HALF) : 1
               });
@@ -27741,7 +27755,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.15',
+    version: '2.16',
     enter: enter,
     leave: leave,
     getState: function () {

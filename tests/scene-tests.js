@@ -139,6 +139,25 @@
       var sc = ab0.scale || [];
       var boneT = tr.length ? (tr[0].time || 0) : null;
 
+      /* 头骨必须贴在粒子骨上、尾骨不能跑掉（2026-12-10 新增判据）。
+         以前 translate 写成绝对坐标而不是「相对 setup 的偏移」，
+         尾巴会被 setup 偏移甩到 −REST_LEN 处（文件 32 实测 (−100,0)）。 */
+      var headGap = null, bandLen = null;
+      try {
+        var wfn = makeWorldFn(j);
+        var wAt = wfn(boneT == null ? 0 : boneT);
+        var pbn = 'Particle System 1_' + idx;
+        if (wAt[pbn] && wAt[ch[0]] && wAt[ch[ch.length - 1]]) {
+          headGap = +Math.hypot(wAt[ch[0]].x - wAt[pbn].x, wAt[ch[0]].y - wAt[pbn].y).toFixed(2);
+          var pts0 = ch.map(function (nm) { return [wAt[nm].x, wAt[nm].y]; });
+          var L0 = 0;
+          for (var q9 = 1; q9 < pts0.length; q9++) {
+            L0 += Math.hypot(pts0[q9][0] - pts0[q9 - 1][0], pts0[q9][1] - pts0[q9 - 1][1]);
+          }
+          bandLen = +L0.toFixed(1);
+        }
+      } catch (e) { /* 保持 null */ }
+
       // 首帧相邻骨骼 rotate 差
       var firstT = boneT == null ? 0 : boneT;
       var rots = ch.map(function (nm) {
@@ -182,6 +201,8 @@
         颜色首帧: colT == null ? null : +colT.toFixed(3),
         首帧相邻旋转差: +maxAdj.toFixed(1),
         首帧scaleY: sc.length ? +((sc[0].y == null ? 1 : sc[0].y)).toFixed(3) : null,
+        头骨距粒子: headGap,
+        首帧带长: bandLen,
         对齐: (attachT != null && boneT != null) ? (Math.abs(attachT - boneT) < 1e-3 ? 'OK' : 'MISMATCH') : '?'
       });
     }
@@ -198,6 +219,10 @@
       if (c.对齐 === 'MISMATCH') fail.push('链' + c.链 + ' 附件/骨骼首帧错位 ' + c.附件挂上 + ' vs ' + c.骨首帧);
       if (c.首帧相邻旋转差 > 90) fail.push('链' + c.链 + ' 首帧相邻旋转差 ' + c.首帧相邻旋转差 + '°');
       if (c.首帧scaleY != null && c.首帧scaleY <= 0.1) fail.push('链' + c.链 + ' 首帧 scaleY=' + c.首帧scaleY + '（发丝帧）');
+      /* 头骨必须贴着粒子：超过 3 单位就说明 translate 的 setup 偏移算错了 */
+      if (c.头骨距粒子 != null && c.头骨距粒子 > 3) {
+        fail.push('链' + c.链 + ' 头骨离粒子 ' + c.头骨距粒子 + '（translate 少减了 setup 偏移）');
+      }
     });
     return fail;
   }
@@ -219,6 +244,49 @@
       旋转交替: audit.rotAltSign,
       链: audit.chains,
       结论: fail.length ? ('失败：' + fail.join('；')) : '通过'
+    };
+  }
+
+  /* 按 **Spine 的真实语义**算骨骼世界位置（2026-12-10 修）。
+     ⚠️ 这是之前所有「几何验收通过」却是误判的原因：
+     Spine 里骨骼的局部位置 = `data.x + translate`（**setup 位置加上关键帧值**），
+     而拖尾骨骼的 setup 沿 −X 排开（骨 k 在 −REST_LEN·k/(bl−1)）。
+     我以前的验收脚本把 translate 直接当世界坐标用，等于假设 setup=0，
+     于是**第 0 根骨碰巧对、后面的骨全部少算了 setup 偏移** ——
+     导出的真 bug（尾巴飞到 −100）在我的验收里被掩盖了。
+     现在这里按「局部 = setup + translate」逐级合成父变换，和 Spine 一致。 */
+  function makeWorldFn(j) {
+    var kf = kfFactory();
+    var an = j.animations[Object.keys(j.animations)[0]];
+    var bones = {};
+    j.bones.forEach(function (b) { bones[b.name] = b; });
+    return function world(t) {
+      var W = {};
+      var done = {};
+      function build(nm) {
+        if (W[nm]) return W[nm];
+        var b = bones[nm];
+        if (!b) { W[nm] = { a: 1, b: 0, c: 0, d: 1, x: 0, y: 0 }; return W[nm]; }
+        var ab = (an.bones || {})[nm] || {};
+        var lx = (b.x || 0) + (kf(ab.translate, t, 'x') || 0);
+        var ly = (b.y || 0) + (kf(ab.translate, t, 'y') || 0);
+        var lr = (b.rotation || 0) + (kf(ab.rotate, t, 'angle') || 0);
+        var sx = (b.scaleX == null ? 1 : b.scaleX) * (kf(ab.scale, t, 'x') == null ? 1 : kf(ab.scale, t, 'x'));
+        var sy = (b.scaleY == null ? 1 : b.scaleY) * (kf(ab.scale, t, 'y') == null ? 1 : kf(ab.scale, t, 'y'));
+        var pw = b.parent ? build(b.parent) : { a: 1, b: 0, c: 0, d: 1, x: 0, y: 0 };
+        var r = lr * Math.PI / 180;
+        var la = Math.cos(r) * sx, lb = -Math.sin(r) * sy;
+        var lc = Math.sin(r) * sx, ld = Math.cos(r) * sy;
+        W[nm] = {
+          a: pw.a * la + pw.b * lc, b: pw.a * lb + pw.b * ld,
+          c: pw.c * la + pw.d * lc, d: pw.c * lb + pw.d * ld,
+          x: pw.a * lx + pw.b * ly + pw.x, y: pw.c * lx + pw.d * ly + pw.y
+        };
+        done[nm] = 1;
+        return W[nm];
+      }
+      Object.keys(bones).forEach(build);
+      return W;
     };
   }
 
@@ -284,11 +352,10 @@
     var ch = order.filter(function (nm) {
       return nm.indexOf('Particle System 1_' + best.i + '_T') === 0;
     }).sort(function (a, b) { return Number(a.split('_T')[1]) - Number(b.split('_T')[1]); });
+    var W = makeWorldFn(j)(Tre);
     var ev = ch.map(function (nm) {
-      var ab = (an.bones || {})[nm] || {};
-      var x = ab.translate ? kf(ab.translate, Tre, 'x') : null;
-      var y = ab.translate ? kf(ab.translate, Tre, 'y') : null;
-      return [x == null ? 0 : x, y == null ? 0 : y];
+      var w = W[nm];
+      return [w ? w.x : 0, w ? w.y : 0];
     });
     var e21 = [];
     for (var c2 = 0; c2 < 21; c2++) {
