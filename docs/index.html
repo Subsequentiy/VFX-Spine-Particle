@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.22</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.23</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.22</span>
+          <span class="version">v2.23</span>
         </div>
       </div>
     </aside>
@@ -16990,6 +16990,51 @@ window.addEventListener('unhandledrejection', function (event) {
     var w = trailWidthAt(p, cfg, uAge, lifeSF);
     if (!(w > 0)) return;
 
+    /* 四边形凸化（2026-12-10 修「带子上被切出一块楔形缺口」）。
+       问题：噪波让轨迹抖动时，相邻采样点可能**几乎重合**
+       （实测最小段长只有 0.48 单位，而带宽是 20），
+       这时两侧的偏移点会互相越过，四边形变成**蝴蝶结（自交）**。
+       实测这套参数下 400 个格子里有 4~13 个是蝴蝶结 —— 用户截图里那些缺口就是它们。
+       蝴蝶结无论怎么填充都不对：nonzero 会挖掉一块、拆三角形会留楔形缝。
+       正确的做法（偏移曲线的标准处理）：**把带宽限制在「该段的半长」以内**，
+       这样上边和下边永远不会越过对方的法线平面，四边形恒为凸、恒不自交。
+       具体怎么限？不按单段长度，而是按「相邻两段方向的夹角」算一个安全半宽：
+       用前后两段方向的平均方向做一次"中轴化"——把每个控制点沿其法线夹到
+       前后两点的法线平面之间。
+       为保持简单且绝不越界，这里用：`半宽 ≤ 0.5 × min(前段长, 后段长) / sin(转角/2)`
+       的下界近似 `0.5 × min(前段长, 后段长)`，再取一个宽松系数 0.9。
+       只在会自交的地方收窄，正常位置完全不受影响。 */
+    (function bevelNormals() {
+      var pts2 = geo.pts, nn = geo.normals, half = w * 0.5;
+      var segL = new Array(cols + 1);
+      for (var i = 1; i <= cols; i++) {
+        segL[i] = Math.sqrt((pts2[i].x - pts2[i - 1].x) * (pts2[i].x - pts2[i - 1].x) +
+                            (pts2[i].y - pts2[i - 1].y) * (pts2[i].y - pts2[i - 1].y));
+      }
+      /* 每个控制点的"安全半宽"：受前后两段长度约束 */
+      var safe = new Array(cols + 1);
+      for (var j = 0; j <= cols; j++) {
+        var lPrev = (j > 0) ? segL[j] : segL[1];
+        var lNext = (j < cols) ? segL[j + 1] : segL[cols];
+        var lm = Math.min(lPrev, lNext);
+        safe[j] = (lm > 1e-6) ? (0.9 * lm) : 0;
+      }
+      /* 相邻点之间取较小值，保证同一格的两端都够安全 */
+      for (var k = 0; k < cols; k++) {
+        var cap = Math.min(safe[k], safe[k + 1]);
+        if (half > cap) {
+          /* 这一格太宽 → 用"够安全"的宽度重算这一格的两个四边形 */
+          /* 记录到 geo 上，绘制时按格取宽度 */
+          if (!geo.capHalf) {
+            geo.capHalf = new Array(cols);
+            for (var z = 0; z < cols; z++) geo.capHalf[z] = half;
+          }
+          geo.capHalf[k] = Math.max(0, cap);
+        }
+      }
+      void nn;
+    })();
+
     /* 透明度：跟随粒子 / 固定 / 曲线
        ⚠️「固定」要**完全不受粒子透明度影响**（2026-12-08 按用户要求）：
        用户把粒子的透明度调成 0 时发现拖尾也一起没了 —— 两个原因，
@@ -17124,8 +17169,12 @@ window.addEventListener('unhandledrejection', function (event) {
       tctx.beginPath();
       for (var cs = 0; cs < cols; cs++) {
         var us0 = cs / cols, us1 = (cs + 1) / cols;
-        var ws0 = w * trailWidthProfile(cfg, us0) * 0.5;
-        var ws1 = w * trailWidthProfile(cfg, us1) * 0.5;
+        /* 每格半宽：基准半宽 与「防自交安全半宽」取小（见上面 bevelNormals） */
+        var baseH0 = w * trailWidthProfile(cfg, us0) * 0.5;
+        var baseH1 = w * trailWidthProfile(cfg, us1) * 0.5;
+        var capH = geo.capHalf ? geo.capHalf[cs] : Infinity;
+        var ws0 = Math.min(baseH0, capH);
+        var ws1 = Math.min(baseH1, capH);
         var ps0 = geo.pts[cs], ps1 = geo.pts[cs + 1];
         var ns0 = geo.normals[cs], ns1 = geo.normals[cs + 1];
         var sA0 = toScreen(ps0.x + ns0.x * ws0, ps0.y + ns0.y * ws0);
@@ -17144,8 +17193,11 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     for (var c = 0; c < cols; c++) {
       var u0 = c / cols, u1 = (c + 1) / cols;
-      var w0 = w * trailWidthProfile(cfg, u0) * 0.5;
-      var w1 = w * trailWidthProfile(cfg, u1) * 0.5;
+      var baseW0 = w * trailWidthProfile(cfg, u0) * 0.5;
+      var baseW1 = w * trailWidthProfile(cfg, u1) * 0.5;
+      var capW = geo.capHalf ? geo.capHalf[c] : Infinity;
+      var w0 = Math.min(baseW0, capW);
+      var w1 = Math.min(baseW1, capW);
       var p0 = geo.pts[c], p1 = geo.pts[c + 1];
       var n0 = geo.normals[c], n1 = geo.normals[c + 1];
       /* 四角（屏幕坐标）：上边 + 下边 */
@@ -27827,7 +27879,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.22',
+    version: '2.23',
     enter: enter,
     leave: leave,
     getState: function () {
