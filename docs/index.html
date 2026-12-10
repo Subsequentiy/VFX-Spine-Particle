@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.32</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.33</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.32</span>
+          <span class="version">v2.33</span>
         </div>
       </div>
     </aside>
@@ -17124,7 +17124,7 @@ window.addEventListener('unhandledrejection', function (event) {
        （UI 只提供 0/90/180/270，预旋转与「转贴图」完全等价，也没有重采样误差）。 */
     var timg = null, imgW = 1, imgH = 1;
     if (cfg.texUrl && cfg.texOn !== false) {
-      timg = trailTexRotated(cfg.texUrl, cfg.texRotation);
+      timg = trailTexRotated(cfg.texUrl, cfg.texRotation, col);
       if (timg) { imgW = timg.width || 1; imgH = timg.height || 1; }
     }
 
@@ -17329,10 +17329,16 @@ window.addEventListener('unhandledrejection', function (event) {
      结果按 url + 角度缓存 —— 每帧重建一张 canvas 会把预览拖垮。
      图还没解码好时返回 null 且**不缓存**，等解码完下一次调用再生成。 */
   var trailTexRotCache = Object.create(null);
-  function trailTexRotated(url, deg) {
+  /* 拖尾贴图：按 90° 倍数**预旋转**，并按需**着色**。
+     着色参数（2026-12-10 加）：`tint` 为 '#rrggbb' 时把贴图整体乘上该颜色，
+     与 Spine 的「槽位色 × 贴图」语义一致 —— 这样 2D 回退路径也能改颜色生效。
+     着色结果同样进缓存（键里带颜色），避免每帧重建画布。
+     传 null / '#ffffff' 时不着色（保持原始像素，省一次绘制）。 */
+  function trailTexRotated(url, deg, tint) {
     if (!url) return null;
     var d = (((Math.round((Number(deg) || 0) / 90) * 90) % 360) + 360) % 360;
-    var key = url + '|' + d;
+    var wantTint = (typeof tint === 'string' && tint && tint.toLowerCase() !== '#ffffff');
+    var key = url + '|' + d + (wantTint ? '|' + tint.toLowerCase() : '');
     var hit = trailTexRotCache[key];
     if (hit) return hit;
     var img = trailTexImage(url);
@@ -17340,8 +17346,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var iw = img.naturalWidth || img.width || 0;
     var ih = img.naturalHeight || img.height || 0;
     if (!iw || !ih) return null;
-    if (d === 0) {
-      /* 0° 不用另建画布，直接用原图 —— 少一次 drawImage 开销 */
+    if (d === 0 && !wantTint) {
+      /* 0° 且不着色：直接用原图 —— 少一次 drawImage 开销 */
       trailTexRotCache[key] = img;
       return img;
     }
@@ -17351,8 +17357,20 @@ window.addEventListener('unhandledrejection', function (event) {
     cv.height = swap ? iw : ih;
     var g = cv.getContext('2d');
     g.translate(cv.width / 2, cv.height / 2);
-    g.rotate(d * Math.PI / 180);
+    if (d) g.rotate(d * Math.PI / 180);
     g.drawImage(img, -iw / 2, -ih / 2);
+    if (wantTint) {
+      /* 用 multiply 把颜色乘上去：只压暗、不改变 alpha 形状 */
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.globalCompositeOperation = 'multiply';
+      g.fillStyle = tint;
+      g.fillRect(0, 0, cv.width, cv.height);
+      /* multiply 会把透明区域的 RGB 也乘上（透明处本来就是 0，不受影响），
+         但会在**半透明边缘**留下颜色痕迹 —— 用 destination-in 把 alpha 形状复原 */
+      g.globalCompositeOperation = 'destination-in';
+      g.drawImage(img, cv.width / 2 - iw / 2, cv.height / 2 - ih / 2,
+        iw, ih, 0, 0, cv.width, cv.height);
+    }
     trailTexRotCache[key] = cv;
     return cv;
   }
@@ -17861,6 +17879,7 @@ window.addEventListener('unhandledrejection', function (event) {
   function drawSystemParticlesGL(idx, cx, cy, zoom) {
     var s = systems[idx];
     focusSim(idx);
+    /* 粒子的混合模式用**系统**外观里的那一档（正常 / 相加） */
     var blend = (s.appearance.blend === 'normal') ? 'normal' : 'add';
     var life = s.life || {};
     var parts = sim.particles;
@@ -17871,15 +17890,22 @@ window.addEventListener('unhandledrejection', function (event) {
     var cols = trailCfg.enabled ? Math.max(1, Math.min(64, Math.round(Number(trailCfg.cols) || 5))) : 0;
     var rows = trailCfg.enabled ? Math.max(1, Math.min(16, Math.round(Number(trailCfg.rows) || 2))) : 0;
     var trailSpri = null;
+    var trailBlend = 'normal';
     if (cols) {
       /* ⚠️ 必须同时看 **texOn**（2026-12-10 修「关掉拖尾贴图后贴图仍然生效」）。
          这里原来只判断 `trailCfg.texUrl` —— 贴图文件还挂在配置里，
          于是关掉「拖尾贴图」开关后预览继续用贴图，开关形同虚设。
          2D 路径的判断是 `cfg.texUrl && cfg.texOn !== false`，两边必须一致。
-         贴图缺失/未解码时返回 null → 下面退回纯色（uUseTex=0）。 */
-      if (trailCfg.texUrl && trailCfg.texOn !== false) {
-        trailSpri = trailTexRotated(trailCfg.texUrl, trailCfg.texRotation);
-      }
+         贴图缺失/未解码时返回 null → 下面退回纯色（uUseTex=0）。
+         ⚠️ 贴图**不在这里取**：它要按每颗粒子的颜色着色（见下面的 tint），
+         所以放到循环内、颜色算出来之后再取。 */
+      /* ⚠️ 拖尾的混合模式用**拖尾自己的** `texBlend`，不能用系统那一档
+         （2026-12-10 修「贴图模式切到相加后预览没变化」）。
+         以前 GL 路径整条拖尾都用 `blend`（= 系统的外观混合），
+         于是拖尾的「贴图模式」在预览里完全失效 ——
+         而导出到 Spine 是写进槽位 `blend` 的，所以那边生效、预览不生效。
+         2D 路径本来就是读 `cfg.texBlend`，两边口径现已一致。 */
+      trailBlend = (String(trailCfg.texBlend || '') === 'add') ? 'add' : 'normal';
     }
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
@@ -17939,6 +17965,12 @@ window.addEventListener('unhandledrejection', function (event) {
                 if (tA <= 0.002) tA = 0;
               }
               if (tA > 0) {
+              /* 按该粒子的颜色取（着色后的）贴图 —— 颜色随生命/曲线变化时
+                 每颗粒子拿到的贴图可能不同，但都进缓存（键含颜色），
+                 颜色量化后命中率高，不会每帧新建画布。 */
+              trailSpri = (trailCfg.texUrl && trailCfg.texOn !== false)
+                ? trailTexRotated(trailCfg.texUrl, trailCfg.texRotation, tCol)
+                : null;
               var rgb = parseHex(tCol);
               var ilist = [];
               for (var rr = 0; rr < rows; rr++) {
@@ -17980,20 +18012,17 @@ window.addEventListener('unhandledrejection', function (event) {
                   }
                 }
               }
-              /* ⚠️ 有贴图时**顶点色给白色**，不要乘固定色
-                 （2026-12-10 修「加了拖尾贴图画面不变化」）。
-                 原因：2D 路径的贴图分支是 `clip + drawImage(timg)`，
-                 **不把 col 乘进去**；而 GL 的片元是 `vCol * texture`，
-                 两者口径不同 —— 固定色一旦不是白色（比如绿色），
-                 相乘会把贴图乘成黑色，看起来就像「贴图没生效」。
-                 所以这里与 2D 对齐：有贴图 → 顶点色白色（只保留 alpha）；
-                 没贴图（纯色）→ 才用真正的拖尾颜色。
-                 （参考站与 Spine 都是「槽位色 × 贴图」，属于另一种语义；
-                  本工具历史行为是贴图不着色，为不改变现有观感，保持与 2D 一致。） */
-              var vcol = trailSpri
-                ? [1, 1, 1, tA]
-                : [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, tA];
-              glLayer.mesh(trailSpri, vlist, ilist, vcol, blend);
+              /* 颜色：**把颜色烤进贴图**，顶点色只带透明度
+                 （2026-12-10 修「拖尾颜色改了画面没变化，但 Spine 里变了」）。
+                 理由：Spine 的语义是「槽位色 × 贴图」。要让预览与导出完全同构，
+                 最简单可靠的写法是**先按颜色生成一张着色的贴图**（见
+                 trailTexRotated 的 tint 参数），然后顶点色只负责透明度 ——
+                 这样 GL 路径与 2D 路径走的是同一张图，不会出现
+                 「一边乘一次、另一边乘两次」的偏差。
+                 没贴图（纯色）时顶点色当然就用真实颜色。 */
+              var vcol = trailSpri ? [1, 1, 1, tA]
+                                   : [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, tA];
+              glLayer.mesh(trailSpri, vlist, ilist, vcol, trailBlend);
               }          /* if (tA > 0) */
             }            /* if (tA > 0.002) */
           }              /* if (tw > 0) */
@@ -28384,7 +28413,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.32',
+    version: '2.33',
     enter: enter,
     leave: leave,
     getState: function () {
