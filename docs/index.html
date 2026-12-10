@@ -572,14 +572,18 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; marg
 }
 
 /* 滑杆 + 数字框那一行（2026-12-10 加，拖尾透明度「固定」用）：
-   滑杆吃掉剩余宽度、数字框固定 78px（和别的输入框同宽，右边缘对齐）。 */
-#pt-right .pt-slider-row { align-items: center; }
-#pt-right .pt-slider-inline {
-  display: flex; align-items: center; gap: 6px;
-  grid-column: 2 / -1; min-width: 0;
+   ⚠️ 必须复用 `.pt-val-field` 的**三列网格**（标签 / 控件列 / 18px 行尾），
+   不能自己写 `grid-column: 2 / -1` —— 那会把行尾那 18px 也吃进去，
+   数字框右边缘比别的输入框**多出 24px**（实测 1867 vs 1843，用户截图圈的就是它）。
+   现在：滑杆放进**标签列**（吃掉标签右边的空白），数字框放进**控件列**，
+   于是右边缘和右边所有输入框落在同一条线上。 */
+#pt-right .pt-field.pt-slider-row { align-items: center; }
+#pt-right .pt-field.pt-slider-row > .pt-slider-lead {
+  grid-column: 1; display: flex; align-items: center; gap: 6px; min-width: 0;
 }
-#pt-right .pt-slider-inline .pt-range { flex: 1 1 auto; min-width: 0; }
-#pt-right .pt-slider-inline .pt-num { flex: none; width: 78px; }
+#pt-right .pt-field.pt-slider-row > .pt-slider-lead > .pt-label { flex: none; }
+#pt-right .pt-field.pt-slider-row > .pt-slider-lead > .pt-range { flex: 1 1 auto; min-width: 0; }
+#pt-right .pt-field.pt-slider-row > .pt-num { grid-column: 2; width: 100%; }
 input[type="range"] {
   appearance: none;
   -webkit-appearance: none;
@@ -2497,14 +2501,17 @@ body.particle-active .sidebar { display: none !important; }
 }
 #pt-right .pt-field.pt-trail-rot-row > .pt-label { flex: none; margin-right: auto; }
 #pt-right .pt-field.pt-trail-rot-row > .pt-inline { flex: none; width: 78px; margin-right: 0; }
-/* 第 3 行：清除贴图单独一行、**右对齐**。
-   要和上面「值格 + ▾」那一组的**右边缘**对齐 —— ▾ 占 18px，
-   所以这里留一个 18px 的右边距（不然后边缘停在值格位置，比 ▾ 右边缘还靠右 18px）。 */
+/* 第 3 行：清除贴图单独一行、**和上面输入框同宽同右边缘**（2026-12-10 按用户要求）。
+   原来写的是 `width: auto; padding: 0 8px` —— 按钮宽度跟着文字走（实测 60px），
+   比右边的 78px 输入框窄一圈，右边缘也要靠右边距去凑。
+   现在复用 `.pt-val-field` 的三列网格，按钮放进**控件列**，
+   宽度与右边缘就自动和上面的数值框完全一致。 */
 #pt-right .pt-field.pt-trail-clear-row {
-  display: flex; justify-content: flex-end; padding: 0 23px 0 0;
+  display: grid; padding: 0;
+  grid-template-columns: minmax(0, 1fr) calc((100% - 82px - 12px - 18px - 5px) / 2) 18px;
 }
 #pt-right .pt-field.pt-trail-clear-row > .pt-field-clear {
-  flex: none; width: auto; padding: 0 8px; height: 25px;
+  grid-column: 2; width: 100%; padding: 0 8px; height: 25px;
   box-sizing: border-box; white-space: nowrap;
 }
 .pt-trail-rot {
@@ -3056,7 +3063,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.36</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.37</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3184,7 +3191,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.36</span>
+          <span class="version">v2.37</span>
         </div>
       </div>
     </aside>
@@ -19041,20 +19048,25 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 滑杆 + 数字框（2026-12-10 按用户要求加，用于「拖尾透明度 → 固定」）。
      两件控件**共用同一个 `data-path`** —— syncControls 是按 path 遍历所有元素的，
      于是模型一变两边同时刷新、谁改谁都能推动对方，不需要额外的联动代码。
-     数字框负责精确输入，滑杆负责快速拖动。 */
+     数字框负责精确输入，滑杆负责快速拖动。
+
+     ⚠️ 结构必须用 `.pt-val-field`（标签 / 控件列 / 18px 行尾 三列），
+     并把滑杆直接放进**标签列**、数字框放进**控件列**：
+     这样数字框的宽度与右边缘自动和右边所有输入框一致（同一个列宽算式）。
+     反过来把两者塞进同一个 `<div>` 再吃掉 2/-1 列，数字框会宽出 24px。 */
   function fSliderNum(label, path, opts) {
     opts = opts || {};
     var min = (opts.min != null) ? opts.min : 0;
     var max = (opts.max != null) ? opts.max : 100;
     var step = (opts.step != null) ? opts.step : 1;
     var attrs = ' data-path="' + path + '" data-kind="num" min="' + min + '" max="' + max + '" step="' + step + '"';
-    if (opts.ariaName) attrs += ' aria-label="' + opts.ariaName + '"';
-    return '<div class="pt-field pt-slider-row"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
-      '<span class="pt-label">' + label + '</span>' +
-      '<div class="pt-slider-inline">' +
-        '<input class="pt-range" type="range"' + attrs + ' aria-label="' + (opts.ariaName || label) + '（滑杆）">' +
-        '<input class="pt-num" type="number"' + attrs + '>' +
-      '</div>' +
+    var aria = opts.ariaName || label;
+    return '<div class="pt-field pt-val-field pt-slider-row"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
+      '<span class="pt-slider-lead">' +
+        '<span class="pt-label">' + label + '</span>' +
+        '<input class="pt-range" type="range"' + attrs + ' aria-label="' + aria + '（滑杆）">' +
+      '</span>' +
+      '<input class="pt-num" type="number"' + attrs + ' aria-label="' + aria + '">' +
       '</div>';
   }
 
@@ -28596,7 +28608,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.36',
+    version: '2.37',
     enter: enter,
     leave: leave,
     getState: function () {
