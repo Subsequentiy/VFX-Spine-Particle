@@ -3111,7 +3111,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.45</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.46</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3239,7 +3239,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.45</span>
+          <span class="version">v2.46</span>
         </div>
       </div>
     </aside>
@@ -13387,7 +13387,7 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 力场：最多几个（2026-12-10 按用户要求「最多 3 个，可以增加删除」） */
   var MAX_FORCES = 3;
 
-  /* 力场「吸附到原点 / 原点死亡」判定「已经贴到中心」的距离阈值（世界单位）。
+  /* 力场「吸附到中心 / 中心即死亡」判定「已经贴到中心」的距离阈值（世界单位）。
      取 6 的依据：力场强度上限（默认 1000）下每帧位移约 `强度 × dt` = 1000/120 ≈ 8.3，
      下一帧就可能直接跨过中心 —— 阈值太小（如 0.5）永远判不到，
      太大又会在离中心还很远时就把粒子吸住/吃掉。6 是个稳定的「贴上了」的判据。 */
@@ -13409,11 +13409,11 @@ window.addEventListener('unhandledrejection', function (event) {
       strengthMin: 600,
       strengthMax: 1400,
       falloff: 'linear',
-      /* 「吸附到原点」（2026-12-10 按用户要求加，只在吸力模式显示）：
+      /* 「吸附到中心」（2026-12-10 按用户要求加，只在吸力模式显示）：
          打开后粒子不会带着满速冲过中心再被拉回，而是**平滑收拢并停在中心**。
          实现见 updateParticles 里力场段的吸附分支。 */
       snapToCenter: false,
-      /* 「原点死亡」（2026-12-10 按用户要求加，只在吸力模式显示）：
+      /* 「中心即死亡」（2026-12-10 按用户要求加，只在吸力模式显示）：
          粒子被吸到中心（距离 ≤ snapDist）时**立即结束生命**，
          像被黑洞吃掉一样消失，而不是停在中心等寿命结束。 */
       dieAtCenter: false
@@ -15193,7 +15193,7 @@ window.addEventListener('unhandledrejection', function (event) {
         if (p.fvy === undefined) p.fvy = 0;
         var fdx = fx - p.x, fdy = fy - p.y;
         var fdist = Math.sqrt(fdx * fdx + fdy * fdy);
-        /* 「吸附到原点 / 原点死亡」只对**吸力**有意义（2026-12-10 按用户要求加）。
+        /* 「吸附到中心 / 中心即死亡」只对**吸力**有意义（2026-12-10 按用户要求加）。
            `snapDist` 是判「已经到中心」的距离阈值：
              · 取 0.5 那种极小值没有意义 —— 粒子带着速度每次都会跨过去；
              · 也不能太大，否则还没靠近就被吃掉/吸住。
@@ -15213,16 +15213,28 @@ window.addEventListener('unhandledrejection', function (event) {
         p[snapKey] = fdist;
         var crossed = (wantSnap && prevD != null && fdist > prevD);
         if (wantSnap && (mForce.snapToCenter || mForce.dieAtCenter)) {
-          if (crossed || fdist <= FORCE_SNAP_DIST) {
+          /* 「到中心了」的**动态阈值**（2026-12-10 第三版，用户反馈「没有全部聚到中心」）：
+             只靠 `crossed`（越过中心）是不够的 —— 粒子被吸到中心附近后速度降到很低，
+             每帧位移小于距离时**永远不越过**，于是停在旁边不吸附，
+             看起来就是「只有一部分粒子被吸进去」。
+             所以再加一条「已经进入一帧能跨过的范围就算到了」：
+             阈值取 `max(6, 本帧位移 × 1.5)` ——
+               · 高速冲过来：位移大 → 阈值大 → 在中心附近就被接住；
+               · 低速慢慢靠近：位移小 → 阈值退回 6 个世界单位 → 逐步逼近后必然进入。 */
+          var fvlen = Math.sqrt((Number(p.fvx) || 0) * (Number(p.fvx) || 0)
+                              + (Number(p.fvy) || 0) * (Number(p.fvy) || 0));
+          var reachDist = Math.max(FORCE_SNAP_DIST, fvlen * dt * 1.5);
+          if (crossed || fdist <= reachDist) {
             if (mForce.dieAtCenter) {
-              /* 原点死亡：当场结束这颗粒子 —— 和漩涡的「中心即死亡」同一套写法。
+              /* 中心即死亡：当场结束这颗粒子 —— 和漩涡的「中心即死亡」同一套写法。
                  ⚠️ 外层循环是 `for (i = parts.length-1; i >= 0; i--)` 倒着走的，
                  splice 之后**不需要**再 i--（第一版多减了一次，会跳过一颗粒子）。 */
               parts.splice(i, 1);
               continue;
             }
             if (mForce.snapToCenter) {
-              /* 吸附到原点：贴到中心 + 速度全部归零，于是不会再满速冲过中心来回振荡。
+              /* 吸附到中心：贴到中心 + 速度全部归零，于是不会再满速冲过中心来回振荡。
+                 多颗粒子最终都会落到同一点上（力场中心）。
                  ⚠️ 漩涡开启时不能直接写 p.x（位置由极坐标接管），改累加 swOx / swOy。 */
               if (mSwirl && mSwirl.enabled) {
                 p.swOx = (Number(p.swOx) || 0) + (fx - p.x);
@@ -22223,14 +22235,6 @@ window.addEventListener('unhandledrejection', function (event) {
         when: 'modifiers.forcesOn=true', ariaName: '力场强度'
       }) +
       fCycle('模式', 'modifiers.forces.<SEL>.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.forcesOn=true', true) +
-      /* 吸力的两个新开关（2026-12-10 按用户要求加，**只在吸力模式显示**）：
-           · 吸附到原点：粒子贴到中心就停住、速度归零，不再满速冲过中心来回振荡；
-           · 原点死亡：粒子到达中心就当场消失（像被黑洞吃掉）。
-         两者可以同时勾 —— 死亡优先（到了就直接消失，不会再停在中心）。 */
-      fCheck('吸附到原点', 'modifiers.forces.<SEL>.snapToCenter',
-        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract') +
-      fCheck('原点死亡', 'modifiers.forces.<SEL>.dieAtCenter',
-        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract') +
       /* 「方向可视化 / 箭头间距」已于 2026-12-10 按用户要求**删除**（用户给的图 2 就是那两行）。
          画布上的受力箭头一起不再画（见 drawForceGizmo 里那句已去掉的 drawFieldArrows 调用），
          `showArrows` / `arrowDensity` 字段只为读老工程保留，不再生效。 */
@@ -22238,6 +22242,17 @@ window.addEventListener('unhandledrejection', function (event) {
          参考站那边也是 radius=0 表示无限。 */
       fNum('半径', 'modifiers.forces.<SEL>.radius', { step: 10, min: 0, when: 'modifiers.forcesOn=true', ariaName: '力场半径' }) +
       fCycle('衰减', 'modifiers.forces.<SEL>.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.forcesOn=true', true) +
+      /* 吸力的两个开关（2026-12-10 按用户要求加，**只在吸力模式显示**）：
+         · 吸附到中心：粒子最终都落到力场中心这一点上（贴住 + 速度归零），
+           不再满速冲过中心来回振荡；
+         · 中心即死亡：粒子到达中心就当场消失（像被黑洞吃掉）。
+         两者可以同时勾 —— 死亡优先（到了就直接消失，不会再停在中心）。
+         位置按用户要求放在**衰减下面**（2026-12-10 调整），
+         命名也统一成「中心」（力场中心是 x/y 指定的那一点，不一定是系统原点）。 */
+      fCheck('吸附到中心', 'modifiers.forces.<SEL>.snapToCenter',
+        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract') +
+      fCheck('中心即死亡', 'modifiers.forces.<SEL>.dieAtCenter',
+        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract') +
       /* 漩涡（2026-12-08 按用户要求拆成**独立影响器**，不再挤在力场的「模式」里）：
          绕一个中心旋转位移，两种模式 —— 原地旋转 / 一边扩散一边旋转。
          参数和力场那组同构（强度 / 半径 / 衰减 / X / Y / 方向可视化），
@@ -29148,7 +29163,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.45',
+    version: '2.46',
     enter: enter,
     leave: leave,
     getState: function () {
