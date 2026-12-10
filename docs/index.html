@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.24</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.25</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.24</span>
+          <span class="version">v2.25</span>
         </div>
       </div>
     </aside>
@@ -17527,6 +17527,441 @@ window.addEventListener('unhandledrejection', function (event) {
     unfocusSim();
   }
 
+  /* ==================================================================
+     WebGL 内容层（2026-12-10，按用户要求「完全照参考站的形式」）
+     ------------------------------------------------------------------
+     参考站的结构（particle-renderer-webgl.js，实测确认）：
+       · 主画布 = **WebGL**：背景图案 / 背景图层 / 粒子本体 / 拖尾 / 轨道 /
+         注释 —— 所有「内容」都在这一层，粒子和拖尾在**同一个管线里按顺序提交**，
+         所以前后关系天然正确；
+       · bgCanvas（2D）：只 clearRect；
+       · debugCanvas（2D）：发射器 / 碰撞体 / 力场 / 原点 / 控制轴 —— 编辑手柄。
+     这里照搬同一结构：
+       主画布 #pt-canvas 仍是 2D（不动 DOM，风险最小），但**所有内容**先画到
+       一张同尺寸的离屏 WebGL 画布，再整张 drawImage 盖到主画布上；
+       然后 2D 手柄画在最上面。
+       为什么不用「主画布直接换 WebGL」：那要把网格 / 手柄 / 录制 / 贴图预览
+       全部重写成 GL，改动面大很多，而收益是 0 —— 参考站的手柄也还是 2D。
+       离屏层的合成顺序 = 参考站的绘制顺序，最终画面等价。
+     ------------------------------------------------------------------ */
+  var glLayer = (function () {
+    var cv = null, gl = null, prog = null, ok = false, tried = false;
+    var loc = {};
+    var vbo = null, ibo = null;
+    var CAP_V = 65536, CAP_I = 98304;      /* 每批顶点/索引上限（约 21845 个四边形）*/
+    var vArr = null, iArr = null, vCount = 0, iCount = 0;
+    var texCache = Object.create(null);    /* src -> WebGLTexture */
+    var curTex = null, curBlend = null;
+    var W = 1, H = 1;
+
+    var VS = [
+      'attribute vec2 aPos;',
+      'attribute vec2 aUV;',
+      'attribute vec4 aCol;',
+      'uniform vec2 uRes;',
+      'varying vec2 vUV;',
+      'varying vec4 vCol;',
+      'void main() {',
+      '  vec2 p = aPos / uRes * 2.0 - 1.0;',
+      '  gl_Position = vec4(p.x, -p.y, 0.0, 1.0);',
+      '  vUV = aUV;',
+      '  vCol = aCol;',
+      '}'
+    ].join('\n');
+
+    /* 参考站的着色器同样是「纹理 × 顶点色」；顶点色里已经乘好了
+       粒子颜色 / 透明度 / 生命期暗化，所以片元只要相乘即可。
+       非预乘 alpha：与 Canvas2D 的 source-over 结果一致。 */
+    var FS = [
+      'precision mediump float;',
+      'uniform sampler2D uTex;',
+      'uniform float uUseTex;',
+      'varying vec2 vUV;',
+      'varying vec4 vCol;',
+      'void main() {',
+      '  vec4 t = (uUseTex > 0.5) ? texture2D(uTex, vUV) : vec4(1.0, 1.0, 1.0, 1.0);',
+      '  gl_FragColor = vec4(vCol.rgb * t.rgb, vCol.a * t.a);',
+      '}'
+    ].join('\n');
+
+    function compile(type, src) {
+      var sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        var log = gl.getShaderInfoLog(sh);
+        gl.deleteShader(sh);
+        throw new Error('shader: ' + log);
+      }
+      return sh;
+    }
+
+    function init() {
+      if (tried) return ok;
+      tried = true;
+      try {
+        cv = document.createElement('canvas');
+        var opts = { alpha: true, premultipliedAlpha: false, antialias: true, depth: false, stencil: false, preserveDrawingBuffer: false };
+        gl = cv.getContext('webgl', opts) || cv.getContext('experimental-webgl', opts);
+        if (!gl) return false;
+        prog = gl.createProgram();
+        gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+        gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+          prog = null;
+          return false;
+        }
+        gl.useProgram(prog);
+        loc.aPos = gl.getAttribLocation(prog, 'aPos');
+        loc.aUV = gl.getAttribLocation(prog, 'aUV');
+        loc.aCol = gl.getAttribLocation(prog, 'aCol');
+        loc.uRes = gl.getUniformLocation(prog, 'uRes');
+        loc.uTex = gl.getUniformLocation(prog, 'uTex');
+        loc.uUseTex = gl.getUniformLocation(prog, 'uUseTex');
+        vbo = gl.createBuffer();
+        ibo = gl.createBuffer();
+        vArr = new Float32Array(CAP_V * 8);   /* x,y,u,v,r,g,b,a */
+        iArr = new Uint16Array(CAP_I);
+        ok = true;
+        return true;
+      } catch (e) {
+        ok = false;
+        return false;
+      }
+    }
+
+    /* 每帧开始：设尺寸、清屏、复位批次 */
+    function begin(w, h) {
+      if (!init()) return false;
+      /* GL 画布尺寸跟随目标画布：预览（主画布 1549×1754）和录制（512×512）
+         尺寸不同，来回切换会让 canvas.width 反复重分配。
+         这本身是合法的（WebGL 会重建后台缓冲），但要保证每次 begin 都
+         **重新设 viewport 与 uRes**，否则坐标映射会用上一次的尺寸。
+         （2026-12-10：录制 MP4 与预览像素统计不一致，就是这个原因排查到的） */
+      var cw = Math.max(1, Math.round(w));
+      var ch = Math.max(1, Math.round(h));
+      if (cv.width !== cw || cv.height !== ch) {
+        cv.width = cw;
+        cv.height = ch;
+      }
+      W = cw; H = ch;
+      gl.viewport(0, 0, cw, ch);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.BLEND);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(loc.uRes, cw, ch);
+      vCount = 0; iCount = 0;
+      curTex = null; curBlend = null;
+      return true;
+    }
+
+    function setBlend(mode) {
+      if (curBlend === mode) return;
+      curBlend = mode;
+      if (mode === 'add') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+
+    /* 贴图：按源对象（Image / Canvas / ImageBitmap）缓存 WebGL texture。
+       用 WeakMap 之外的方案：给源对象挂一个不可枚举的内部键，
+       避免同一张贴图每帧重复上传 —— 上传一次约 1MB，每帧上传会把预览拖垮。 */
+    var glTexSeq = 0;
+    function textureFor(src) {
+      if (!src) return null;
+      if (!src.__glTexKey) {
+        try {
+          Object.defineProperty(src, '__glTexKey', { value: 'gt' + (++glTexSeq), enumerable: false });
+        } catch (e) { return null; }      /* 冻结对象等：放弃缓存，但不崩 */
+      }
+      var key = src.__glTexKey;
+      var t = texCache[key];
+      if (t) return t;
+      try {
+        t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        texCache[key] = t;
+        return t;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function bindTex(src) {
+      if (curTex === src) return;
+      curTex = src;
+      var t = textureFor(src);
+      if (t) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.uniform1i(loc.uTex, 0);
+        gl.uniform1f(loc.uUseTex, 1);
+      } else {
+        gl.uniform1f(loc.uUseTex, 0);
+      }
+    }
+
+    function flush() {
+      if (!iCount) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, vArr.subarray(0, vCount * 8), gl.DYNAMIC_DRAW);
+      var st = 8 * 4;
+      gl.enableVertexAttribArray(loc.aPos);
+      gl.vertexAttribPointer(loc.aPos, 2, gl.FLOAT, false, st, 0);
+      gl.enableVertexAttribArray(loc.aUV);
+      gl.vertexAttribPointer(loc.aUV, 2, gl.FLOAT, false, st, 8);
+      gl.enableVertexAttribArray(loc.aCol);
+      gl.vertexAttribPointer(loc.aCol, 4, gl.FLOAT, false, st, 16);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iArr.subarray(0, iCount), gl.DYNAMIC_DRAW);
+      gl.drawElements(gl.TRIANGLES, iCount, gl.UNSIGNED_SHORT, 0);
+      vCount = 0; iCount = 0;
+    }
+
+    function pushVert(x, y, u, v, r, g, b, a) {
+      var o = vCount * 8;
+      vArr[o] = x; vArr[o + 1] = y; vArr[o + 2] = u; vArr[o + 3] = v;
+      vArr[o + 4] = r; vArr[o + 5] = g; vArr[o + 6] = b; vArr[o + 7] = a;
+      return vCount++;
+    }
+
+    function pushTri(a, b, c) {
+      if (iCount + 3 > CAP_I) flush();
+      iArr[iCount++] = a; iArr[iCount++] = b; iArr[iCount++] = c;
+    }
+
+    /* 四边形（贴图 sprite）：屏幕坐标 + 旋转 + 轴心；uv 为 [u0,v0,u1,v1] */
+    function quad(spr, cx, cy, w, h, rotRad, pvX, pvY, col, blend, uv) {
+      if (!init()) return;
+      setBlend(blend || 'normal');
+      bindTex(spr);
+      if (vCount + 4 > CAP_V || iCount + 6 > CAP_I) flush();
+      var hw = w * 0.5, hh = h * 0.5;
+      /* 轴心：与 2D 路径完全一致（pvX/pvY ∈ [-1,1]，±1 = 贴图边缘对齐粒子） */
+      var ox = -hw - pvX * hw, oy = -hh + pvY * hh;
+      var ca = Math.cos(rotRad), sa = Math.sin(rotRad);
+      var pts = [
+        [ox, oy, uv ? uv[0] : 0, uv ? uv[1] : 0],
+        [ox + w, oy, uv ? uv[2] : 1, uv ? uv[1] : 0],
+        [ox + w, oy + h, uv ? uv[2] : 1, uv ? uv[3] : 1],
+        [ox, oy + h, uv ? uv[0] : 0, uv ? uv[3] : 1]
+      ];
+      var base = vCount;
+      for (var i = 0; i < 4; i++) {
+        var px = pts[i][0], py = pts[i][1];
+        var rx = cx + px * ca - py * sa;
+        var ry = cy + px * sa + py * ca;
+        pushVert(rx, ry, pts[i][2], pts[i][3], col[0], col[1], col[2], col[3]);
+      }
+      pushTri(base, base + 1, base + 2);
+      pushTri(base, base + 2, base + 3);
+    }
+
+    /* 任意三角网格（拖尾用）：verts=[{x,y,u,v}]，idx 为局部索引，长度必须是 3 的倍数 */
+    function mesh(spr, verts, idx, col, blend) {
+      if (!init()) return;
+      setBlend(blend || 'normal');
+      bindTex(spr);
+      if (vCount + verts.length > CAP_V || iCount + idx.length > CAP_I) flush();
+      var base = vCount;
+      for (var i = 0; i < verts.length; i++) {
+        var q = verts[i];
+        pushVert(q.x, q.y, q.u, q.v, col[0], col[1], col[2], col[3]);
+      }
+      for (var j = 0; j + 2 < idx.length; j += 3) {
+        pushTri(base + idx[j], base + idx[j + 1], base + idx[j + 2]);
+      }
+    }
+
+    /* 每帧结束：把离屏 GL 画布整张贴到 2D 主画布上 */
+    function composite(ctx) {
+      if (!ok || !cv) return false;
+      flush();
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(cv, 0, 0);
+      ctx.restore();
+      return true;
+    }
+
+    function available() { return init(); }
+
+    return {
+      available: available, begin: begin, flush: flush, composite: composite,
+      quad: quad, mesh: mesh, setBlend: setBlend, bindTex: bindTex,
+      pushVert: pushVert, pushTri: pushTri,
+      canvas: function () { return cv; }
+    };
+  })();
+
+  /* WebGL 版的「取粒子贴图源」（2026-12-10）。
+     ⚠️ 与 2D 版 spriteFor 的区别：2D 是把颜色**烤进一张 tint 过的画布**再画，
+     而 WebGL 版把颜色交给**顶点色**（vCol）由片元着色器相乘。
+     所以这里必须返回**未着色**的原贴图，否则颜色会被叠两次、整体偏暗。
+     没有贴图时返回默认白块（同样不着色）。 */
+  function spriteSourceFor(s, p) {
+    if (p.img < 0 || !s.appearance.images[p.img]) return defaultSpriteSource();
+    var img = s.appearance.images[p.img];
+    var tex = textureOf(img);
+    return tex || defaultSpriteSource();
+  }
+
+  /* WebGL 版「画一个系统的粒子与拖尾」（2026-12-10，照参考站的管线）。
+     与 2D 版 drawSystemParticles 逐句对应，差别只有「怎么落到画面上」：
+       · 粒子本体：ctx.drawImage → glLayer.quad（贴图四边形 + 旋转 + 轴心）
+       · 拖尾    ：逐格 clip+drawImage → glLayer.mesh（索引三角形 + 逐顶点 UV）
+     几何、透明度、颜色、生命周期、跟随、系统旋转全部沿用同一套函数，
+     所以「预览所见 = 导出所得」这条不变。
+     另外：**不做几何收窄**（参考站也没有）——
+     GPU 逐三角形独立光栅化，格子自交只会重叠、不会像 Canvas2D 的 nonzero
+     那样挖掉一块，所以这里直接用真实半宽，折叠处如实呈现。 */
+  function drawSystemParticlesGL(idx, cx, cy, zoom) {
+    var s = systems[idx];
+    focusSim(idx);
+    var blend = (s.appearance.blend === 'normal') ? 'normal' : 'add';
+    var life = s.life || {};
+    var parts = sim.particles;
+    var ramp = previewRamp(idx, time);
+    if (ramp <= 0.001) { unfocusSim(); return; }
+    var sysRot = systemRotation(s);
+    var trailCfg = (s.modifiers && s.modifiers.trail) || { enabled: false };
+    var cols = trailCfg.enabled ? Math.max(1, Math.min(64, Math.round(Number(trailCfg.cols) || 5))) : 0;
+    var rows = trailCfg.enabled ? Math.max(1, Math.min(16, Math.round(Number(trailCfg.rows) || 2))) : 0;
+    var trailSpri = null;
+    if (cols) {
+      /* 贴图缺失时退回纯色（uUseTex=0），和 2D 路径的 timg==null 分支同义 */
+      trailSpri = trailTexRotated(trailCfg.texUrl, trailCfg.texRotation);
+    }
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      var u = clamp(p.age / p.life, 0, 1);
+      var cs = lifeColorSample(life.color, u);
+      var alpha = clamp(lifeValue(life.opacity, u), 0, 1) * cs.a * ramp;
+      var sf = lifeScale(life.scale, u);
+      var trailVisible = false;
+      if (trailCfg.enabled) {
+        var tOp = String(trailCfg.opacityMode || 'follow');
+        if (tOp === 'fixed') trailVisible = true;
+        else if (tOp === 'curve') {
+          var tcv = trailCurveValue(trailCfg.opacityCurve, u);
+          var tk = (tcv == null) ? 1 : trailCurveNorm(tcv, trailCfg.opacityCurveMin, trailCfg.opacityCurveMax);
+          trailVisible = (tk == null ? 1 : tk) > 0.002;
+        } else {
+          trailVisible = alpha > 0.002;
+        }
+      }
+      if (alpha <= 0.002 && !trailVisible) continue;
+      if (sf[0] <= 0.001 && sf[1] <= 0.001) continue;
+      var wp = worldFromLocal(s, p.x, p.y, time);
+      var px = cx + wp[0] * zoom;
+      var py = cy - wp[1] * zoom;
+
+      if (trailVisible && cols) {
+        var geo = trailGeometry(p, trailCfg, cols, rows);
+        if (geo) {
+          var tw = trailWidthAt(p, trailCfg, u, sf);
+          if (tw > 0) {
+            /* 拖尾自己的透明度模式（与 drawTrailRibbon 同口径） */
+            var tA;
+            var tMode = String(trailCfg.opacityMode || 'follow');
+            if (tMode === 'fixed') tA = 1;
+            else if (tMode === 'curve') {
+              var ocv = trailCurveValue(trailCfg.opacityCurve, u);
+              var ok2 = (ocv == null) ? null : trailCurveNorm(ocv, trailCfg.opacityCurveMin, trailCfg.opacityCurveMax);
+              tA = (ok2 == null) ? alpha : ok2;
+            } else tA = alpha;
+            if (tA > 0.002) {
+              /* 颜色：与 2D 路径 drawTrailRibbon 完全同口径 ——
+                 colorMode='curve' 时沿生命进度在 colorKeys 上取渐变，
+                 否则用拖尾自己的固定色（cfg.color），再退回粒子的当前色。 */
+              var tCol = cs.c || '#ffffff';
+              var stopA2 = 1;
+              if (String(trailCfg.colorMode || 'fixed') === 'curve' && trailCfg.colorKeys && trailCfg.colorKeys.length) {
+                var stops2 = trailStops(trailCfg.colorKeys);
+                var uA = clamp(u, 0, 1);
+                tCol = trailGradientColor(stops2, uA);
+                var aH = trailStopAlpha(stops2, uA);
+                if (aH != null) stopA2 = aH;
+              } else if (trailCfg.color) {
+                tCol = trailCfg.color;
+              }
+              if (stopA2 < 1) {
+                tA = tA * stopA2;
+                if (tA <= 0.002) tA = 0;
+              }
+              if (tA > 0) {
+              var rgb = parseHex(tCol);
+              var ilist = [];
+              for (var rr = 0; rr < rows; rr++) {
+                for (var cc2 = 0; cc2 < cols; cc2++) {
+                  var v0 = rr * (cols + 1) + cc2, v1 = v0 + 1;
+                  var v2 = (rr + 1) * (cols + 1) + cc2, v3 = v2 + 1;
+                  ilist.push(v0, v1, v2, v1, v3, v2);
+                }
+              }
+              /* ⚠️ 顶点要用**和 2D 路径完全相同的 toScreen 换算**
+                 （2026-12-10 修「GL 版比 2D 版大 3 倍」）：
+                 trailGeometry 返回的 pts/normals 已经是**世界单位**，
+                 必须整体过 worldFromLocal → 乘 zoom → 加画布中心，
+                 而**不是**在粒子屏幕坐标上再叠加。之前写成 `px + pt.x*zoom`，
+                 等于把世界偏移算了两次，带子被放大到三倍、边缘飞出画面。 */
+              function toScreen2(lx, ly) {
+                var wq = worldFromLocal(s, lx, ly, time);
+                return [cx + wq[0] * zoom, cy - wq[1] * zoom];
+              }
+              var vlist = [];
+              for (var r2 = 0; r2 <= rows; r2++) {
+                var vc = r2 / rows;
+                for (var c2 = 0; c2 <= cols; c2++) {
+                  var uc = c2 / cols;
+                  var wOff = (vc - 0.5) * tw * trailWidthProfile(trailCfg, uc);
+                  var pt = geo.pts[c2], nm = geo.normals[c2];
+                  var scr = toScreen2(pt.x + nm.x * wOff, pt.y + nm.y * wOff);
+                  vlist.push({ x: scr[0], y: scr[1], u: uc, v: vc });
+                }
+              }
+              glLayer.mesh(trailSpri, vlist, ilist,
+                [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, tA], blend);
+              }          /* if (tA > 0) */
+            }            /* if (tA > 0.002) */
+          }              /* if (tw > 0) */
+        }                /* if (geo) */
+      }                  /* if (trailVisible && cols) */
+      if (alpha <= 0.002) continue;
+      if (trailCfg.enabled && trailCfg.hideParticle) continue;
+      var yScale = p.sy == null ? p.scale : p.sy;
+      var sizeX = p.baseSize * p.scale * zoom;
+      var sizeY = p.baseSize * yScale * zoom;
+      var dw = sizeX * Math.max(0, sf[0]) * (Number(p.aw) > 0 ? Number(p.aw) : 1);
+      var dh = sizeY * Math.max(0, sf[1]) * (Number(p.ah) > 0 ? Number(p.ah) : 1);
+      if (dw < 0.3 && dh < 0.3) continue;
+      var attIm = p.img >= 0 ? s.appearance.images[p.img] : null;
+      var pvX = attIm ? clamp(Number(attIm.pivotX) || 0, -1, 1) : 0;
+      var pvY = attIm ? clamp(Number(attIm.pivotY) || 0, -1, 1) : 0;
+      var imgSrc = spriteSourceFor(s, p);
+      if (!imgSrc) continue;
+      var crow = parseHex(cs.c || '#ffffff');
+      /* 2D 路径是 translate → rotate(-angle) 后再画矩形；
+         这里等价地让矩形绕粒子中心反向旋转同样的角度。 */
+      glLayer.quad(imgSrc, px, py, dw, dh, -rad((Number(p.rot) || 0) + sysRot),
+        pvX, pvY, [crow[0] / 255, crow[1] / 255, crow[2] / 255, alpha], blend);
+    }
+    unfocusSim();
+  }
+
   /* opts：
        grid      —— 画不画网格（预览默认画）
        background—— 画不画背景参考图（预览默认画）
@@ -17569,11 +18004,27 @@ window.addEventListener('unhandledrejection', function (event) {
 
     /* 按层级把所有系统叠起来画：列表第一行是最上层（和 AE / PS 的图层列表
        一致），所以从数组末尾往前画，后面的先画、先画的在下。被隐藏的系统
-       直接跳过 —— 这是列表行里那颗开关唯一的用处。 */
+       直接跳过 —— 这是列表行里那颗开关唯一的用处。
+
+       ⚠️ 2026-12-10 起内容改走 WebGL（照参考站的形式）：
+       粒子本体与拖尾全部画到离屏 GL 画布，再整张贴回主画布；
+       背景 / 力场 / 网格 / 手柄仍然是 Canvas2D（参考站也是这么分的：
+       它的 bgCanvas 与 debugCanvas 都是 2D）。
+       之所以整层合成，是为了让「粒子与拖尾的前后关系」仍然按逐粒子顺序决定 ——
+       两者在同一个 GL 批次里按提交顺序绘制，和原来 2D 逐粒子穿插完全等价。
+       没有 WebGL 时自动退回原来的 2D 路径，行为不变。 */
+    /* `window.__forceCanvas2D = true` 可强制走旧的 2D 路径：
+       用途有两个 —— 没有 WebGL 的环境自动退回（available() 为 false），
+       以及出问题时能一键对照（2026-12-10 加）。 */
+    var useGL = !window.__forceCanvas2D && glLayer.available() && glLayer.begin(W, H);
+    if (useGL) glLayer.flush();      /* 先把 2D 已经画好的背景/网格落定 */
     for (var li = systems.length - 1; li >= 0; li--) {
       if (!systems[li].visible) continue;
-      drawSystemParticles(ctx, li, cx, cy, zoom);
+      if (useGL) drawSystemParticlesGL(li, cx, cy, zoom);
+      else drawSystemParticles(ctx, li, cx, cy, zoom);
     }
+    /* 把 GL 内容层盖到主画布上（此时主画布上是背景 + 网格） */
+    if (useGL) glLayer.composite(ctx);
 
     /* 发射器图标和原点手柄只画当前系统：它们是「正在编辑的那一个」的手柄，
        每个系统都画一套会糊成一团。系统被隐藏时手柄照画：它是用来摆放特效的，
@@ -27894,7 +28345,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.24',
+    version: '2.25',
     enter: enter,
     leave: leave,
     getState: function () {
