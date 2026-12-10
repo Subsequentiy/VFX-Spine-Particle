@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.30</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.31</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.30</span>
+          <span class="version">v2.31</span>
         </div>
       </div>
     </aside>
@@ -17872,8 +17872,14 @@ window.addEventListener('unhandledrejection', function (event) {
     var rows = trailCfg.enabled ? Math.max(1, Math.min(16, Math.round(Number(trailCfg.rows) || 2))) : 0;
     var trailSpri = null;
     if (cols) {
-      /* 贴图缺失时退回纯色（uUseTex=0），和 2D 路径的 timg==null 分支同义 */
-      trailSpri = trailTexRotated(trailCfg.texUrl, trailCfg.texRotation);
+      /* ⚠️ 必须同时看 **texOn**（2026-12-10 修「关掉拖尾贴图后贴图仍然生效」）。
+         这里原来只判断 `trailCfg.texUrl` —— 贴图文件还挂在配置里，
+         于是关掉「拖尾贴图」开关后预览继续用贴图，开关形同虚设。
+         2D 路径的判断是 `cfg.texUrl && cfg.texOn !== false`，两边必须一致。
+         贴图缺失/未解码时返回 null → 下面退回纯色（uUseTex=0）。 */
+      if (trailCfg.texUrl && trailCfg.texOn !== false) {
+        trailSpri = trailTexRotated(trailCfg.texUrl, trailCfg.texRotation);
+      }
     }
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
@@ -23391,68 +23397,24 @@ window.addEventListener('unhandledrejection', function (event) {
      判据见 fTrailBlock 里那段注释：时间窗 = min(长度 ÷ 初速度, 粒子年龄)，
      只有 长度 ≥ 初速度 × 寿命 时尾巴才会取到整条飞行路径、落在发射点。
      这里只提示、不改用户的值。 */
+  /* 长度提示：2026-12-10 按用户要求**不再显示任何文字**。
+     保留函数（调用点还在），直接清空即可 —— 不是删掉整条链路，
+     万一以后要恢复提示，改回来只需几行。 */
   function refreshTrailLenHint() {
     var el = dom.right && dom.right.querySelector('[data-trail-len-hint]');
     if (!el) return;
-    var s = sys();
-    var tr = (s.modifiers && s.modifiers.trail) || {};
-    if (!tr.enabled) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
-    var b = s.base || {};
-    /* 速度：固定取 speedMin；随机取上限（最保守 —— 最快的粒子最需要长拖尾） */
-    var spd = Number(b.speedMin) || 0;
-    if (String(b.speedMode) === 'random') spd = Math.max(Number(b.speedMin) || 0, Number(b.speedMax) || 0);
-    /* 寿命：固定取 lifeMin；随机取上限 */
-    var life = lifeMaxOf(s) || Number(b.lifeMin) || 0;
-    var need = spd * life;
-    if (!(need > 1e-6)) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
-    /* 当前长度：固定模式看 length；随机模式看下限（最短的那批最先浮空） */
-    var cur = (String(tr.lengthMode) === 'random')
-      ? (Number(tr.lengthMin) || 0) : (Number(tr.length) || 0);
-    var look = Math.round(need);
-    if (cur >= need - 1e-6) {
-      el.textContent = '长度 ' + Math.round(cur) + ' 足够（≥ 速度×寿命 = ' + look + '），拖尾会退回发射点';
-      el.removeAttribute('data-warn');
-    } else {
-      el.textContent = '长度 ' + Math.round(cur) + ' 偏短：建议 ≥ ' + look +
-        '（速度 × 寿命），否则拖尾尾部停在空中、不回发射点';
-      el.setAttribute('data-warn', '1');
-    }
+    el.textContent = '';
+    el.removeAttribute('data-warn');
   }
 
-  /* 网格相关的提示（2026-12-09）：把「这套列/行/骨骼会导出成什么」直接写出来，
-     免得用户在预览和 Spine 之间来回对照。
-     要点：**沿长度方向的折角主要由「网格列」决定**（实测固定骨骼 3 根时，
-     列 5 → 平均转角 49.8°、列 12 → 20.5°、列 24 → 10.1°）。 */
+  /* 网格/骨骼提示：2026-12-10 按用户要求**不再显示任何文字**（保留函数，调用点还在）。
+     原来那条「骨骼少于列数（N 段折线），折角会比 Spine 里更硬」删掉了 ——
+     现在预览本身就按蒙皮公式画出折角，所见即所得，不需要再写一行字提示。 */
   function refreshTrailGridHint() {
     var el = dom.right && dom.right.querySelector('[data-trail-grid-hint]');
     if (!el) return;
-    var s = sys();
-    var tr = (s.modifiers && s.modifiers.trail) || {};
-    if (!tr.enabled) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
-    var cols = Math.max(1, Math.round(Number(tr.cols) || 5));
-    var rows = Math.max(1, Math.round(Number(tr.rows) || 2));
-    /* 骨骼：2026-12-10 起不再有「跟随网格列」这个开关，直接用配置的数值 */
-    var blSet = Math.max(1, Math.round(Number(tr.bones) || 3));
-    var verts = (cols + 1) * (rows + 1);
-    var txt = (cols + 1) + ' 列 × ' + (rows + 1) + ' 行 = ' + verts + ' 顶点 / ' + blSet + ' 骨骼';
-    var warn = false;
-    /* 骨骼少于列数时：预览会按**蒙皮公式**如实画出折线（与 Spine 一致），
-       所以这里明确提示「折角会变明显」——用户看到的和导出的一致，不会误会。 */
-    if (blSet < cols) {
-      warn = true;
-      txt += '　骨骼少于列数（' + Math.max(1, blSet - 1) + ' 段折线），折角会比 Spine 里更硬';
-    }
-    el.textContent = txt;
-    if (warn) el.setAttribute('data-warn', '1'); else el.removeAttribute('data-warn');
-  }
-
-  /* 寿命上限：把「固定 / 随机」两种都考虑进来（随机时取更大的那个） */
-  function lifeMaxOf(s) {
-    var b = s.base || {};
-    var a = Number(b.lifeMin) || 0;
-    var c = Number(b.lifeMax);
-    if (String(b.lifeMode) === 'random' && isFinite(c)) return Math.max(a, c);
-    return a;
+    el.textContent = '';
+    el.removeAttribute('data-warn');
   }
 
   function setFieldImage(file) {
@@ -28397,7 +28359,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.30',
+    version: '2.31',
     enter: enter,
     leave: leave,
     getState: function () {
