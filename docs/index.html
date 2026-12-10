@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.20</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.21</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.20</span>
+          <span class="version">v2.21</span>
         </div>
       </div>
     </aside>
@@ -17075,6 +17075,14 @@ window.addEventListener('unhandledrejection', function (event) {
     if (useLayer) {
       layerCv = trailLayerFor(ctx.canvas);
       tctx = layerCv.getContext('2d');
+      /* 离屏层是**新建的 canvas**，它自己的 imageSmoothing 状态从来没设过 ——
+         默认 `imageSmoothingQuality = 'low'`（廉价盒式滤波）。
+         拖尾贴图通常比带子大很多（用户那张 502×86 要压到 ~100px 长），
+         用 low 质量降采样就会把火苗的硬边采样成一格一格的**方块台阶**，
+         看起来就像「带子被切开」。这里给层上下文也设成 high。
+         （2026-12-10 用户报「中间很多线、像被切开」的根因之一） */
+      tctx.imageSmoothingEnabled = true;
+      tctx.imageSmoothingQuality = 'high';
       var tm0 = ctx.getTransform();
       tctx.setTransform(tm0.a, tm0.b, tm0.c, tm0.d, tm0.e, tm0.f);
       /* 清空：先回到设备像素再整块清 */
@@ -27807,7 +27815,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.20',
+    version: '2.21',
     enter: enter,
     leave: leave,
     getState: function () {
