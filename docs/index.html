@@ -2387,14 +2387,14 @@ body.particle-active .sidebar { display: none !important; }
    那条线上，和上面「速度 / 生命」几行的箭头、下面几行的小按钮对齐。
    （这里原来写的是「82px + 1fr」，还有 `.pt-xy-field .pt-num` 那两条；
    但 buildProps 早就改用 `pt-field` 类了，那三条一直是死规则，这次一并改掉。） */
-/* 位置行（X / Y 并排 + 复位）：**标签列必须和 `.pt-mode-field` 一样是 82px**
-   （2026-12-10 按用户要求修对齐）。
-   原来写的是 `minmax(0,1fr) auto 18px`，1fr 实际算成 83px —— 比 `.pt-mode-field`
-   的 82px 多 1px，于是整行（含第一个 X 框）比「速度 / 强度」那一行**右移 1px**。
-   实测：位置行 X 框 x=1683、速度行的第一个框 x=1682，肉眼能看出没对齐。
-   改成同一个 82px 后，右栏所有「两框行」的第一个框都落在 1682、
-   第二个框落在 1765、右边缘 1843，完全一致。 */
-.pt-field.pt-xy-field { grid-template-columns: 82px 161px 18px; }
+/* 位置行（X / Y 并排 + 复位）：**列定义必须与 `.pt-mode-field` 完全一致**
+   （2026-12-10 按用户要求修对齐，第二次修正）。
+   第一次改成了固定 `82px 161px 18px` —— 在右栏正好 273px 时看着是对的，
+   但岗位（速度 / 强度）用的是 `1fr`**自适应**，一旦窗口宽度变化，
+   固定列不跟着变、自适应列会变 → 两者宽度和右边缘立刻错开
+   （用户截图里位置行框 69px、强度行 64px 就是这个）。
+   所以这里也用 `minmax(0, 1fr)`，和 `.pt-mode-field` 走同一套算法。 */
+.pt-field.pt-xy-field { grid-template-columns: 82px minmax(0, 1fr) 18px; }
 /* 两个框在 161px 里平分：gap 必须和 `.pt-mode-field` 的 `.pt-mode-inputs` 一样是 5px，
    否则 78+4+78=160 会让第一个框往右挪 1px（flex-end 对齐时）。
    改完实测：框1 1682/78、框2 1765/78、右边缘 1843 —— 与「速度 / 强度」逐像素一致。 */
@@ -3111,7 +3111,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.44</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.45</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3239,7 +3239,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.44</span>
+          <span class="version">v2.45</span>
         </div>
       </div>
     </aside>
@@ -18429,6 +18429,17 @@ window.addEventListener('unhandledrejection', function (event) {
      内部，于是 handleAt 读不到它、每次都抛 ReferenceError（实测抓到）。
      顶层之后就正常了。 */
   var forceHandle = { sx: 0, sy: 0, r: 0, hover: false, drag: null };
+  /* 「所有启用力的命中圆」（2026-12-10 按用户要求改拖动规则）：
+     用户要求 —— 手柄**没重叠**时可以直接拖任意一个（不必先选中）；
+     **重叠**时必须先选中想拖的那个，否则分不清拖谁。
+     所以这里每帧把所有力场的命中圆都记下来（含下标），
+     `handleAt` 据此统计「这一下点中了几个」再决定返回谁。
+     `forceHandle` 仍然只代表「当前选中的那个」（用于 hover / drag 的视觉反馈）。 */
+  var forceHandles = [];
+  /* 「这次拖的是第几个力场」——handleAt 命中时写，拖拽时读。
+     为什么不能直接用「当前选中的那个」：用户要求**没重叠时可以直接拖别的力场**，
+     那时拖的不是选中的。命中时记下它是谁、拖的时候照它写坐标。 */
+  var forceDragIdx = -1;
 
   /* 当前系统「选中的那个力场」与其下标（2026-12-10 多力场）。
      `forceSel` 可能越界（删到只剩 1 个、或手改工程），所以每次都夹一遍。
@@ -18465,7 +18476,9 @@ window.addEventListener('unhandledrejection', function (event) {
        箭头也会互相盖成一团。 */
     var list = forceListOf(s);
     var selI = forceSelIdx(s);
+
     forceHandle.r = 0;                     /* 先复位，下面只为选中的那个重新打开 */
+    forceHandles.length = 0;               /* 命中圆每帧重填 */
     var dpr = canvasMetrics().dpr;
     for (var fgi = 0; fgi < list.length; fgi++) {
     var mf = list[fgi];
@@ -18480,6 +18493,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var sx = cx + wp[0] * zoom;
     var sy = cy - wp[1] * zoom;
     var K = 14 * dpr;                 /* 可点区域半径（设备像素） */
+    /* 所有力场的命中圆都记下来（见 forceHandles 的说明）。
+       `isSel` 标出「是不是当前选中的那个」，判定重叠时优先给它。 */
+    forceHandles.push({ i: fgi, sx: sx, sy: sy, r: K, isSel: isSel });
     if (isSel) {
       forceHandle.sx = sx;
       forceHandle.sy = sy;
@@ -18490,9 +18506,13 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 吸力青色、斥力橙色；悬停 / 拖拽时提亮成黄色，反馈「抓住了」。
        未选中的力场统一用灰调，和「可编辑的那个」区分开。 */
     var modeCol = isSel ? (repel ? '#fb923c' : '#22d3ee') : '#7a8290';
+    /* 高亮/拖拽十字要跟着**当前指向的那个**力场，不是「选中的那个」——
+       用户可能 hover / 拖的是没选中的另一个（没重叠时允许），
+       以前一律高亮选中的那个，看起来像「点了 A 却亮了 B」。 */
+    var isHot = (fgi === forceDragIdx);
     var col = isSel
-      ? (forceHandle.drag ? '#ffe066' : (forceHandle.hover ? '#ffd166' : modeCol))
-      : modeCol;
+      ? (forceHandle.drag && isHot ? '#ffe066' : ((forceHandle.hover && isHot) ? '#ffd166' : modeCol))
+      : ((forceHandle.hover && isHot) ? '#ffd166' : modeCol);
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
@@ -18543,7 +18563,7 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.arc(sx, sy, 2.4 * dpr, 0, Math.PI * 2);
     ctx.fill();
     /* 拖拽时的虚线十字，提示「正跟着鼠标」 */
-    if (isSel && forceHandle.drag) {
+    if (isHot && forceHandle.drag) {
       ctx.setLineDash([4 * dpr, 4 * dpr]);
       ctx.globalAlpha = .8;
       ctx.beginPath();
@@ -27464,10 +27484,40 @@ window.addEventListener('unhandledrejection', function (event) {
       var px = (event.clientX - m.rect.left) * m.dpr;
       var py = (event.clientY - m.rect.top) * m.dpr;
       /* 力场中心优先（2026-12-07）：它可能和发射器手柄重叠，
-         但力场标记更小、更需要精确点中，所以先判它。 */
-      if (forceHandle.r) {
+         但力场标记更小、更需要精确点中，所以先判它。
+         ⚠️ 多力场拖动规则（2026-12-10 按用户要求）：
+           · 这一下**只命中一个**力场 → 直接拖它（不必先选中）；
+           · 命中了**多个**（重叠在一起）→ 只有其中「当前选中的那个」可拖，
+             没选中就谁也拖不动（提示用户先去选）。
+         判定用 forceHandles（所有力场的命中圆），而不是只看选中的那个 ——
+         原来的写法是「只有选中的登记了命中圆」，于是没选中就完全拖不动。 */
+
+      if (forceHandles.length) {
+        var hitList = [];
+        for (var fhi = 0; fhi < forceHandles.length; fhi++) {
+          var fh = forceHandles[fhi];
+          var hdx = px - fh.sx, hdy = py - fh.sy;
+          if (Math.sqrt(hdx * hdx + hdy * hdy) <= fh.r) hitList.push(fh);
+        }
+
+        if (hitList.length === 1) {
+          /* 唯一命中：随便选没选中，都能直接拖 */
+          forceDragIdx = hitList[0].i;
+          return 'force';
+        }
+        if (hitList.length > 1) {
+          for (var hk = 0; hk < hitList.length; hk++) {
+            if (hitList[hk].isSel) { forceDragIdx = hitList[hk].i; return 'force'; }
+          }
+          /* 重叠但没选中任何一个 → 不拖（返回空，让下面继续判别的把手） */
+        }
+      } else if (forceHandle.r) {
+        /* 兜底：forceHandles 还没被填过（理论上不会发生） */
         var fdx = px - forceHandle.sx, fdy = py - forceHandle.sy;
-        if (Math.sqrt(fdx * fdx + fdy * fdy) <= forceHandle.r) return 'force';
+        if (Math.sqrt(fdx * fdx + fdy * fdy) <= forceHandle.r) {
+          forceDragIdx = -1;
+          return 'force';
+        }
       }
       /* 漩涡中心同样可拖（2026-12-08 独立模块后） */
       if (swirlHandle.r) {
@@ -27600,7 +27650,20 @@ window.addEventListener('unhandledrejection', function (event) {
          力场中心是「相对系统位置的局部偏移」，所以要先反解系统摆放：
          局部 = R(-a)·(世界 − 系统位置)。 */
       if (event.button === 0 && handleAt(event) === 'force') {
-        forceHandle.drag = { pointerId: event.pointerId };
+        /* 拖的是 handleAt 命中的那个力场（见 forceDragIdx 的说明）。
+           如果拖的不是当前选中的那个（用户要求「没重叠就能直接拖别的」），
+           顺手把它切成选中 —— 否则属性面板显示的还是上一个力场，
+           用户会以为拖错了对象。 */
+        var fdIdx = forceDragIdx;
+        var fdMods = sys().modifiers;
+        if (fdIdx >= 0 && Array.isArray(fdMods.forces) && fdIdx < fdMods.forces.length
+            && fdIdx !== forceSelIdx()) {
+          fdMods.forceSel = fdIdx;
+          buildPanels();
+          syncControls();
+          updateVisibility();
+        }
+        forceHandle.drag = { pointerId: event.pointerId, idx: fdIdx };
         stage.setPointerCapture(event.pointerId);
         stage.classList.remove('panning');
         setHover('');
@@ -27727,12 +27790,16 @@ window.addEventListener('unhandledrejection', function (event) {
           lx2 = ldx * lc + ldy * ls;
           ly2 = -ldx * ls + ldy * lc;
         }
-        /* 多力场（2026-12-10）：拖拽只作用于**当前选中的那个力场** ——
-           forceHandle 只给选中的力场登记半径（见 drawForceGizmo），
-           所以能拖到的一定是它。 */
-        var fDragSel = selForce(sf);
+        /* 多力场（2026-12-10）：拖的是**按下时命中的那个力场**
+           （`forceHandle.drag.idx`，由 handleAt 写入）。
+           没重叠时可以直接拖任意一个；重叠时 handleAt 只放行选中的那个，
+           所以这里拿到的 idx 一定是合法的。
+           不在拖动时把选中的力场改掉 —— 按下那一刻已经切过了（见 pointerdown）。 */
+        var fDragIdx = (forceHandle.drag && forceHandle.drag.idx >= 0) ? forceHandle.drag.idx : forceSelIdx(sf);
+        var fDragArr = (sf.modifiers && Array.isArray(sf.modifiers.forces)) ? sf.modifiers.forces : [];
+        var fDragSel = fDragArr[fDragIdx];
         if (fDragSel) {
-          var fDragBase = 'modifiers.forces.' + forceSelIdx(sf) + '.';
+          var fDragBase = 'modifiers.forces.' + fDragIdx + '.';
           fDragSel.x = Math.round(lx2 * 10) / 10;
           fDragSel.y = Math.round(ly2 * 10) / 10;
           syncPath(fDragBase + 'x');
@@ -29081,7 +29148,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.44',
+    version: '2.45',
     enter: enter,
     leave: leave,
     getState: function () {
