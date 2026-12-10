@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.31</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.32</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.31</span>
+          <span class="version">v2.32</span>
         </div>
       </div>
     </aside>
@@ -23397,14 +23397,39 @@ window.addEventListener('unhandledrejection', function (event) {
      判据见 fTrailBlock 里那段注释：时间窗 = min(长度 ÷ 初速度, 粒子年龄)，
      只有 长度 ≥ 初速度 × 寿命 时尾巴才会取到整条飞行路径、落在发射点。
      这里只提示、不改用户的值。 */
-  /* 长度提示：2026-12-10 按用户要求**不再显示任何文字**。
-     保留函数（调用点还在），直接清空即可 —— 不是删掉整条链路，
-     万一以后要恢复提示，改回来只需几行。 */
+  /* 长度提示（2026-12-10 按用户要求只保留一句）：
+     只在「长度已经超过 速度 × 寿命」时提示「再加长无变化」。
+     为什么只留这一句：拖尾长度本质是**时间窗**
+       `时间窗 = 长度 ÷ 初速度`，再 `夹到粒子年龄`，
+     所以长度一旦 ≥ 速度×寿命，就已经用满粒子整个生命 ——
+     再往上加不会有任何变化。这个反直觉的点值得说一句；
+     至于「长度偏短」之类，属于调参自由，不提示。
+     （提示文案也刻意做短：用户之前明确要求过不要长提示。） */
   function refreshTrailLenHint() {
     var el = dom.right && dom.right.querySelector('[data-trail-len-hint]');
     if (!el) return;
-    el.textContent = '';
-    el.removeAttribute('data-warn');
+    var s = sys();
+    var tr = (s.modifiers && s.modifiers.trail) || {};
+    if (!tr.enabled) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
+    var b = s.base || {};
+    /* 速度：固定取 speedMin；随机取上限（最快的那颗最先把年龄用完） */
+    var spd = Number(b.speedMin) || 0;
+    if (String(b.speedMode) === 'random') spd = Math.max(spd, Number(b.speedMax) || 0);
+    /* 寿命：固定取 lifeMin；随机取上限 */
+    var life = Number(b.lifeMin) || 0;
+    if (String(b.lifeMode) === 'random') life = Math.max(life, Number(b.lifeMax) || 0);
+    var cap = spd * life;                       /* 能用满的最大弧长 = 速度 × 寿命 */
+    if (!(cap > 1e-6)) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
+    /* 当前长度：固定看 length；随机看下限（最短的那批最先用满） */
+    var cur = (String(tr.lengthMode) === 'random')
+      ? (Number(tr.lengthMin) || 0) : (Number(tr.length) || 0);
+    if (cur > cap + 1e-6) {
+      el.textContent = '长度超出生命上限（速度×寿命 = ' + Math.round(cap) + '），再加长也不会有变化';
+      el.setAttribute('data-warn', '1');
+    } else {
+      el.textContent = '';
+      el.removeAttribute('data-warn');
+    }
   }
 
   /* 网格/骨骼提示：2026-12-10 按用户要求**不再显示任何文字**（保留函数，调用点还在）。
@@ -28359,7 +28384,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.31',
+    version: '2.32',
     enter: enter,
     leave: leave,
     getState: function () {
