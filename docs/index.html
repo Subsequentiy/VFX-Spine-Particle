@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.34</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.35</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.34</span>
+          <span class="version">v2.35</span>
         </div>
       </div>
     </aside>
@@ -17351,26 +17351,45 @@ window.addEventListener('unhandledrejection', function (event) {
       trailTexRotCache[key] = img;
       return img;
     }
+    /* ⚠️ 「着色」与「旋转」必须**分成两步、各在自己的画布上做**
+       （2026-12-10 修「贴图旋转 180 后改颜色，图会立刻转回 0°」）。
+       以前两步写在同一张画布上：先旋转好，再 `destination-in` 用**原图**补 alpha ——
+       那一步把 alpha 形状换成了**未旋转**的原图：
+         · 180° 时尺寸相同、看不出来，但形状其实被换回了 0°；
+         · 90° / 270° 时画布宽高互换，`destination-in` 还要把原图**缩放**过去，
+           形状直接被压扁。
+       原因是「改颜色」会换缓存键 → 重新生成整张（旋转+着色），于是每次改颜色
+       都把旋转结果冲掉一次。调色板一拖就整条带子跳回 0°，看着像旋转失效。
+       现在：① 在原图尺寸的画布上着色（alpha 形状天然对齐，不用补）；
+             ② 拿**已着色**的图去旋转。两步都不含缩放，也就不存在误差。 */
+    var src = img;
+    if (wantTint) {
+      var tcv = document.createElement('canvas');
+      tcv.width = iw; tcv.height = ih;
+      var tg = tcv.getContext('2d');
+      tg.drawImage(img, 0, 0);
+      /* multiply 只压暗 RGB；透明处 RGB 本来就是 0，不受影响。
+         半透明边缘会被 multiply 带上颜色痕迹 → 用原图恢复 alpha 形状。
+         这里画布尺寸**就是原图尺寸**，遮罩与着色像素一一对应，没有任何缩放。 */
+      tg.globalCompositeOperation = 'multiply';
+      tg.fillStyle = tint;
+      tg.fillRect(0, 0, iw, ih);
+      tg.globalCompositeOperation = 'destination-in';
+      tg.drawImage(img, 0, 0);
+      src = tcv;
+    }
+    if (d === 0) {
+      trailTexRotCache[key] = src;
+      return src;
+    }
     var swap = (d === 90 || d === 270);
     var cv = document.createElement('canvas');
     cv.width = swap ? ih : iw;
     cv.height = swap ? iw : ih;
     var g = cv.getContext('2d');
     g.translate(cv.width / 2, cv.height / 2);
-    if (d) g.rotate(d * Math.PI / 180);
-    g.drawImage(img, -iw / 2, -ih / 2);
-    if (wantTint) {
-      /* 用 multiply 把颜色乘上去：只压暗、不改变 alpha 形状 */
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      g.globalCompositeOperation = 'multiply';
-      g.fillStyle = tint;
-      g.fillRect(0, 0, cv.width, cv.height);
-      /* multiply 会把透明区域的 RGB 也乘上（透明处本来就是 0，不受影响），
-         但会在**半透明边缘**留下颜色痕迹 —— 用 destination-in 把 alpha 形状复原 */
-      g.globalCompositeOperation = 'destination-in';
-      g.drawImage(img, cv.width / 2 - iw / 2, cv.height / 2 - ih / 2,
-        iw, ih, 0, 0, cv.width, cv.height);
-    }
+    g.rotate(d * Math.PI / 180);
+    g.drawImage(src, -iw / 2, -ih / 2);
     trailTexRotCache[key] = cv;
     return cv;
   }
@@ -17601,7 +17620,10 @@ window.addEventListener('unhandledrejection', function (event) {
 
     /* 参考站的着色器同样是「纹理 × 顶点色」；顶点色里已经乘好了
        粒子颜色 / 透明度 / 生命期暗化，所以片元只要相乘即可。
-       非预乘 alpha：与 Canvas2D 的 source-over 结果一致。 */
+       **预乘 alpha（PMA）**：贴图按 UNPACK_PREMULTIPLY_ALPHA_WEBGL=true 上传，
+       顶点色在 pushVert 里也预乘过，所以两边都是预乘值、相乘结果仍是预乘值，
+       混合公式（见 setState）用 (ONE, …) 直接上屏即可 —— 与 Spine 的
+       BlendMode（Normal / Additive）口径一致。 */
     var FS = [
       'precision mediump float;',
       'uniform sampler2D uTex;',
@@ -17631,7 +17653,7 @@ window.addEventListener('unhandledrejection', function (event) {
       tried = true;
       try {
         cv = document.createElement('canvas');
-        var opts = { alpha: true, premultipliedAlpha: false, antialias: true, depth: false, stencil: false, preserveDrawingBuffer: false };
+        var opts = { alpha: true, premultipliedAlpha: true, antialias: true, depth: false, stencil: false, preserveDrawingBuffer: false };
         gl = cv.getContext('webgl', opts) || cv.getContext('experimental-webgl', opts);
         if (!gl) return false;
         prog = gl.createProgram();
@@ -17713,7 +17735,14 @@ window.addEventListener('unhandledrejection', function (event) {
       try {
         t = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, t);
-        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        /* ⚠️ 预乘 alpha 上传（2026-12-10 按参考站口径改成 PMA）。
+           参考站上传贴图时就是 `UNPACK_PREMULTIPLY_ALPHA_WEBGL = true`
+           配合 Spine 的 BlendMode（PMA 下 Normal=(ONE,ONE_MINUS_SRC_ALPHA)、
+           Additive=(ONE,ONE)）。非 PMA 时 Additive 必须写成 (SRC_ALPHA,ONE) ——
+           数学上看似等价，但**半透明像素与背景的关系不同**：
+           用户报「相加模式白的地方更白」，就是因为非 PMA 下贴图的
+           半透明边缘被当成不透明颜色累加。改成 PMA 与参考站一致。 */
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -17741,8 +17770,15 @@ window.addEventListener('unhandledrejection', function (event) {
       curTex = src;
       if (curBlend !== mode) {
         curBlend = mode;
-        if (mode === 'add') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        /* ⚠️ PMA 下的混合公式（2026-12-10 按参考站 / Spine BlendMode 改）：
+             Normal    = (ONE, ONE_MINUS_SRC_ALPHA)
+             Additive  = (ONE, ONE)
+           源颜色已经在片元里预乘过（见 pushVert 的顶点色预乘 + 预乘纹理），
+           所以第一项是 ONE 而不是 SRC_ALPHA。alpha 通道也和 RGB 同样处理 ——
+           Spine 的 Additive 对 alpha 也是 (ONE, ONE)，这决定了离屏层
+           贴回背景时保留多少底色。 */
+        if (mode === 'add') gl.blendFunc(gl.ONE, gl.ONE);
+        else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       }
       var t = textureFor(src);
       if (t) {
@@ -17780,7 +17816,14 @@ window.addEventListener('unhandledrejection', function (event) {
     function pushVert(x, y, u, v, r, g, b, a) {
       var o = vCount * 8;
       vArr[o] = x; vArr[o + 1] = y; vArr[o + 2] = u; vArr[o + 3] = v;
-      vArr[o + 4] = r; vArr[o + 5] = g; vArr[o + 6] = b; vArr[o + 7] = a;
+      /* ⚠️ 顶点色**预乘 alpha**（2026-12-10 改成 PMA 后必须如此）。
+         片元里算的是 `vCol * texture`，而贴图已经是预乘的
+         （UNPACK_PREMULTIPLY_ALPHA_WEBGL = true）；
+         顶点色的 RGB 也必须先乘上自己的 alpha，两边口径才一致 ——
+         否则颜色分量会比正确值偏亮（等于 alpha 被算了两次，
+         正是用户看到「相加时白的地方更白」的那类偏差）。
+         预乘之后，混合就只用 (ONE, X)，与 Spine 的 PMA 公式完全一致。 */
+      vArr[o + 4] = r * a; vArr[o + 5] = g * a; vArr[o + 6] = b * a; vArr[o + 7] = a;
       return vCount++;
     }
 
@@ -28436,7 +28479,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.34',
+    version: '2.35',
     enter: enter,
     leave: leave,
     getState: function () {
