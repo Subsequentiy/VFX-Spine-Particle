@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.23</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.24</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.23</span>
+          <span class="version">v2.24</span>
         </div>
       </div>
     </aside>
@@ -17011,20 +17011,30 @@ window.addEventListener('unhandledrejection', function (event) {
         segL[i] = Math.sqrt((pts2[i].x - pts2[i - 1].x) * (pts2[i].x - pts2[i - 1].x) +
                             (pts2[i].y - pts2[i - 1].y) * (pts2[i].y - pts2[i - 1].y));
       }
-      /* 每个控制点的"安全半宽"：受前后两段长度约束 */
-      var safe = new Array(cols + 1);
+      /* 相邻法线的夹角（弧度）：转角越大，允许的半宽越小。
+         只用段长不够 —— 段长 0.48、转角 90° 时，即便 h=0.43 也会自交。
+         判据取 `h ≤ 0.9·minSeg / max(1, Δφ)`：
+           · 轨迹接近直（Δφ≈0）→ 上限就是 0.9·minSeg，完全不收窄（正常位置不受影响）
+           · 急弯（Δφ 大）→ 按角度反比收窄，保证上下两条边不越过对方 */
+      var capPt = new Array(cols + 1);
       for (var j = 0; j <= cols; j++) {
         var lPrev = (j > 0) ? segL[j] : segL[1];
         var lNext = (j < cols) ? segL[j + 1] : segL[cols];
         var lm = Math.min(lPrev, lNext);
-        safe[j] = (lm > 1e-6) ? (0.9 * lm) : 0;
+        var dphi = 1;
+        if (j > 0 && j < cols) {
+          var d1x = nn[j - 1].x, d1y = nn[j - 1].y, d2x = nn[j].x, d2y = nn[j].y;
+          var dot = d1x * d2x + d1y * d2y;
+          if (dot > 1) dot = 1; else if (dot < -1) dot = -1;
+          dphi = Math.acos(dot);            /* 0 = 法线同向 */
+        }
+        var angFactor = (dphi > 1) ? dphi : 1;   /* 小于 1 弧度时按 1 处理（不过度收窄） */
+        capPt[j] = (lm > 1e-6) ? (0.9 * lm / angFactor) : 0;
       }
-      /* 相邻点之间取较小值，保证同一格的两端都够安全 */
+      /* 每格取两端较小值，保证同一格两端都够安全 */
       for (var k = 0; k < cols; k++) {
-        var cap = Math.min(safe[k], safe[k + 1]);
+        var cap = Math.min(capPt[k], capPt[k + 1]);
         if (half > cap) {
-          /* 这一格太宽 → 用"够安全"的宽度重算这一格的两个四边形 */
-          /* 记录到 geo 上，绘制时按格取宽度 */
           if (!geo.capHalf) {
             geo.capHalf = new Array(cols);
             for (var z = 0; z < cols; z++) geo.capHalf[z] = half;
@@ -17032,7 +17042,6 @@ window.addEventListener('unhandledrejection', function (event) {
           geo.capHalf[k] = Math.max(0, cap);
         }
       }
-      void nn;
     })();
 
     /* 透明度：跟随粒子 / 固定 / 曲线
@@ -22920,20 +22929,26 @@ window.addEventListener('unhandledrejection', function (event) {
     var auto = (tr.bonesAuto !== false);
     var blSet = Math.max(1, Math.round(Number(tr.bones) || 3));
     var bl = auto ? Math.min(64, Math.max(2, cols)) : blSet;
+    /* 尾部平滑：0 = 关闭；默认 0（见模型默认值处的说明） */
+    var sw = Number(tr.smoothTail);
+    if (!isFinite(sw)) sw = 0;
     var verts = (cols + 1) * (rows + 1);
     var txt = (cols + 1) + ' 列 × ' + (rows + 1) + ' 行 = ' + verts + ' 顶点 / ' + bl + ' 骨骼';
     var warn = false;
     if (auto) {
       txt += '　骨骼跟随列数，导出与预览一致';
-    } else if (bl < cols) {
-      warn = true;
-      txt += '　骨骼少于列数 → 只有 ' + Math.max(1, bl - 1) + ' 段折线，遇到大曲率（漩涡）会明显变形';
+    } else {
+      /* ⚠️ 说清楚：骨骼数**只影响导出**（Spine 里的折线段数），预览永远按「网格列」画。
+         （2026-12-10 用户反馈「关闭骨骼跟随网格列后改骨骼画面不变」——
+         这不是 bug，是设计如此；但必须写出来，否则会以为没生效。）
+         预览为什么不用骨骼数：预览是 Canvas2D 直接沿中心线铺四边形，
+         没有骨骼蒙皮这个概念；骨骼只在导出到 Spine 时才有意义。 */
+      txt += '　骨骼只影响「导出到 Spine」的折线段数（' + Math.max(1, bl - 1) + ' 段），预览始终按网格列画';
+      if (bl < cols) {
+        warn = true;
+        txt += '；骨骼少于列数，大曲率（漩涡）时会明显变形';
+      }
     }
-    /* 大曲率 + 尾部平滑会「吃掉」转角：实测一条转了 483° 的螺旋，
-       平滑 1 把导出总转角压到 406°、最大点偏差 6.15；关掉平滑则是 477°/1.75。
-       所以提醒一句 —— 平滑是给「漩涡起步那一下的急弯」用的，轨迹本身就很顺时应该关。 */
-    var sw = Number(tr.smoothTail);
-    if (!isFinite(sw)) sw = 1;
     if (sw > 0 && tr.enabled) {
       txt += '　尾部平滑=' + sw + '（轨迹有大曲率时会削弱形状，可设 0 关闭）';
     }
@@ -27879,7 +27894,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.23',
+    version: '2.24',
     enter: enter,
     leave: leave,
     getState: function () {
