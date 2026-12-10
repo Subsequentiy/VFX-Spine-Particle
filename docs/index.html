@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.19</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.20</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.19</span>
+          <span class="version">v2.20</span>
         </div>
       </div>
     </aside>
@@ -17102,10 +17102,38 @@ window.addEventListener('unhandledrejection', function (event) {
        `fill()` 的 nonzero 规则在自交处相互抵消 —— 结果是带子被啃掉一块、
        边缘冒出尖刺。而导出到 Spine 用的是**逐格四边形**网格，
        折叠只表现为相邻格重叠、不会抵消，所以那边看不出问题。
-       现在预览也改成逐格四边形：**和导出的拓扑完全一致**，
-       折叠的表现也就和 Spine 一样（重叠而不是缺口），两边看着一致。
-       相邻格沿拖尾方向外扩 0.7px 盖住抗锯齿细缝；
-       半透明时走离屏层，避免重叠处 alpha 累加成横纹。 */
+
+       现在的做法（2026-12-10 第二次修正）：
+       把**每一格拆成两个三角形**（三角形不可能自交 → 不会抵消），
+       并且**所有格子放进同一个路径、只 fill 一次** ——
+       一次 fill 意味着相邻格共享边被光栅化器合并，**不会出现格子之间的接缝线**；
+       重叠处 winding 相加（不为 0），也不会被抵消出洞。
+       于是「无接缝」和「不抵消」两个要求同时满足。
+
+       贴图模式仍然必须逐格 clip + drawImage（每格取不同的贴图切片），
+       那部分见下面的分支。 */
+    if (!timg) {
+      tctx.beginPath();
+      for (var cs = 0; cs < cols; cs++) {
+        var us0 = cs / cols, us1 = (cs + 1) / cols;
+        var ws0 = w * trailWidthProfile(cfg, us0) * 0.5;
+        var ws1 = w * trailWidthProfile(cfg, us1) * 0.5;
+        var ps0 = geo.pts[cs], ps1 = geo.pts[cs + 1];
+        var ns0 = geo.normals[cs], ns1 = geo.normals[cs + 1];
+        var sA0 = toScreen(ps0.x + ns0.x * ws0, ps0.y + ns0.y * ws0);
+        var sB0 = toScreen(ps0.x - ns0.x * ws0, ps0.y - ns0.y * ws0);
+        var sA1 = toScreen(ps1.x + ns1.x * ws1, ps1.y + ns1.y * ws1);
+        var sB1 = toScreen(ps1.x - ns1.x * ws1, ps1.y - ns1.y * ws1);
+        /* 三角形 1：A0 - A1 - B1 ；三角形 2：A0 - B1 - B0（同向，并集 = 整格） */
+        tctx.moveTo(sA0[0], sA0[1]); tctx.lineTo(sA1[0], sA1[1]); tctx.lineTo(sB1[0], sB1[1]);
+        tctx.closePath();
+        tctx.moveTo(sA0[0], sA0[1]); tctx.lineTo(sB1[0], sB1[1]); tctx.lineTo(sB0[0], sB0[1]);
+        tctx.closePath();
+      }
+      tctx.fill();
+      tctx.restore();
+      return;
+    }
     for (var c = 0; c < cols; c++) {
       var u0 = c / cols, u1 = (c + 1) / cols;
       var w0 = w * trailWidthProfile(cfg, u0) * 0.5;
@@ -27779,7 +27807,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.19',
+    version: '2.20',
     enter: enter,
     leave: leave,
     getState: function () {
