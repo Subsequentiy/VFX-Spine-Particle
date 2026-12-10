@@ -3096,7 +3096,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.42</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.43</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3224,7 +3224,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.42</span>
+          <span class="version">v2.43</span>
         </div>
       </div>
     </aside>
@@ -18468,7 +18468,9 @@ window.addEventListener('unhandledrejection', function (event) {
        这是编辑辅助：不导出、录制时也不画（走 overlays === false 那条路就不进这里）。
        ⚠️ 2026-12-10 多力场后**只给选中的那个画箭头**：三个力场的箭头叠在一起
        会糊成一片，反而看不出任一力场的方向。 */
-    if (isSel && mf.showArrows) drawFieldArrows(ctx, mf, 'force', zoom, sx, sy, radius, infinite, modeCol);
+    /* 受力箭头**不再绘制**（2026-12-10 按用户要求删除「方向可视化 / 箭头间距」那两行）。
+       `drawFieldArrows()` 函数与 showArrows / arrowDensity 字段保留：
+       只为读老工程不报错，也方便以后想恢复时少改几处 —— 但界面没有入口，不会再触发。 */
     }
   }
 
@@ -19173,6 +19175,29 @@ window.addEventListener('unhandledrejection', function (event) {
         '<input class="pt-range" type="range"' + attrs + ' aria-label="' + aria + '（滑杆）">' +
       '</span>' +
       '<input class="pt-num" type="number"' + attrs + ' aria-label="' + aria + '">' +
+      '</div>';
+  }
+
+  /* X / Y 并排一行 + 一颗复位按钮（2026-12-10 按用户要求加，用于力场 / 漩涡中心）。
+     结构完全复刻「对象属性 → 位置」那一行（`.pt-xy-field`：标签 / 两个框 / 18px 复位），
+     所以三处的位置行长得一模一样 —— 用户给的参考图就是这个布局。
+     `resetAttr` 是复位按钮上的 data 属性名（如 `data-force-reset`），
+     事件委托按它分发；复位语义是**两轴一起归零**。 */
+  function fXYRow(label, basePath, resetAttr, opts) {
+    opts = opts || {};
+    var when = opts.when ? ' data-when="' + opts.when + '"' : '';
+    var aria = opts.ariaName || label;
+    return '<div class="pt-field pt-xy-field"' + when + '>' +
+      '<span class="pt-label">' + label + '</span>' +
+      '<span class="pt-inline">' +
+        '<input class="pt-num" type="number" step="' + (opts.step != null ? opts.step : 10) + '"' +
+          ' data-path="' + basePath + 'x" data-kind="num" aria-label="' + aria + ' X">' +
+        '<input class="pt-num" type="number" step="' + (opts.step != null ? opts.step : 10) + '"' +
+          ' data-path="' + basePath + 'y" data-kind="num" aria-label="' + aria + ' Y">' +
+      '</span>' +
+      '<button class="pt-pos-reset" type="button" ' + resetAttr + '="xy"' +
+        ' aria-label="' + aria + '归零（X / Y 一起）">' +
+        '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>';
   }
 
@@ -22069,45 +22094,35 @@ window.addEventListener('unhandledrejection', function (event) {
               (F.length > 1 ? '' : ' disabled') + ' title="删除当前选中的力场">−</button>' +
           '</div>';
       })() +
+      /* 力场中心 X / Y（2026-12-10 按用户要求）：
+         · 布局改成和「对象属性 → 位置」一样：X Y 并排 + 一颗 ↺（用户给的图 1）；
+         · 位置整行挪到「选择」和「强度」之间（用户指定）。
+         复位按钮的语义也从「只清一轴」改成**两轴一起归零**（和位置复位一致）。 */
+      fXYRow('位置', 'modifiers.forces.<SEL>.', 'data-force-reset',
+        { step: 10, when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场中心' }) +
       fModeRow('强度', 'modifiers.forces.<SEL>.strengthMode', 'modifiers.forces.<SEL>.strengthMin', 'modifiers.forces.<SEL>.strengthMax', {
         step: 50, fixedPath: 'modifiers.forces.<SEL>.strength',
         when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场强度'
       }) +
       fCycle('模式', 'modifiers.forces.<SEL>.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.forces.<SEL>.enabled=true', true) +
-      /* 方向可视化：在画布上按格画出受力箭头（只画不导出） */
-      fCheck('方向可视化', 'modifiers.forces.<SEL>.showArrows', 'modifiers.forces.<SEL>.enabled=true') +
-      fNum('箭头间距', 'modifiers.forces.<SEL>.arrowDensity', { step: 10, min: 12, when: 'modifiers.forces.<SEL>.enabled=true;modifiers.forces.<SEL>.showArrows=true', ariaName: '力场箭头间距' }) +
+      /* 「方向可视化 / 箭头间距」已于 2026-12-10 按用户要求**删除**（用户给的图 2 就是那两行）。
+         画布上的受力箭头一起不再画（见 drawForceGizmo 里那句已去掉的 drawFieldArrows 调用），
+         `showArrows` / `arrowDensity` 字段只为读老工程保留，不再生效。 */
       /* 「影响半径」按用户要求改叫「半径」，默认 **0**（= 无限范围，全局力场）。
          参考站那边也是 radius=0 表示无限。 */
       fNum('半径', 'modifiers.forces.<SEL>.radius', { step: 10, min: 0, when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场半径' }) +
       fCycle('衰减', 'modifiers.forces.<SEL>.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.forces.<SEL>.enabled=true', true) +
-      /* X / Y 后面各挂一颗「归零」按钮（2026-12-07 按用户要求）：
-         力场中心回到系统原点。用的是行尾那格 18px（和「位置复位」「旋转复位」同一列）。 */
-      fNum('X', 'modifiers.forces.<SEL>.x', {
-        step: 10, when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场中心 X',
-        extra: '<button class="pt-pos-reset" type="button" data-force-reset="x" aria-label="力场中心 X 归零">&#8635;</button>'
-      }) +
-      fNum('Y', 'modifiers.forces.<SEL>.y', {
-        step: 10, when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场中心 Y',
-        extra: '<button class="pt-pos-reset" type="button" data-force-reset="y" aria-label="力场中心 Y 归零">&#8635;</button>'
-      }) +
       /* 漩涡（2026-12-08 按用户要求拆成**独立影响器**，不再挤在力场的「模式」里）：
          绕一个中心旋转位移，两种模式 —— 原地旋转 / 一边扩散一边旋转。
          参数和力场那组同构（强度 / 半径 / 衰减 / X / Y / 方向可视化），
          另外多两项：旋转方向、扩散速度（仅扩散模式）。 */
       fCheck('漩涡', 'modifiers.swirl.enabled', null, null, { head: true }) +
-      /* 漩涡中心 X / Y（2026-12-10 按用户要求**移到「漩涡模式」上面**）：
-         中心是「在哪儿旋」的前置条件，先定中心再定模式更符合操作顺序。
-         后面各挂一颗「归零」按钮（2026-12-07 按用户要求）：
-         漩涡中心回到系统原点，用行尾那格 18px（和「位置复位」同一列）。 */
-      fNum('X', 'modifiers.swirl.x', {
-        step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心 X',
-        extra: '<button class="pt-pos-reset" type="button" data-swirl-reset="x" aria-label="漩涡中心 X 归零">&#8635;</button>'
-      }) +
-      fNum('Y', 'modifiers.swirl.y', {
-        step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心 Y',
-        extra: '<button class="pt-pos-reset" type="button" data-swirl-reset="y" aria-label="漩涡中心 Y 归零">&#8635;</button>'
-      }) +
+      /* 漩涡中心 X / Y（2026-12-10 按用户要求）：
+         · 位置在「漩涡模式」**上面**（中心是「在哪儿旋」的前置条件）；
+         · 布局也改成「X Y 并排 + 一颗 ↺」，和力场 / 对象属性位置完全同款；
+         · 复位语义从「只清一轴」改成**两轴一起归零**。 */
+      fXYRow('位置', 'modifiers.swirl.', 'data-swirl-reset',
+        { step: 10, when: 'modifiers.swirl.enabled=true', ariaName: '漩涡中心' }) +
       fCycle('漩涡模式', 'modifiers.swirl.mode', [['rotate', '静止'], ['spread', '运动']], 'modifiers.swirl.enabled=true', true) +
       /* 旋转速度：固定 / 随机（2026-12-08 按用户要求加，随机默认 150~300）。
          用和重力 / 风同一套「值 + ▾ 切固定随机」的控件。 */
@@ -28038,10 +28053,11 @@ window.addEventListener('unhandledrejection', function (event) {
          （2026-12-10 多力场后只作用于**当前选中的那个力场**。） */
       var fres = event.target.closest('[data-force-reset]');
       if (fres) {
-        var faxis = fres.getAttribute('data-force-reset') === 'y' ? 'y' : 'x';
+        /* 2026-12-10：X / Y 改成**并排一行 + 一颗 ↺**（和「位置」同款），
+           所以复位语义也统一成「两轴一起归零」（以前是每轴一颗按钮、只清一轴）。 */
         var mfr = selForce();
         if (mfr) {
-          if (faxis === 'y') mfr.y = 0; else mfr.x = 0;
+          mfr.x = 0; mfr.y = 0;
           var fBase = 'modifiers.forces.' + forceSelIdx() + '.';
           syncPath(fBase + 'x');
           syncPath(fBase + 'y');
@@ -28101,10 +28117,10 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 漩涡中心的 X / Y 归零（2026-12-08 独立模块） */
       var sres = event.target.closest('[data-swirl-reset]');
       if (sres) {
-        var saxis = sres.getAttribute('data-swirl-reset') === 'y' ? 'y' : 'x';
+        /* 同上：并排一行 + 一颗 ↺ → 两轴一起归零 */
         var msr = sys().modifiers && sys().modifiers.swirl;
         if (msr) {
-          if (saxis === 'y') msr.y = 0; else msr.x = 0;
+          msr.x = 0; msr.y = 0;
           syncPath('modifiers.swirl.x');
           syncPath('modifiers.swirl.y');
           draw();
@@ -28952,7 +28968,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.42',
+    version: '2.43',
     enter: enter,
     leave: leave,
     getState: function () {
