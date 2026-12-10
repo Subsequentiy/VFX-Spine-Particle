@@ -3111,7 +3111,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.46</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.47</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3239,7 +3239,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.46</span>
+          <span class="version">v2.47</span>
         </div>
       </div>
     </aside>
@@ -13393,6 +13393,13 @@ window.addEventListener('unhandledrejection', function (event) {
      太大又会在离中心还很远时就把粒子吸住/吃掉。6 是个稳定的「贴上了」的判据。 */
   var FORCE_SNAP_DIST = 6;
 
+  /* 粒子出生后**多久才允许被吸附/吃掉**（秒，约 6 帧）。
+     用途见力场段 `maySnap` 的说明：让粒子先飞出去一下再被吸，
+     避免「发射点和力场中心重合时第一帧就被钉死在中心」。
+     取 0.05 秒 = 30fps 下约 1.5 帧、120Hz 模拟步长下约 6 步 ——
+     足够让粒子离开出生点、又短到看不出延迟。 */
+  var FORCE_SNAP_DELAY = 0.05;
+
   /* 新建一个力场项的默认值（与改动前的单力场默认值逐字段相同）。
      增删力场、以及工程里 forces 缺失时的兜底都用它。 */
   function newForceField() {
@@ -15212,6 +15219,16 @@ window.addEventListener('unhandledrejection', function (event) {
         var prevD = (typeof p[snapKey] === 'number') ? p[snapKey] : null;
         p[snapKey] = fdist;
         var crossed = (wantSnap && prevD != null && fdist > prevD);
+        /* ⚠️ 粒子出生后的**头几帧不允许吸附**（2026-12-10 按用户反馈调整）。
+           起因：发射点和力场中心重合时（都在原点），粒子一出生就满足「到中心了」，
+           于是**第一帧就被钉死在中心**、根本没机会飞出去 ——
+           用户看到的就是「力场中心一开始就有个粒子」。
+           最初试过「必须曾经离开中心 4 倍阈值」的门槛，但那个太严：
+           力场较强时粒子最多只能飞到 10 来个单位、**永远够不到门槛**，
+           结果一直吸不到中心（实测距离在 3.5~12.5 之间来回振荡）。
+           改用**时间门槛**：出生后过了 `FORCE_SNAP_DELAY`（约 6 帧）才允许吸附 ——
+           既保证「先飞出去一下」（用户认可的过程），又不会因为力度大就永远吸不到。 */
+        var maySnap = (p.age > FORCE_SNAP_DELAY);
         if (wantSnap && (mForce.snapToCenter || mForce.dieAtCenter)) {
           /* 「到中心了」的**动态阈值**（2026-12-10 第三版，用户反馈「没有全部聚到中心」）：
              只靠 `crossed`（越过中心）是不够的 —— 粒子被吸到中心附近后速度降到很低，
@@ -15224,7 +15241,7 @@ window.addEventListener('unhandledrejection', function (event) {
           var fvlen = Math.sqrt((Number(p.fvx) || 0) * (Number(p.fvx) || 0)
                               + (Number(p.fvy) || 0) * (Number(p.fvy) || 0));
           var reachDist = Math.max(FORCE_SNAP_DIST, fvlen * dt * 1.5);
-          if (crossed || fdist <= reachDist) {
+          if (maySnap && (crossed || fdist <= reachDist)) {
             if (mForce.dieAtCenter) {
               /* 中心即死亡：当场结束这颗粒子 —— 和漩涡的「中心即死亡」同一套写法。
                  ⚠️ 外层循环是 `for (i = parts.length-1; i >= 0; i--)` 倒着走的，
@@ -15233,8 +15250,10 @@ window.addEventListener('unhandledrejection', function (event) {
               continue;
             }
             if (mForce.snapToCenter) {
-              /* 吸附到中心：贴到中心 + 速度全部归零，于是不会再满速冲过中心来回振荡。
-                 多颗粒子最终都会落到同一点上（力场中心）。
+              /* 吸附到中心：贴到中心 + 速度全部归零。
+                 ⚠️ 光靠这一下是不够的 —— 后面漩涡 / 重力 / 风 / 其它力场还会推它，
+                 所以这里打一个**锁标记** `p.fSnapLock<fi>`，
+                 循环末尾每帧都会把位置重新钉回中心（见那里的说明）。
                  ⚠️ 漩涡开启时不能直接写 p.x（位置由极坐标接管），改累加 swOx / swOy。 */
               if (mSwirl && mSwirl.enabled) {
                 p.swOx = (Number(p.swOx) || 0) + (fx - p.x);
@@ -15246,6 +15265,7 @@ window.addEventListener('unhandledrejection', function (event) {
               p.vx = 0; p.vy = 0;
               p.swR = 0;
               p[snapKey] = 0;
+              p['fSnapLock' + fi] = true;
               continue;
             }
           }
@@ -15442,6 +15462,39 @@ window.addEventListener('unhandledrejection', function (event) {
         p.spin = (Number(p.spin) || 0) +
           lifeSpin(lifeCfg.spin, p.age / p.life, p.spinRand) * dt;
         p.rot = (Number(p.rot0) || 0) + p.spin;
+      }
+      /* 拖尾历史采样（2026-12-08）：每帧把当前位置压进 p.history。
+         和参考站的做法一致 —— 拖尾不是「贴图拉长」，而是回溯这些历史点连成带子。
+         只在该系统开了拖尾时才记，关着时零开销。
+         上限保护：每颗粒子最多留 TRAIL_HIST_MAX 个点，
+         拖尾长度能覆盖的时间窗远小于它，多出来的点纯属占内存。 */
+      /* ⚠️ 「吸附到中心」的**最终落点**（2026-12-10 第三次修正，用户要求「完全吸到中心点」）。
+         为什么不能只靠上面力场段那一次性吸附：粒子被拉到中心附近后，
+         **漩涡 / 重力 / 风 / 其它力场**的位移还会继续作用（尤其漩涡在扩散时
+         每帧都按极坐标重算位置），于是粒子被来回推、停在**中心附近**而不是中心点上。
+         所以吸附一旦成立就在这里打一个**锁标记**（`p.fSnapLock<fi>`）：
+         之后每帧（不论别的力怎么推）都把位置直接钉在该力场的中心，
+         直到吸附开关被关掉 / 力场被删掉 / 粒子死亡。
+         顺序：**先锁定、后记录历史** —— 历史点记的是钉住之后的位置，
+         拖尾末端才不会因为「锁前锁后两个位置」而抖出一条折线。 */
+      if (forceList.length) {
+        for (var fl = 0; fl < forceList.length; fl++) {
+          var mfLock = forceList[fl];
+          if (!mfLock || String(mfLock.mode || 'attract') !== 'attract') continue;
+          var lkKey = 'fSnapLock' + fl;
+          if (!mfLock.snapToCenter) {
+            /* 吸附被关掉 / 改成斥力 → 释放锁定，让粒子恢复自由运动（否则会永远钉着不走） */
+            if (p[lkKey]) delete p[lkKey];
+            continue;
+          }
+          if (p[lkKey]) {
+            /* 已锁定：每帧把位置钉回该力场**当前**的中心（中心可以拖着走 / 随时间变） */
+            var lfx = Number(mfLock.x) || 0, lfy = Number(mfLock.y) || 0;
+            p.x = lfx; p.y = lfy;
+            p.vx = 0; p.vy = 0; p.fvx = 0; p.fvy = 0;
+            p.swR = 0; p.swOx = 0; p.swOy = 0;
+          }
+        }
       }
       /* 拖尾历史采样（2026-12-08）：每帧把当前位置压进 p.history。
          和参考站的做法一致 —— 拖尾不是「贴图拉长」，而是回溯这些历史点连成带子。
@@ -29163,7 +29216,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.46',
+    version: '2.47',
     enter: enter,
     leave: leave,
     getState: function () {
