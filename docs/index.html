@@ -2282,6 +2282,42 @@ body.particle-active .sidebar { display: none !important; }
    强调色的来由照旧：2026-10-31 它混在表单里找不着，所以给了描边 + 淡紫底 + 反白字；
    它是这一行里唯一会改模型数据的按钮，看得出区别更好。尺寸不再跟 .pt-btn 走，
    改成和 .pt-mode-toggle / .pt-seed-toggle 同类的小按钮：18 × 25。 */
+/* 力场选择器 + 添加 / 删除（2026-12-10 按用户要求加）：
+   一行三件：标签「力场」+ 若干编号按钮（1/2/3，选中的高亮）+ ＋ / −。
+   编号按钮宽度 26px、高 25px，和右栏其它小控件同高；
+   ＋ / − 跟 `.pt-pos-reset` 同一列（行尾 18px）。 */
+#pt-right .pt-field.pt-force-pick-row {
+  display: flex; align-items: center; gap: 5px;
+}
+#pt-right .pt-field.pt-force-pick-row > .pt-label { flex: none; }
+#pt-right .pt-force-picks { display: flex; gap: 4px; margin-left: auto; }
+#pt-right .pt-force-pick {
+  width: 26px; height: 25px; padding: 0;
+  display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 5px;
+  background: #0c0e13; color: var(--text-2);
+  font-size: 11px; font-weight: 600; cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
+}
+#pt-right .pt-force-pick:hover { border-color: var(--accent); color: var(--text); }
+#pt-right .pt-force-pick.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: color-mix(in srgb, #d6c9ff calc(var(--ui-accent-inv) * 100%), #000);
+}
+#pt-right .pt-force-add, #pt-right .pt-force-del {
+  width: 18px; height: 25px; padding: 0; flex: none;
+  display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 5px;
+  background: #14171d; color: var(--text-2);
+  font-size: 12px; font-weight: 700; cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
+}
+#pt-right .pt-force-add:hover:not(:disabled),
+#pt-right .pt-force-del:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+#pt-right .pt-force-add:disabled, #pt-right .pt-force-del:disabled {
+  opacity: .35; cursor: not-allowed;
+}
 .pt-pos-reset {
   width: 18px; height: 25px; padding: 0;
   display: grid; place-items: center;
@@ -3060,7 +3096,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.40</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.41</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3188,7 +3224,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.40</span>
+          <span class="version">v2.41</span>
         </div>
       </div>
     </aside>
@@ -13333,6 +13369,28 @@ window.addEventListener('unhandledrejection', function (event) {
     return u;
   }
 
+  /* 力场：最多几个（2026-12-10 按用户要求「最多 3 个，可以增加删除」） */
+  var MAX_FORCES = 3;
+
+  /* 新建一个力场项的默认值（与改动前的单力场默认值逐字段相同）。
+     增删力场、以及工程里 forces 缺失时的兜底都用它。 */
+  function newForceField() {
+    return {
+      enabled: false,
+      mode: 'attract',
+      showArrows: false,
+      arrowDensity: 70,
+      x: 0,
+      y: 0,
+      radius: 0,
+      strengthMode: 'fixed',
+      strength: 1000,
+      strengthMin: 600,
+      strengthMax: 1400,
+      falloff: 'linear'
+    };
+  }
+
   function newSystem(index) {
     return {
       id: 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36),
@@ -13575,20 +13633,14 @@ window.addEventListener('unhandledrejection', function (event) {
              falloff         衰减：linear（1−d/r）/ constant（恒定）/ inverse（1/d）
              showArrows      方向可视化：在画布上按格画出每处的受力箭头（编辑辅助，不导出）
              arrowDensity    箭头间距（屏幕像素），越小越密 */
-        force: {
-          enabled: false,
-          mode: 'attract',
-          showArrows: false,
-          arrowDensity: 70,
-          x: 0,
-          y: 0,
-          radius: 0,
-          strengthMode: 'fixed',
-          strength: 1000,
-          strengthMin: 600,
-          strengthMax: 1400,
-          falloff: 'linear'
-        },
+        /* 力场（2026-12-10 按用户要求从「单个」改成**最多 3 个同时生效**）：
+           改成数组 `forces`，每项字段与原来完全一致（所以物理算式一个字没变），
+           默认给 1 个（和改动前的单力场行为一致）。
+           ⚠️ 老工程存的是 `modifiers.force`（一个对象），导入时由
+           `applyProject` 里的迁移逻辑转成 `forces: [force]`。
+           `forceSel` 是「当前选中的力场下标」——属性面板显示的就是它的属性。 */
+        forces: [newForceField()],
+        forceSel: 0,
         /* 漩涡（2026-12-08 按用户要求拆成**独立影响器模块**，不再挂在力场的 mode 里）：
            绕一个中心旋转位移。两种模式（按用户命名）：
              mode = 'rotate' 「静止」：半径不变，只转角度
@@ -14914,8 +14966,12 @@ window.addEventListener('unhandledrejection', function (event) {
     var mGrav = m.gravity || {};
     var mNoise = m.noise || {};
     /* 径向力场（2026-12-07）：单独一个模块，和噪波里的贴图力场互不冲突。
-       这里先取好引用，禁用时下面那一整段直接跳过，零开销。 */
-    var mForce = m.force || {};
+       ⚠️ 2026-12-10 起是**最多 3 个同时生效**（`forces` 数组）。
+       这里同时兼容老工程 / 手写工程里的单数 `force`：它只在内存里兜底，
+       存档一律写数组（迁移在 applyProject 里做）。
+       全部禁用时，下面那一整段循环会立刻 continue，零开销。 */
+    var forceList = Array.isArray(m.forces) ? m.forces
+      : (m.force && typeof m.force === 'object' ? [m.force] : []);
     /* 漩涡（2026-12-08 独立模块）：关着时下面整段跳过，零开销。 */
     var mSwirl = m.swirl || {};
     /* 拖尾（2026-12-08）：开启时每帧给粒子记一个历史点 —— 拖尾是回溯这些点画出来的。
@@ -15052,7 +15108,13 @@ window.addEventListener('unhandledrejection', function (event) {
               穿过中心后方向反转、被拉回来，惯性又不会让它飞太远）；
            ③ 位移直接累进 baseX/baseY 与 p.x/p.y，下一帧接着算，轨迹才连贯。
          中心的 x/y 是**相对系统位置的局部偏移**（和参考站一致），
-         radius ≤ 0 视为无限范围（全局力场）。 */
+         radius ≤ 0 视为无限范围（全局力场）。
+         ⚠️ 2026-12-10 支持**最多 3 个力场同时生效**：这一段原封不动地包进
+         `for (fi …)` 里逐力场算一遍，速度与速度上限都是**累加**的 ——
+         所以只有 1 个力场时结果与改动前逐字节一致，多个时就是叠加。
+         （随机系数沿用 p.gravRand，不额外抽随机数，首尾循环不受影响。） */
+      for (var fi = 0; fi < forceList.length; fi++) {
+      var mForce = forceList[fi];
       if (mForce && mForce.enabled) {
         var fx = Number(mForce.x) || 0;
         var fy = Number(mForce.y) || 0;
@@ -15102,7 +15164,11 @@ window.addEventListener('unhandledrejection', function (event) {
           var fvm = Math.sqrt(p.fvx * p.fvx + p.fvy * p.fvy);
           if (fvm > fStr && fvm > 0) { p.fvx = p.fvx / fvm * fStr; p.fvy = p.fvy / fvm * fStr; }
         }
-        var fddx = p.fvx * dt, fddy = p.fvy * dt;
+      }
+      }
+      /* 位移每帧只落一次（多个力场已经把速度叠加好了，这里统一推进位置） */
+      if (p.fvx !== undefined || p.fvy !== undefined) {
+        var fddx = (p.fvx || 0) * dt, fddy = (p.fvy || 0) * dt;
         /* 位移直接写进 p.x / p.y：下一帧接着算，轨迹才连贯。
            （参考站另外还累进一份 baseX/baseY 给自己内部的噪波采样用；
            我们这边噪波直接读 p.x，所以一份就够，不用再存第二份。）
@@ -18273,10 +18339,44 @@ window.addEventListener('unhandledrejection', function (event) {
      顶层之后就正常了。 */
   var forceHandle = { sx: 0, sy: 0, r: 0, hover: false, drag: null };
 
+  /* 当前系统「选中的那个力场」与其下标（2026-12-10 多力场）。
+     `forceSel` 可能越界（删到只剩 1 个、或手改工程），所以每次都夹一遍。
+     返回 undefined 表示没有力场（调用方自己判断）。 */
+  function forceSelIdx(s) {
+    s = s || sys();
+    var F = (s.modifiers && Array.isArray(s.modifiers.forces)) ? s.modifiers.forces : [];
+    if (!F.length) return 0;
+    var k = Math.round(Number(s.modifiers.forceSel) || 0);
+    return (k >= 0 && k < F.length) ? k : 0;
+  }
+  function selForce(s) {
+    s = s || sys();
+    var F = (s.modifiers && Array.isArray(s.modifiers.forces)) ? s.modifiers.forces : [];
+    return F.length ? F[forceSelIdx(s)] : undefined;
+  }
+
+  /* 力场手柄 / 可视化用的「全部力场」列表（兼容老工程的单数 force）：
+     物理那边有自己的 forceList，这里是渲染 / 手柄侧的同口径读取。 */
+  function forceListOf(s) {
+    var m = (s && s.modifiers) || {};
+    if (Array.isArray(m.forces)) return m.forces;
+    if (m.force && typeof m.force === 'object') return [m.force];
+    return [];
+  }
+
   function drawForceGizmo(ctx, s, cx, cy, zoom) {
-    var mf = s.modifiers && s.modifiers.force;
-    if (!mf || !mf.enabled) { forceHandle.r = 0; return; }
+    /* 2026-12-10 改成多力场：把**所有启用**的力场都画出来（一眼能看到三个中心
+       分别在哪儿），但**只有当前选中的那个可拖**（forceHandle 只写给它），
+       其余用灰调 + 不画箭头 —— 否则三个手柄叠在一起，拖谁都分不清、
+       箭头也会互相盖成一团。 */
+    var list = forceListOf(s);
+    var selI = forceSelIdx(s);
+    forceHandle.r = 0;                     /* 先复位，下面只为选中的那个重新打开 */
     var dpr = canvasMetrics().dpr;
+    for (var fgi = 0; fgi < list.length; fgi++) {
+    var mf = list[fgi];
+    if (!mf || !mf.enabled) continue;
+    var isSel = (fgi === selI);
     var rawR = (mf.radius === undefined) ? 0 : Number(mf.radius);
     var infinite = !isFinite(rawR) || rawR <= 0;
     var radius = infinite ? Infinity : Math.max(0, rawR);
@@ -18285,14 +18385,19 @@ window.addEventListener('unhandledrejection', function (event) {
     var sx = cx + wp[0] * zoom;
     var sy = cy - wp[1] * zoom;
     var K = 14 * dpr;                 /* 可点区域半径（设备像素） */
-    forceHandle.sx = sx;
-    forceHandle.sy = sy;
-    forceHandle.r = K;
+    if (isSel) {
+      forceHandle.sx = sx;
+      forceHandle.sy = sy;
+      forceHandle.r = K;
+    }
     var fModeG = String(mf.mode || 'attract');
     var repel = fModeG === 'repel';
-    /* 吸力青色、斥力橙色；悬停 / 拖拽时提亮成黄色，反馈「抓住了」 */
-    var modeCol = repel ? '#fb923c' : '#22d3ee';
-    var col = forceHandle.drag ? '#ffe066' : (forceHandle.hover ? '#ffd166' : modeCol);
+    /* 吸力青色、斥力橙色；悬停 / 拖拽时提亮成黄色，反馈「抓住了」。
+       未选中的力场统一用灰调，和「可编辑的那个」区分开。 */
+    var modeCol = isSel ? (repel ? '#fb923c' : '#22d3ee') : '#7a8290';
+    var col = isSel
+      ? (forceHandle.drag ? '#ffe066' : (forceHandle.hover ? '#ffd166' : modeCol))
+      : modeCol;
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
@@ -18309,8 +18414,9 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.fillStyle = modeCol;
       ctx.fill();
       ctx.globalAlpha = 1;
-    } else {
-      /* 无限范围：不画半径圈（会绕出画布），改在画布四角画角标提示「全局」 */
+    } else if (isSel) {
+      /* 无限范围：不画半径圈（会绕出画布），改在画布四角画角标提示「全局」。
+         只有选中那个才画 —— 多个力场都画的话四条边会被角标叠满。 */
       ctx.strokeStyle = col;
       ctx.globalAlpha = .5;
       ctx.lineWidth = 1.5 * dpr;
@@ -18342,7 +18448,7 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.arc(sx, sy, 2.4 * dpr, 0, Math.PI * 2);
     ctx.fill();
     /* 拖拽时的虚线十字，提示「正跟着鼠标」 */
-    if (forceHandle.drag) {
+    if (isSel && forceHandle.drag) {
       ctx.setLineDash([4 * dpr, 4 * dpr]);
       ctx.globalAlpha = .8;
       ctx.beginPath();
@@ -18359,8 +18465,11 @@ window.addEventListener('unhandledrejection', function (event) {
        所以看到的就是粒子真正会往哪儿走。
        箭头长度按「衰减后的力大小」缩放，于是近处箭头长、远处箭头短
        （漩涡 + 线性衰减时，就是参考图那种长短不一的环绕箭头）。
-       这是编辑辅助：不导出、录制时也不画（走 overlays === false 那条路就不进这里）。 */
-    if (mf.showArrows) drawFieldArrows(ctx, mf, 'force', zoom, sx, sy, radius, infinite, modeCol);
+       这是编辑辅助：不导出、录制时也不画（走 overlays === false 那条路就不进这里）。
+       ⚠️ 2026-12-10 多力场后**只给选中的那个画箭头**：三个力场的箭头叠在一起
+       会糊成一片，反而看不出任一力场的方向。 */
+    if (isSel && mf.showArrows) drawFieldArrows(ctx, mf, 'force', zoom, sx, sy, radius, infinite, modeCol);
+    }
   }
 
   /* 漩涡标记（2026-12-08 按用户要求拆成独立模块后独立画）：中心 + 半径圈 + 可选箭头。
@@ -21923,26 +22032,59 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 径向力场（2026-12-07 按用户要求，照参考站搬过来）：吸力 / 斥力 + 半径 + 强度 + 衰减。
          它和「贴图力场」是两个独立模块：贴图力场是坡面、这个是点吸点斥，
          两个都开就叠加。开关 + 一组参数，排在噪波这一块的最后。 */
-      fCheck('力场', 'modifiers.force.enabled', null, null, { head: true }) +
-      fModeRow('强度', 'modifiers.force.strengthMode', 'modifiers.force.strengthMin', 'modifiers.force.strengthMax', {
-        step: 50, fixedPath: 'modifiers.force.strength', when: 'modifiers.force.enabled=true', ariaName: '力场强度'
+      /* 力场（2026-12-10 按用户要求改成**最多 3 个同时生效**）：
+         · 标题行那颗开关 = **当前选中的那个力场**的开关；
+         · 紧跟一行「力场 N」选择器 + 添加 / 删除（用户指定放在「强度」上面）；
+         · 下面所有属性行都绑 `modifiers.forces.<选中下标>.xxx`，
+           所以选力场 2 时下面显示、修改的就是力场 2 的属性。
+         为什么用「动态下标路径」而不是给三个力场各渲染一套控件：
+         各渲染一套会让面板变成三倍长、而且分不清哪个在生效；
+         选中式更符合用户描述的交互（「选中力场1下面的属性就是力场1的」）。 */
+      (function () {
+        /* ⚠️ buildPanels 只拼 HTML 字符串、手里没有系统对象，所以这里必须走 `sys()`
+           取「当前系统」—— 不能像物理 / 手柄那边那样直接用局部变量 `s`。 */
+        var cs = sys();
+        var F = (cs && cs.modifiers && Array.isArray(cs.modifiers.forces)) ? cs.modifiers.forces : [];
+        if (!F.length) F = [newForceField()];
+        var sel = Math.min(Math.max(0, Math.round(Number(cs.modifiers.forceSel) || 0)), F.length - 1);
+        var canAdd = F.length < MAX_FORCES;
+        /* 选择器：每加一个力场多一颗编号按钮，选中的高亮 */
+        var pick = '';
+        for (var pi = 0; pi < F.length; pi++) {
+          pick += '<button type="button" class="pt-force-pick' + (pi === sel ? ' is-on' : '') + '"' +
+            ' data-force-pick="' + pi + '" aria-pressed="' + (pi === sel ? 'true' : 'false') + '"' +
+            ' title="选中力场 ' + (pi + 1) + '">' + (pi + 1) + '</button>';
+        }
+        return '<div class="pt-field pt-force-pick-row">' +
+            '<span class="pt-label">力场</span>' +
+            '<span class="pt-force-picks">' + pick + '</span>' +
+            '<button class="pt-force-add" type="button" data-force-add="1"' +
+              (canAdd ? '' : ' disabled') + ' title="添加力场（最多 ' + MAX_FORCES + ' 个）">＋</button>' +
+            '<button class="pt-force-del" type="button" data-force-del="1"' +
+              (F.length > 1 ? '' : ' disabled') + ' title="删除当前选中的力场">−</button>' +
+          '</div>';
+      })() +
+      fCheck('力场', 'modifiers.forces.<SEL>.enabled', null, null, { head: true }) +
+      fModeRow('强度', 'modifiers.forces.<SEL>.strengthMode', 'modifiers.forces.<SEL>.strengthMin', 'modifiers.forces.<SEL>.strengthMax', {
+        step: 50, fixedPath: 'modifiers.forces.<SEL>.strength',
+        when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场强度'
       }) +
-      fCycle('模式', 'modifiers.force.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.force.enabled=true', true) +
+      fCycle('模式', 'modifiers.forces.<SEL>.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.forces.<SEL>.enabled=true', true) +
       /* 方向可视化：在画布上按格画出受力箭头（只画不导出） */
-      fCheck('方向可视化', 'modifiers.force.showArrows', 'modifiers.force.enabled=true') +
-      fNum('箭头间距', 'modifiers.force.arrowDensity', { step: 10, min: 12, when: 'modifiers.force.enabled=true;modifiers.force.showArrows=true', ariaName: '力场箭头间距' }) +
+      fCheck('方向可视化', 'modifiers.forces.<SEL>.showArrows', 'modifiers.forces.<SEL>.enabled=true') +
+      fNum('箭头间距', 'modifiers.forces.<SEL>.arrowDensity', { step: 10, min: 12, when: 'modifiers.forces.<SEL>.enabled=true;modifiers.forces.<SEL>.showArrows=true', ariaName: '力场箭头间距' }) +
       /* 「影响半径」按用户要求改叫「半径」，默认 **0**（= 无限范围，全局力场）。
          参考站那边也是 radius=0 表示无限。 */
-      fNum('半径', 'modifiers.force.radius', { step: 10, min: 0, when: 'modifiers.force.enabled=true', ariaName: '力场半径' }) +
-      fCycle('衰减', 'modifiers.force.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.force.enabled=true', true) +
+      fNum('半径', 'modifiers.forces.<SEL>.radius', { step: 10, min: 0, when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场半径' }) +
+      fCycle('衰减', 'modifiers.forces.<SEL>.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.forces.<SEL>.enabled=true', true) +
       /* X / Y 后面各挂一颗「归零」按钮（2026-12-07 按用户要求）：
          力场中心回到系统原点。用的是行尾那格 18px（和「位置复位」「旋转复位」同一列）。 */
-      fNum('X', 'modifiers.force.x', {
-        step: 10, when: 'modifiers.force.enabled=true', ariaName: '力场中心 X',
+      fNum('X', 'modifiers.forces.<SEL>.x', {
+        step: 10, when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场中心 X',
         extra: '<button class="pt-pos-reset" type="button" data-force-reset="x" aria-label="力场中心 X 归零">&#8635;</button>'
       }) +
-      fNum('Y', 'modifiers.force.y', {
-        step: 10, when: 'modifiers.force.enabled=true', ariaName: '力场中心 Y',
+      fNum('Y', 'modifiers.forces.<SEL>.y', {
+        step: 10, when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场中心 Y',
         extra: '<button class="pt-pos-reset" type="button" data-force-reset="y" aria-label="力场中心 Y 归零">&#8635;</button>'
       }) +
       /* 漩涡（2026-12-08 按用户要求拆成**独立影响器**，不再挤在力场的「模式」里）：
@@ -22017,11 +22159,27 @@ window.addEventListener('unhandledrejection', function (event) {
       fCycle('移动方向', 'modifiers.follow.direction', [[1, '正向'], [-1, '反向']], 'modifiers.follow.enabled=true', true) +
       fNum('偏移起始点', 'modifiers.follow.startOffset', { step: 0.01, when: 'modifiers.follow.enabled=true', ariaName: '偏移起始点' });
 
+    /* 力场属性行的 path 里留了占位符 `<SEL>`（见影响器那一块），
+       这里按「当前选中的力场下标」替换成真下标。
+       为什么不在拼 HTML 时直接把下标拼进去：那几行是模板字符串常量，
+       用占位符可以让它们保持在同一个表达式里、也方便以后改成别的选中机制。
+       越界一律夹回 0，避免 forces 被删空后拿到 undefined 路径。 */
+    var selIdx = 0;
+    (function () {
+      var cs0 = sys();
+      var F0 = (cs0 && cs0.modifiers && Array.isArray(cs0.modifiers.forces)) ? cs0.modifiers.forces : [];
+      if (F0.length) {
+        var k0 = Math.round(Number(cs0.modifiers.forceSel) || 0);
+        selIdx = (k0 >= 0 && k0 < F0.length) ? k0 : 0;
+      }
+    })();
+    var influenceHtml = influence.replace(/<SEL>/g, String(selIdx));
+
     dom.panels.innerHTML =
       group('发射模式', emission) +
       group('基础属性', base) +
       /* 影响器默认收起：见上面 group() 的注释。 */
-      group('影响器', influence, { collapsed: true });
+      group('影响器', influenceHtml, { collapsed: true });
 
     dom.images = $('pt-images');
     /* 上面把 dom.panels.innerHTML 整块换掉了，#pt-images 是个新节点（内容为空）。
@@ -23261,7 +23419,30 @@ window.addEventListener('unhandledrejection', function (event) {
       var src = list[i];
       if (!src || typeof src !== 'object') throw new Error('第 ' + (i + 1) + ' 个系统不是对象');
       var fresh = newSystem(i);              /* 拿一份完整默认值当骨架 */
+      /* ⚠️ 力场迁移要在 deepAssign **之前**做（2026-12-10 从单力场改数组）。
+         老工程存的是 `modifiers.force`（单个对象），新模型是 `modifiers.forces`
+         （数组，最多 3 个）。deepAssign 对数组是整份替换、对对象是递归填充，
+         所以先把老的 `force` 挪成 `forces: [force]` 再合并，
+         这样老工程的行为和改动前**逐字段一致**（只是包了一层数组）。 */
+      if (src.modifiers && src.modifiers.force && !src.modifiers.forces) {
+        src = JSON.parse(JSON.stringify(src));     /* 不改调用方的对象 */
+        src.modifiers.forces = [src.modifiers.force];
+        delete src.modifiers.force;
+      }
       var restored = deepAssign(fresh, src);
+      /* 兜底：forces 必须是 1~3 个对象的数组（手改工程 / 老格式残留都能兜住） */
+      restored.modifiers = restored.modifiers || {};
+      if (!Array.isArray(restored.modifiers.forces) || !restored.modifiers.forces.length) {
+        restored.modifiers.forces = [newForceField()];
+      }
+      restored.modifiers.forces = restored.modifiers.forces
+        .filter(function (q) { return q && typeof q === 'object'; })
+        .slice(0, MAX_FORCES);
+      if (!restored.modifiers.forces.length) restored.modifiers.forces = [newForceField()];
+      var fsSel = Number(restored.modifiers.forceSel);
+      restored.modifiers.forceSel = (isFinite(fsSel) && fsSel >= 0 && fsSel < restored.modifiers.forces.length)
+        ? Math.floor(fsSel) : 0;
+      delete restored.modifiers.force;               /* 老字段不留在新工程里 */
       /* id 要新发，保证不和已有 / 之后新建的撞上 */
       restored.id = 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36);
       if (typeof restored.name !== 'string' || !restored.name) restored.name = 'Particle System ' + (i + 1);
@@ -27414,10 +27595,17 @@ window.addEventListener('unhandledrejection', function (event) {
           lx2 = ldx * lc + ldy * ls;
           ly2 = -ldx * ls + ldy * lc;
         }
-        sf.modifiers.force.x = Math.round(lx2 * 10) / 10;
-        sf.modifiers.force.y = Math.round(ly2 * 10) / 10;
-        syncPath('modifiers.force.x');
-        syncPath('modifiers.force.y');
+        /* 多力场（2026-12-10）：拖拽只作用于**当前选中的那个力场** ——
+           forceHandle 只给选中的力场登记半径（见 drawForceGizmo），
+           所以能拖到的一定是它。 */
+        var fDragSel = selForce(sf);
+        if (fDragSel) {
+          var fDragBase = 'modifiers.forces.' + forceSelIdx(sf) + '.';
+          fDragSel.x = Math.round(lx2 * 10) / 10;
+          fDragSel.y = Math.round(ly2 * 10) / 10;
+          syncPath(fDragBase + 'x');
+          syncPath(fDragBase + 'y');
+        }
         draw();
         return;
       }
@@ -27842,15 +28030,65 @@ window.addEventListener('unhandledrejection', function (event) {
         return;
       }
       /* 力场中心的 X / Y 归零（2026-12-07 按用户要求加的两颗 ↺）：
-         只清被点的那一轴，另一轴不动。 */
+         只清被点的那一轴，另一轴不动。
+         （2026-12-10 多力场后只作用于**当前选中的那个力场**。） */
       var fres = event.target.closest('[data-force-reset]');
       if (fres) {
         var faxis = fres.getAttribute('data-force-reset') === 'y' ? 'y' : 'x';
-        var mfr = sys().modifiers && sys().modifiers.force;
+        var mfr = selForce();
         if (mfr) {
           if (faxis === 'y') mfr.y = 0; else mfr.x = 0;
-          syncPath('modifiers.force.x');
-          syncPath('modifiers.force.y');
+          var fBase = 'modifiers.forces.' + forceSelIdx() + '.';
+          syncPath(fBase + 'x');
+          syncPath(fBase + 'y');
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
+      /* 力场选择 / 添加 / 删除（2026-12-10 按用户要求加）：
+         选中：只改 forceSel，然后重建面板让下面的属性行切到那个力场；
+         添加：追加一个默认力场并选中它；
+         删除：删掉当前选中的那个（至少留 1 个），选中下标夹回范围。
+         三者都要重建面板 —— path 里带下标的控件换了下标必须重拼。 */
+      var fpick = event.target.closest('[data-force-pick]');
+      if (fpick) {
+        var pk = Math.round(Number(fpick.getAttribute('data-force-pick')) || 0);
+        var Fp = (sys().modifiers && sys().modifiers.forces) || [];
+        if (pk >= 0 && pk < Fp.length) {
+          sys().modifiers.forceSel = pk;
+          buildPanels();
+          /* ⚠️ 重建面板后必须 syncControls：新的 <input> 是空值，
+             不主动回填的话切过去看到的是空框（2026-12-10 实测踩到）。 */
+          syncControls();
+          updateVisibility();
+          draw();
+        }
+        return;
+      }
+      if (event.target.closest('[data-force-add]')) {
+        var mAdd = sys().modifiers;
+        if (!Array.isArray(mAdd.forces)) mAdd.forces = [newForceField()];
+        if (mAdd.forces.length < MAX_FORCES) {
+          mAdd.forces.push(newForceField());
+          mAdd.forceSel = mAdd.forces.length - 1;      /* 新增的这个直接选中 */
+          buildPanels();
+          syncControls();
+          updateVisibility();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
+      if (event.target.closest('[data-force-del]')) {
+        var mDel = sys().modifiers;
+        if (Array.isArray(mDel.forces) && mDel.forces.length > 1) {
+          var dk = forceSelIdx();
+          mDel.forces.splice(dk, 1);
+          mDel.forceSel = Math.min(dk, mDel.forces.length - 1);
+          buildPanels();
+          syncControls();
+          updateVisibility();
           draw();
           if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
         }
@@ -28710,7 +28948,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.40',
+    version: '2.41',
     enter: enter,
     leave: leave,
     getState: function () {
