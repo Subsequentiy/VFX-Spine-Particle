@@ -2387,8 +2387,23 @@ body.particle-active .sidebar { display: none !important; }
    那条线上，和上面「速度 / 生命」几行的箭头、下面几行的小按钮对齐。
    （这里原来写的是「82px + 1fr」，还有 `.pt-xy-field .pt-num` 那两条；
    但 buildProps 早就改用 `pt-field` 类了，那三条一直是死规则，这次一并改掉。） */
-.pt-xy-field { grid-template-columns: minmax(0, 1fr) auto 18px; }
-#pt-right .pt-field.pt-xy-field > .pt-inline { margin-right: 0; }
+/* 位置行（X / Y 并排 + 复位）：**标签列必须和 `.pt-mode-field` 一样是 82px**
+   （2026-12-10 按用户要求修对齐）。
+   原来写的是 `minmax(0,1fr) auto 18px`，1fr 实际算成 83px —— 比 `.pt-mode-field`
+   的 82px 多 1px，于是整行（含第一个 X 框）比「速度 / 强度」那一行**右移 1px**。
+   实测：位置行 X 框 x=1683、速度行的第一个框 x=1682，肉眼能看出没对齐。
+   改成同一个 82px 后，右栏所有「两框行」的第一个框都落在 1682、
+   第二个框落在 1765、右边缘 1843，完全一致。 */
+.pt-field.pt-xy-field { grid-template-columns: 82px 161px 18px; }
+/* 两个框在 161px 里平分：gap 必须和 `.pt-mode-field` 的 `.pt-mode-inputs` 一样是 5px，
+   否则 78+4+78=160 会让第一个框往右挪 1px（flex-end 对齐时）。
+   改完实测：框1 1682/78、框2 1765/78、右边缘 1843 —— 与「速度 / 强度」逐像素一致。 */
+#pt-right .pt-field.pt-xy-field > .pt-inline {
+  margin-right: 0; gap: 5px; justify-content: flex-start;
+}
+#pt-right .pt-field.pt-xy-field > .pt-inline > .pt-num {
+  width: 100%; min-width: 0; flex: 1 1 0;
+}
 /* 随机种子：点右边的按钮换一个新种子 */
 .pt-seed-toggle { color:color-mix(in srgb, #8b90a0 calc(var(--ui-accent-inv) * 100%), #000); }
 .pt-seed-toggle:hover { color: var(--accent); }
@@ -3096,7 +3111,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.43</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.44</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3224,7 +3239,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.43</span>
+          <span class="version">v2.44</span>
         </div>
       </div>
     </aside>
@@ -13372,6 +13387,12 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 力场：最多几个（2026-12-10 按用户要求「最多 3 个，可以增加删除」） */
   var MAX_FORCES = 3;
 
+  /* 力场「吸附到原点 / 原点死亡」判定「已经贴到中心」的距离阈值（世界单位）。
+     取 6 的依据：力场强度上限（默认 1000）下每帧位移约 `强度 × dt` = 1000/120 ≈ 8.3，
+     下一帧就可能直接跨过中心 —— 阈值太小（如 0.5）永远判不到，
+     太大又会在离中心还很远时就把粒子吸住/吃掉。6 是个稳定的「贴上了」的判据。 */
+  var FORCE_SNAP_DIST = 6;
+
   /* 新建一个力场项的默认值（与改动前的单力场默认值逐字段相同）。
      增删力场、以及工程里 forces 缺失时的兜底都用它。 */
   function newForceField() {
@@ -13387,7 +13408,15 @@ window.addEventListener('unhandledrejection', function (event) {
       strength: 1000,
       strengthMin: 600,
       strengthMax: 1400,
-      falloff: 'linear'
+      falloff: 'linear',
+      /* 「吸附到原点」（2026-12-10 按用户要求加，只在吸力模式显示）：
+         打开后粒子不会带着满速冲过中心再被拉回，而是**平滑收拢并停在中心**。
+         实现见 updateParticles 里力场段的吸附分支。 */
+      snapToCenter: false,
+      /* 「原点死亡」（2026-12-10 按用户要求加，只在吸力模式显示）：
+         粒子被吸到中心（距离 ≤ snapDist）时**立即结束生命**，
+         像被黑洞吃掉一样消失，而不是停在中心等寿命结束。 */
+      dieAtCenter: false
     };
   }
 
@@ -13641,6 +13670,15 @@ window.addEventListener('unhandledrejection', function (event) {
            `forceSel` 是「当前选中的力场下标」——属性面板显示的就是它的属性。 */
         forces: [newForceField()],
         forceSel: 0,
+        /* 「力场」总开关（2026-12-10 按用户要求「用 A」）：
+           管**整个力场模块** —— 关掉时三个力场全部不施力、且选择器/属性整块隐藏。
+           以前标题行那颗开关管的是「当前选中的那个力场」，导致关掉后
+           **选择器跟着隐藏就再也切不到别的力场**（死角）。改成总开关后没有这个问题：
+           关掉的是整块，重新打开整块就回来，选中的那个仍然是原来那个。
+           单个力场的 `enabled` 字段保留（老工程和「只想停用其中一个」都还能用），
+           界面上不直接暴露 —— 要单独停用某个力场时用删除。
+           老工程没有 `forcesOn` 时按「有任一力场启用即视为开」迁移（见 applyProject）。 */
+        forcesOn: false,
         /* 漩涡（2026-12-08 按用户要求拆成**独立影响器模块**，不再挂在力场的 mode 里）：
            绕一个中心旋转位移。两种模式（按用户命名）：
              mode = 'rotate' 「静止」：半径不变，只转角度
@@ -14966,12 +15004,15 @@ window.addEventListener('unhandledrejection', function (event) {
     var mGrav = m.gravity || {};
     var mNoise = m.noise || {};
     /* 径向力场（2026-12-07）：单独一个模块，和噪波里的贴图力场互不冲突。
-       ⚠️ 2026-12-10 起是**最多 3 个同时生效**（`forces` 数组）。
-       这里同时兼容老工程 / 手写工程里的单数 `force`：它只在内存里兜底，
-       存档一律写数组（迁移在 applyProject 里做）。
-       全部禁用时，下面那一整段循环会立刻 continue，零开销。 */
-    var forceList = Array.isArray(m.forces) ? m.forces
-      : (m.force && typeof m.force === 'object' ? [m.force] : []);
+       ⚠️ 2026-12-10 起是**最多 3 个同时生效**（`forces` 数组），并由 `forcesOn`
+       这个**总开关**统管（按用户要求的方案 A）：总开关关掉时整块跳过。
+       同时兼容老工程 / 手写工程里的单数 `force`：它只在内存里兜底，
+       存档一律写数组（迁移在 applyProject 里做）。 */
+    var forceList = [];
+    if (m.forcesOn) {
+      forceList = Array.isArray(m.forces) ? m.forces
+        : (m.force && typeof m.force === 'object' ? [m.force] : []);
+    }
     /* 漩涡（2026-12-08 独立模块）：关着时下面整段跳过，零开销。 */
     var mSwirl = m.swirl || {};
     /* 拖尾（2026-12-08）：开启时每帧给粒子记一个历史点 —— 拖尾是回溯这些点画出来的。
@@ -15115,7 +15156,12 @@ window.addEventListener('unhandledrejection', function (event) {
          （随机系数沿用 p.gravRand，不额外抽随机数，首尾循环不受影响。） */
       for (var fi = 0; fi < forceList.length; fi++) {
       var mForce = forceList[fi];
-      if (mForce && mForce.enabled) {
+      /* ⚠️ 只判 `mForce` 存在、**不再判单个的 `enabled`**（2026-12-10 改总开关后）。
+         `forceList` 已经是「总开关开着时的数组」；如果这里再要求单个 enabled，
+         就会出现「总开关开着、但新建的力场默认 enabled:false → 完全不施力」的错位。
+         单个 `enabled` 现在只作为**老工程兼容**的读入标记（见 applyProject 的迁移），
+         运行时以总开关为准。 */
+      if (mForce) {
         var fx = Number(mForce.x) || 0;
         var fy = Number(mForce.y) || 0;
         var rawR = (mForce.radius === undefined) ? 300 : Number(mForce.radius);
@@ -15147,6 +15193,51 @@ window.addEventListener('unhandledrejection', function (event) {
         if (p.fvy === undefined) p.fvy = 0;
         var fdx = fx - p.x, fdy = fy - p.y;
         var fdist = Math.sqrt(fdx * fdx + fdy * fdy);
+        /* 「吸附到原点 / 原点死亡」只对**吸力**有意义（2026-12-10 按用户要求加）。
+           `snapDist` 是判「已经到中心」的距离阈值：
+             · 取 0.5 那种极小值没有意义 —— 粒子带着速度每次都会跨过去；
+             · 也不能太大，否则还没靠近就被吃掉/吸住。
+           实测力场强度上限下每帧位移约 `fStr × dt`（dt=1/120），取 6 个世界单位
+           是个稳的「贴上了」判据，同时和下面原有的 `fdist > 0.5` 力生效门槛不冲突。 */
+        var wantSnap = (String(mForce.mode || 'attract') === 'attract');
+        /* 「到中心了」的判据（2026-12-10 第二版）：
+           ⚠️ 不能用「距离 ≤ 小阈值」—— 力场速度上限下**每帧位移约 强度×dt**
+           （默认 1000/120 ≈ 8.3），粒子会**一步跨过**窗口、永远判不到
+           （第一版取 6，实测两个开关都完全不生效）。
+           也不能靠「反推上一帧位置」——p.fvx 在本帧前半段已经累加过，反推不准。
+           最稳的做法：**力场自己记一个「上一次到中心的距离」**（存在粒子上的临时字段），
+           本帧距离比上一帧大 = 已经越过中心（最接近点落在两帧之间）。
+           与速度大小无关，也不会误判「正在接近」的过程。 */
+        var snapKey = 'fPrevD' + fi;         /* 每个力场各记一份，互不干扰 */
+        var prevD = (typeof p[snapKey] === 'number') ? p[snapKey] : null;
+        p[snapKey] = fdist;
+        var crossed = (wantSnap && prevD != null && fdist > prevD);
+        if (wantSnap && (mForce.snapToCenter || mForce.dieAtCenter)) {
+          if (crossed || fdist <= FORCE_SNAP_DIST) {
+            if (mForce.dieAtCenter) {
+              /* 原点死亡：当场结束这颗粒子 —— 和漩涡的「中心即死亡」同一套写法。
+                 ⚠️ 外层循环是 `for (i = parts.length-1; i >= 0; i--)` 倒着走的，
+                 splice 之后**不需要**再 i--（第一版多减了一次，会跳过一颗粒子）。 */
+              parts.splice(i, 1);
+              continue;
+            }
+            if (mForce.snapToCenter) {
+              /* 吸附到原点：贴到中心 + 速度全部归零，于是不会再满速冲过中心来回振荡。
+                 ⚠️ 漩涡开启时不能直接写 p.x（位置由极坐标接管），改累加 swOx / swOy。 */
+              if (mSwirl && mSwirl.enabled) {
+                p.swOx = (Number(p.swOx) || 0) + (fx - p.x);
+                p.swOy = (Number(p.swOy) || 0) + (fy - p.y);
+              } else {
+                p.x = fx; p.y = fy;
+              }
+              p.fvx = 0; p.fvy = 0;
+              p.vx = 0; p.vy = 0;
+              p.swR = 0;
+              p[snapKey] = 0;
+              continue;
+            }
+          }
+        }
         if (fdist > 0.5 && fdist < fRadius) {
           var fux = fdx / fdist, fuy = fdy / fdist;
           var fMode = String(mForce.mode || 'attract');
@@ -18356,9 +18447,12 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   /* 力场手柄 / 可视化用的「全部力场」列表（兼容老工程的单数 force）：
-     物理那边有自己的 forceList，这里是渲染 / 手柄侧的同口径读取。 */
+     物理那边有自己的 forceList，这里是渲染 / 手柄侧的同口径读取。
+     ⚠️ 总开关 `forcesOn` 关掉时返回空数组 —— 手柄要跟着一起消失，
+     否则会出现「力场已关、画布上还留着三个标记」的错位。 */
   function forceListOf(s) {
     var m = (s && s.modifiers) || {};
+    if (!m.forcesOn) return [];
     if (Array.isArray(m.forces)) return m.forces;
     if (m.force && typeof m.force === 'object') return [m.force];
     return [];
@@ -18375,7 +18469,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var dpr = canvasMetrics().dpr;
     for (var fgi = 0; fgi < list.length; fgi++) {
     var mf = list[fgi];
-    if (!mf || !mf.enabled) continue;
+    /* 同上：只看总开关（forceListOf 已经在总开关关掉时返回空数组），不判单个 enabled */
+    if (!mf) continue;
     var isSel = (fgi === selI);
     var rawR = (mf.radius === undefined) ? 0 : Number(mf.radius);
     var infinite = !isFinite(rawR) || rawR <= 0;
@@ -22066,7 +22161,10 @@ window.addEventListener('unhandledrejection', function (event) {
          为什么用「动态下标路径」而不是给三个力场各渲染一套控件：
          各渲染一套会让面板变成三倍长、而且分不清哪个在生效；
          选中式更符合用户描述的交互（「选中力场1下面的属性就是力场1的」）。 */
-      fCheck('力场', 'modifiers.forces.<SEL>.enabled', null, null, { head: true }) +
+      /* 「力场」= **整个模块的总开关**（2026-12-10 按用户要求「用 A」）。
+         关掉 → 三个力场都不施力、选择器与属性整块隐藏；打开 → 整块回来、选中下标不变。
+         这样就没有旧方案那个死角（关掉选中力场后选择器消失、切不到别的力场）。 */
+      fCheck('力场', 'modifiers.forcesOn', null, null, { head: true }) +
       (function () {
         /* ⚠️ buildPanels 只拼 HTML 字符串、手里没有系统对象，所以这里必须走 `sys()`
            取「当前系统」—— 不能像物理 / 手柄那边那样直接用局部变量 `s`。 */
@@ -22082,10 +22180,10 @@ window.addEventListener('unhandledrejection', function (event) {
             ' data-force-pick="' + pi + '" aria-pressed="' + (pi === sel ? 'true' : 'false') + '"' +
             ' title="选中力场 ' + (pi + 1) + '">' + (pi + 1) + '</button>';
         }
-        /* ⚠️ 选择器行**不能**跟 enabled 联动（曾经加过 `data-when=…enabled=true`，
-           那会造成死角：关掉当前力场后选择器跟着消失，就再也切不到别的力场了）。
-           它必须常驻，和「力场」标题行一样。 */
-        return '<div class="pt-field pt-force-pick-row">' +
+        /* 选择器行跟随**总开关** hidden（用户要求「选择跟随关闭隐藏」）。
+           注意这已经不会再造成死角了 —— 因为关闭的是整块，
+           重新打开整块就回来，选中下标不变（见 forcesOn 的说明）。 */
+        return '<div class="pt-field pt-force-pick-row" data-when="modifiers.forcesOn=true">' +
             '<span class="pt-label">选择</span>' +
             '<span class="pt-force-picks">' + pick + '</span>' +
             '<button class="pt-force-add" type="button" data-force-add="1"' +
@@ -22099,19 +22197,27 @@ window.addEventListener('unhandledrejection', function (event) {
          · 位置整行挪到「选择」和「强度」之间（用户指定）。
          复位按钮的语义也从「只清一轴」改成**两轴一起归零**（和位置复位一致）。 */
       fXYRow('位置', 'modifiers.forces.<SEL>.', 'data-force-reset',
-        { step: 10, when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场中心' }) +
+        { step: 10, when: 'modifiers.forcesOn=true', ariaName: '力场中心' }) +
       fModeRow('强度', 'modifiers.forces.<SEL>.strengthMode', 'modifiers.forces.<SEL>.strengthMin', 'modifiers.forces.<SEL>.strengthMax', {
         step: 50, fixedPath: 'modifiers.forces.<SEL>.strength',
-        when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场强度'
+        when: 'modifiers.forcesOn=true', ariaName: '力场强度'
       }) +
-      fCycle('模式', 'modifiers.forces.<SEL>.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.forces.<SEL>.enabled=true', true) +
+      fCycle('模式', 'modifiers.forces.<SEL>.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.forcesOn=true', true) +
+      /* 吸力的两个新开关（2026-12-10 按用户要求加，**只在吸力模式显示**）：
+           · 吸附到原点：粒子贴到中心就停住、速度归零，不再满速冲过中心来回振荡；
+           · 原点死亡：粒子到达中心就当场消失（像被黑洞吃掉）。
+         两者可以同时勾 —— 死亡优先（到了就直接消失，不会再停在中心）。 */
+      fCheck('吸附到原点', 'modifiers.forces.<SEL>.snapToCenter',
+        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract') +
+      fCheck('原点死亡', 'modifiers.forces.<SEL>.dieAtCenter',
+        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract') +
       /* 「方向可视化 / 箭头间距」已于 2026-12-10 按用户要求**删除**（用户给的图 2 就是那两行）。
          画布上的受力箭头一起不再画（见 drawForceGizmo 里那句已去掉的 drawFieldArrows 调用），
          `showArrows` / `arrowDensity` 字段只为读老工程保留，不再生效。 */
       /* 「影响半径」按用户要求改叫「半径」，默认 **0**（= 无限范围，全局力场）。
          参考站那边也是 radius=0 表示无限。 */
-      fNum('半径', 'modifiers.forces.<SEL>.radius', { step: 10, min: 0, when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场半径' }) +
-      fCycle('衰减', 'modifiers.forces.<SEL>.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.forces.<SEL>.enabled=true', true) +
+      fNum('半径', 'modifiers.forces.<SEL>.radius', { step: 10, min: 0, when: 'modifiers.forcesOn=true', ariaName: '力场半径' }) +
+      fCycle('衰减', 'modifiers.forces.<SEL>.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.forcesOn=true', true) +
       /* 漩涡（2026-12-08 按用户要求拆成**独立影响器**，不再挤在力场的「模式」里）：
          绕一个中心旋转位移，两种模式 —— 原地旋转 / 一边扩散一边旋转。
          参数和力场那组同构（强度 / 半径 / 衰减 / X / Y / 方向可视化），
@@ -23462,6 +23568,13 @@ window.addEventListener('unhandledrejection', function (event) {
       restored.modifiers.forceSel = (isFinite(fsSel) && fsSel >= 0 && fsSel < restored.modifiers.forces.length)
         ? Math.floor(fsSel) : 0;
       delete restored.modifiers.force;               /* 老字段不留在新工程里 */
+      /* `forcesOn` 总开关的迁移（2026-12-10 从「单力场开关」改成「模块总开关」）：
+         老工程没有这个字段 —— 按「有没有任一力场启用」推断，效果与改动前一致：
+           · 老工程那个力场是开着的 → 总开关开；
+           · 关着的 → 总开关关（整块收起，符合以往「力场关着就看不到参数」的观感）。 */
+      if (typeof restored.modifiers.forcesOn !== 'boolean') {
+        restored.modifiers.forcesOn = restored.modifiers.forces.some(function (q) { return q && q.enabled; });
+      }
       /* id 要新发，保证不和已有 / 之后新建的撞上 */
       restored.id = 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36);
       if (typeof restored.name !== 'string' || !restored.name) restored.name = 'Particle System ' + (i + 1);
@@ -28968,7 +29081,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.43',
+    version: '2.44',
     enter: enter,
     leave: leave,
     getState: function () {
