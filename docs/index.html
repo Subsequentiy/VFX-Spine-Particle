@@ -3060,7 +3060,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.38</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.39</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3188,7 +3188,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.38</span>
+          <span class="version">v2.39</span>
         </div>
       </div>
     </aside>
@@ -25465,10 +25465,60 @@ window.addEventListener('unhandledrejection', function (event) {
         var from = rec.keys[0].t;
         var to = rec.dead ? rec.end : totalAligned;
         if (to <= from + 1e-9) continue;
-        segs.push({ from: from, to: to, closed: !!rec.dead, keys: rec.keys });
+        /* 拖尾的**有效帧**首尾时间（2026-12-10 加，修「粒子死亡时快速移动」）。
+           整帧采样里，粒子刚出生那一两帧算不出有效带子（长度≈0、方向未定义，
+           见 trailGeometry），所以拖尾骨骼实际的第一个关键帧比 `from` 晚一帧。
+           附件轨必须挂在**骨骼真正出现的时刻**，否则 Spine 在首个关键帧之前
+           保持该帧姿态 —— 那一帧里整条带子塌在一点，看起来同样是「猛地弹一下」。
+           同样，段的「结束时刻」也要用最后一个**有效**帧，不能用采样末帧。 */
+        var tFromTrail = null, tToTrail = null;
+        for (var qf = 0; qf < rec.keys.length; qf++) {
+          if (rec.keys[qf].trail) {
+            if (tFromTrail == null) tFromTrail = rec.keys[qf].t;
+            tToTrail = rec.keys[qf].t;
+          }
+        }
+        segs.push({ from: from, to: to, closed: !!rec.dead, keys: rec.keys,
+          trailFrom: tFromTrail, trailTo: tToTrail });
       }
       if (!segs.length) return;
       segs.sort(function (a, b) { return a.from - b.from; });
+      /* ⚠️ 相接/重叠的段之间要**留出一帧空隙**（2026-12-10 修
+         「粒子死亡时快速移动」）。
+         机制：同一个 gid 会被多次发射复用，于是一条骨骼上有好几段轨迹
+         （段 A = 旧粒子、段 B = 新粒子）。若 B 恰好在 A 死亡的那一帧出生
+         （`B.from == A.to`），合并 keys 时「同一时间戳保留后者」会直接把
+         A 的末帧换成 B 的首帧 —— 而两者位置差得极远（实测 396 单位：
+         旧粒子已被漩涡吸到中心、新粒子生在半径 300~400 的圆环上）。
+         Spine 的骨骼 translate 是**连续插值**、附件轨却是**阶梯式**，
+         这 396 单位就被插值成一段肉眼可见的「快速平移」。
+         做法：把**前一段的尾巴缩短**到 `B.from − 1 帧`（被挤掉的是收尾那几帧，
+         那时粒子已经淡到接近透明），于是段与段之间必然隔着一帧；
+         附件轨在前一段结束处摘掉、在后一段首帧挂上，
+         整个位置跳变就落在不可见的窗口里。
+         （只改前一段、不动后一段的时间，所以动画总长不会变。） */
+      segs.forEach(function (sg, si) {
+        if (si === 0) return;
+        var prev = segs[si - 1];
+        /* 用**有效帧**判断是否相接：附件轨挂的是 trailFrom / trailTo，
+           段的 `from`/`to` 只是采样边界。 */
+        var prevEnd = (prev.trailTo != null) ? prev.trailTo : prev.to;
+        var curStart = (sg.trailFrom != null) ? sg.trailFrom : sg.from;
+        if (curStart > prevEnd + 1e-6) return;             /* 本来就有空隙 */
+        var want = curStart - 1 / SPINE_FPS;               /* 前段应结束于此刻 */
+        var ks = prev.keys;
+        while (ks.length > 1 && ks[ks.length - 1].t > want + 1e-9) ks.pop();
+        if (ks.length === 1 && ks[0].t > want + 1e-9) ks.pop();
+        prev.to = ks.length ? ks[ks.length - 1].t : prev.from;
+        /* 有效末帧要重新扫一遍：末尾被 pop 掉的那几帧里可能就有有效拖尾帧，
+           直接把 trailTo 设成 prev.to 会让附件轨的「摘下」时刻跑到骨骼
+           最后一个关键帧之后（那一帧里带子已经没了、附件还挂着）。 */
+        prev.trailTo = null;
+        for (var qt = 0; qt < ks.length; qt++) if (ks[qt].trail) prev.trailTo = ks[qt].t;
+        if (!ks.length || prev.to <= prev.from + 1e-9) prev.empty = true;
+      });
+      segs = segs.filter(function (q) { return !q.empty; });
+      if (!segs.length) return;
       /* 同一个时间点上有两个关键帧时（上一段死掉的那一帧正好是下一段出生的
          那一帧）保留后一个：粒子已经淡到透明，接上新生粒子的状态才对。 */
       var all = [];
@@ -26593,17 +26643,32 @@ window.addEventListener('unhandledrejection', function (event) {
               var tFirst = (te.keys && te.keys.length) ? te.keys[0].time : null;
               for (var tsi = 0; tsi < teIt.segs.length; tsi++) {
                 var tsg = teIt.segs[tsi];
-                var tnext = teIt.segs[tsi + 1];
-                var tFrom = spineTime(tsg.from);
-                /* 第一段的挂上时间改成与骨骼首帧一致（只提前不推后） */
+                /* 挂上时刻用**该段拖尾的有效首帧**（见 segs 里 trailFrom 的说明）。
+                   ⚠️ 每一段都要这么对齐，不能只对齐第一段（2026-12-10 修）：
+                   以前只在 tsi===0 时用 te.keys[0].time 校正，后面的段直接用
+                   `sg.from`（粒子出生的采样帧）。可拖尾的有效首帧比它晚一帧，
+                   于是「附件已挂上、骨骼还没有关键帧」——Spine 会保持首帧姿态，
+                   整条带子塌在一点上，看起来同样是猛地弹一下。 */
+                var tFrom = spineTime(tsg.trailFrom != null ? tsg.trailFrom : tsg.from);
+                /* 第一段仍保留「与骨骼首帧一致（只提前不推后）」的兜底 */
                 if (tsi === 0 && tFirst != null && tFirst > tFrom - 1e-9) tFrom = spineTime(tFirst);
                 if (tAtt.length && Math.abs(tAtt[tAtt.length - 1].time - tFrom) < 1e-9) {
                   tAtt[tAtt.length - 1] = { time: tFrom, name: te.meshName };
                 } else {
                   tAtt.push({ time: tFrom, name: te.meshName });
                 }
-                if (tsg.closed && !(tnext && tnext.from <= tsg.to + 1e-6)) {
-                  tAtt.push({ time: spineTime(tsg.to), name: null });
+                /* ⚠️ 段结束就摘掉附件，**不再判断下一段何时开始**
+                   （2026-12-10 修「粒子死亡时快速移动」）。
+                   以前的条件是「下一段起点 ≤ 本段结束」时才省掉这个 null 帧 ——
+                   本意是「两段首尾相接时附件可以一直挂着、不用闪一下」。
+                   但相接恰恰是最糟的情况：骨骼在同时间戳上换了值，
+                   Spine 把这段插值画成一次可见的快速平移。
+                   现在相接的段已在上面的 `segs` 处理里被缩短出一帧空隙，
+                   于是这里写的 null 与下一段的「挂上」之间必然隔着一帧，
+                   位置跳变全部落在不可见的窗口里。
+                   摘下时刻同样用**有效末帧**，与骨骼最后一个关键帧对齐。 */
+                if (tsg.closed) {
+                  tAtt.push({ time: spineTime(tsg.trailTo != null ? tsg.trailTo : tsg.to), name: null });
                 }
               }
               animSlots[tslot] = { attachment: tAtt };
@@ -28609,7 +28674,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.38',
+    version: '2.39',
     enter: enter,
     leave: leave,
     getState: function () {
