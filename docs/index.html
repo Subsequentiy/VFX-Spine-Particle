@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.29</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.30</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.29</span>
+          <span class="version">v2.30</span>
         </div>
       </div>
     </aside>
@@ -3522,8 +3522,10 @@ body.particle-active .sidebar { display: none !important; }
            UI 放到导出设置上面」。独立成组，不和「导出设置」混在一起 ——
            那组是给 Spine 用的，这组是出视频的，语义不同。
            第五十一轮按用户要求瘦身：删掉「背景：录进视频」勾选（有背景就一直录）、
-           删掉那行提示文字（没有背景时按选的尺寸录）—— 界面上只留分辨率和按钮。 -->
-      <details class="pt-group" id="pt-record-group" open>
+           删掉那行提示文字（没有背景时按选的尺寸录）—— 界面上只留分辨率和按钮。
+           2026-12-10 按用户要求**默认折叠**（`open` 去掉）：录制不是每次都用，
+           展开着占地方。点标题就展开，和别的组一样。 -->
+      <details class="pt-group" id="pt-record-group">
         <summary class="pt-group-head"><span class="pt-group-title">录制视频</span></summary>
         <div class="pt-fold-body">
           <div class="pt-fields">
@@ -13727,20 +13729,13 @@ window.addEventListener('unhandledrejection', function (event) {
              **独立于系统的 appearance.blend**，不再有「跟随系统」这一档。
              老工程里这个字段是空串/缺失时按 normal 处理。 */
           texBlend: 'normal',
-          /* 骨骼跟随网格列（2026-12-09 按用户要求，默认**开**）：
-             开 = 导出时骨骼数自动取 `网格列 + 1`，和网格顶点列**完全重合**，
-                  于是导出与预览逐点一致、不再有折角；
-             关 = 用下面手填的「骨骼」数（骨骼少 → 导出是低分辨率折线、
-                  会和预览不一样，属于明确取舍：文件更小）。
-             这是「导出和预览一样」的关键开关。 */
-          bonesAuto: true,
-          /* 尾部平滑（2026-12-09，默认 **0 = 关闭**）：
-             把中心线上过急的弯折抹平一点，专门给「漩涡起步那一下」的急弯用。
-             ⚠️ 它对**正常的大曲率轨迹是有害的**：实测一条转了 483° 的螺旋，
-               平滑 1 把导出的总转角从 477° 压到 406°、最大点偏差从 1.75 涨到 6.15 ——
-               等于把本该顺滑的弧线抹平、和预览脱节。
-             所以默认关掉；只有确实看到「尾部一个硬折」时才调 1~2。
-             0 = 关闭；越大抹得越狠（内部上限 0.75）。只作用于拖尾画法，不改粒子轨迹。 */
+          /* 骨骼跟随网格列：2026-12-10 按用户要求**删除该开关**，默认不再跟随。
+             `bonesAuto` 字段只为读老工程保留：老工程写了 true 仍然按列数算，
+             新建工程一律走下面手填的「骨骼」数。 */
+          bonesAuto: false,
+          /* 尾部平滑：2026-12-10 **已删除**（实测在所有场景下只会让折角变大，
+             而它原本要治的「漩涡起步折」现在由蒙皮公式如实呈现）。
+             字段只为读老工程保留，不再生效。 */
           smoothTail: 0,
           /* 预览固定按「网格列/行」画（所见即所得，2026-12-09 删掉了开关）。
              这个字段只为读老工程而保留，不再生效。 */
@@ -13762,7 +13757,10 @@ window.addEventListener('unhandledrejection', function (event) {
           noExportParticle: false,
           rows: 2,
           cols: 5,
-          bones: 3
+          /* 骨骼数（2026-12-10 按用户要求默认 4）：
+             4 根骨骼 = 3 段折线，比 3 根顺一些、文件仍然很小。
+             想更顺就调大（越多越贴近平滑曲线、文件越大）。 */
+          bones: 4
         },
         /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
            让发射器沿一条轨道移动，出生位置随之改变 —— 拖尾、卷曲、绕圈的
@@ -16730,38 +16728,9 @@ window.addEventListener('unhandledrejection', function (event) {
      下面这个函数被预览和导出**共用**，保证两边算出来的带子一模一样。
      返回：{ pts:[{x,y}...], normals:[{x,y}...], cols, rows }（cols+1 个点）
      坐标是**系统局部坐标**（和粒子储存的坐标一致），世界变换由调用方负责。 */
-  /* nodeCount（可选，2026-12-10 加）：先在中心线上按 **nodeCount** 个节点取样，
-     再线性插值到 cols 个顶点列。
-     用途：让预览如实反映「骨骼数」的影响 —— 导出到 Spine 时，
-     顶点是被骨架**蒙皮**的，骨架只有 bl 根骨骼，于是带子实际被拉成
-     **bl 个节点的折线**（节点之间是直的）。以前预览永远按 cols 平滑绘制，
-     用户改了「骨骼」画面却毫无变化（他问了两轮）。
-     导出侧不传这个参数（默认等于 cols），几何一个字不变；
-     预览侧传 bl，所见即所得。
-     只有 bl < cols 时才需要重采样 —— bl ≥ cols 时折线比顶点列还密，
-     重采样没有意义。 */
-  function trailResample(pts, nodeCount, cols) {
-    if (!(nodeCount > 1) || nodeCount >= cols) return pts;
-    var knots = [];
-    for (var k = 0; k < nodeCount; k++) {
-      var f = (k / (nodeCount - 1)) * cols;
-      var i0 = Math.floor(f), i1 = Math.min(cols, i0 + 1), t = f - i0;
-      knots.push({
-        x: pts[i0].x + (pts[i1].x - pts[i0].x) * t,
-        y: pts[i0].y + (pts[i1].y - pts[i0].y) * t
-      });
-    }
-    var out = [];
-    for (var c = 0; c <= cols; c++) {
-      var g = (c / cols) * (nodeCount - 1);
-      var j0 = Math.floor(g), j1 = Math.min(nodeCount - 1, j0 + 1), tt = g - j0;
-      out.push({
-        x: knots[j0].x + (knots[j1].x - knots[j0].x) * tt,
-        y: knots[j0].y + (knots[j1].y - knots[j0].y) * tt
-      });
-    }
-    return out;
-  }
+  /* nodeCount（可选，2026-12-10 加）：预览侧传「骨骼数」，让 trailGeometry
+     额外返回一份**按导出蒙皮公式算出的真实顶点网格**（`grid`）。
+     导出侧不传，几何一个字不变。详见 trailSkinGrid / trailNodeCount。 */
 
   /* 预览用的「节点数」= 导出时那条链的**骨骼数**。
      ⚠️ 必须与导出侧 `bl` 的算法逐字一致（`bonesAuto ? cols : bones`），
@@ -16908,46 +16877,22 @@ window.addEventListener('unhandledrejection', function (event) {
       pts.push(posAtAge(p.age - uCoord * trailTime));
     }
 
-    /* 尾部平滑（2026-12-09 按用户要求）：把中心线上**过急的弯折**抹平一点。
-       起因：漩涡接管位置时，粒子刚出生那几帧朝向变化极快
-       （`p.x = 中心 + cos(swA)*swR`，swA 起手就转），拖尾最尾端会出现
-       80° 以上的硬弯 —— 实测「列 20 + 漩涡」最大转角 82.8°，
-       关掉漩涡后直接变 0°，说明这是轨迹本身的形状，不是采样/导出的问题。
-       做法：每个点取「自己 + 左右邻居」的加权平均，
-       但**权重按该点的转角自适应** —— 越直的地方越接近原值（保住真实直线段），
-       越弯的地方抹得越开。首尾点做单侧平均，避免整条带子端点缩水。
-       `smoothTail` = 0 关闭、1 默认、可调更大。 */
-    var smoothW = Number(cfg.smoothTail);
-    if (!isFinite(smoothW)) smoothW = 1;
-    if (smoothW > 0 && cols >= 3) {
-      var src = pts.map(function (q) { return { x: q.x, y: q.y }; });
-      for (var s1 = 1; s1 < cols; s1++) {
-        var A = src[s1 - 1], B = src[s1], C = src[s1 + 1];
-        /* 转角余弦：两段方向越接近共线，cos 越接近 1；折得越狠越接近 -1 */
-        var ux = B.x - A.x, uy = B.y - A.y;
-        var vx = C.x - B.x, vy = C.y - B.y;
-        var lu = Math.sqrt(ux * ux + uy * uy), lv = Math.sqrt(vx * vx + vy * vy);
-        var cosT = (lu > 1e-6 && lv > 1e-6) ? ((ux * vx + uy * vy) / (lu * lv)) : 1;
-        if (cosT > 0.9999) continue;                 /* 已经很直，不动 */
-        /* 弯曲程度 0~1：cos=1 → 0，cos=-1 → 1 */
-        var bend = (1 - cosT) * 0.5;
-        /* 平滑强度：弯曲越厉害抹得越多。
-           `bend` 本身是 0~1 的「弯得有多狠」，这里再用 smoothW **放大** ——
-           默认 1 就足以把 130° 级的硬弯压到 60° 以内（实测 131.5° → 62°），
-           而 10° 级的小弯几乎不动（k 很小）。
-           上限 0.75：留一点原始走向，不把弯折完全拉成直线（那样会丢掉轨迹特征）。 */
-        var k = Math.min(0.75, bend * 0.9 * smoothW);
-        if (!(k > 1e-4)) continue;
-        pts[s1].x = B.x * (1 - k) + (A.x + C.x) * 0.5 * k;
-        pts[s1].y = B.y * (1 - k) + (A.y + C.y) * 0.5 * k;
-      }
-      /* 端点：只朝内侧平均一次，防止尾部尖端缩回去 */
-      if (cols >= 2) {
-        var kEnd = Math.min(0.35, 0.2 * smoothW);
-        pts[cols].x = src[cols].x * (1 - kEnd) + src[cols - 1].x * kEnd;
-        pts[cols].y = src[cols].y * (1 - kEnd) + src[cols - 1].y * kEnd;
-      }
-    }
+    /* 尾部平滑已**删除**（2026-12-10 按用户要求）。
+       它 2026-12-09 加入时的用途是「抹平漩涡起步那一下的硬弯」；
+       但这套加权平均会把采样点整体挪位，实测在**所有**场景下都只会让折角更大：
+
+       | 场景 | 平滑 0 | 平滑 1 | 平滑 2 |
+       |---|---|---|---|
+       | 漩涡 | 117.6° | 132.7° | 148.1° |
+       | 噪波 | 4.9° | 4.9° | 5.4° |
+       | 漩涡+噪波 | 91.9° | 102.5° | 122.3° |
+       | 直线 | 6.5° | 6.5° | 6.5° |
+
+       而且它原本要治的那个「折」现在由**蒙皮公式如实呈现**（那本来就是轨迹
+       经过骨架蒙皮后的真实形状，不该被人为抹掉）。既然没有一处受益、还额外
+       引入折角与弧长缩短，就整个删掉，UI 字段也一并移除。
+       （模型里仍保留 `smoothTail` 字段的读取兼容：老工程带这个值也不会报错，
+       只是不再生效。） */
 
     /* 法线：用「前一点→后一点」求切向再转 90°；首尾两点做镜像外插，免得端点法线偏 */
     var normals = [];
@@ -19088,14 +19033,12 @@ window.addEventListener('unhandledrejection', function (event) {
       fTrailCurveBox('color', '拖尾颜色', W + ';modifiers.trail.colorMode=curve', 0.05) +
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
-      /* 骨骼跟随网格列（2026-12-09 按用户要求，默认开）：
-         开了骨骼数 = 网格列+1，和顶点列重合，导出与预览**逐点一致**、没有折角；
-         关掉才能手填「骨骼」，骨骼少于列数时导出会退化成低分辨率折线。 */
-      fCheck('骨骼跟随网格列', 'modifiers.trail.bonesAuto', W) +
-      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 64, when: W + ';modifiers.trail.bonesAuto=false', ariaName: '拖尾骨骼数' }) +
-      /* 尾部平滑（2026-12-09 按用户要求）：抹平中心线上过急的弯折
-         （漩涡起步那一下会把轨迹掰出 80° 以上的硬弯）。0 = 关闭。 */
-      fNum('尾部平滑', 'modifiers.trail.smoothTail', { step: 0.5, min: 0, max: 4, when: W, ariaName: '拖尾尾部平滑强度' }) +
+      /* 骨骼（2026-12-10 按用户要求）：
+         「骨骼跟随网格列」那个勾选已**删除**，默认也不再跟随（模型默认 bonesAuto=false）。
+         理由：跟随列数时骨骼数 = 列数，列调大骨骼也跟着涨，文件随列数一起变大；
+         而骨骼数本来就是一个独立可调的量 —— 直接给一个数字框最直观。
+         骨骼越多折线越顺、文件越大；越少越硬、文件越小。 */
+      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾骨骼数' }) +
       '<div class="pt-field pt-trail-hint" data-when="' + W + '">' +
         '<span class="pt-trail-hint-text" data-trail-grid-hint="1"></span>' +
       '</div>';
@@ -19128,11 +19071,14 @@ window.addEventListener('unhandledrejection', function (event) {
         '<button class="pt-field-clear" type="button" data-trail-clear="1"' +
           (has ? '' : ' disabled') + '>清除贴图</button>' +
       '</div>' +
-      /* 拖尾贴图模式（2026-12-09 按用户要求）：
+      /* 拖尾贴图模式（2026-12-09 加入；2026-12-10 按用户要求纳入「拖尾贴图」的开关范围）：
          叫「贴图模式」，**只有「正常 / 相加」两档**，不再有「跟随系统」——
          拖尾的混合方式必须自己明确，不跟着系统漂。
+         显示条件改成 `showWhen`（= 拖尾开启 **且** 拖尾贴图开启）：
+         没开贴图时这一行没有意义（它调的是贴图的混合方式），
+         以前只要开拖尾就显示，容易让人以为它管的是别的东西。
          行尾那颗 ▾ 负责切换（值格只显示、点了不切，和别的循环行一致）。 */
-      '<div class="pt-field pt-val-field" data-when="modifiers.trail.enabled=true">' +
+      '<div class="pt-field pt-val-field" data-when="' + showWhen + '">' +
         '<span class="pt-label">贴图模式</span>' +
         '<span class="pt-inline"><span class="pt-cycle-val" data-cycle-val="modifiers.trail.texBlend"' +
           ' data-cycle-opts="normal:正常,add:相加">' +
@@ -23485,31 +23431,16 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!tr.enabled) { el.textContent = ''; el.removeAttribute('data-warn'); return; }
     var cols = Math.max(1, Math.round(Number(tr.cols) || 5));
     var rows = Math.max(1, Math.round(Number(tr.rows) || 2));
-    var auto = (tr.bonesAuto !== false);
+    /* 骨骼：2026-12-10 起不再有「跟随网格列」这个开关，直接用配置的数值 */
     var blSet = Math.max(1, Math.round(Number(tr.bones) || 3));
-    var bl = auto ? Math.min(64, Math.max(2, cols)) : blSet;
-    /* 尾部平滑：0 = 关闭；默认 0（见模型默认值处的说明） */
-    var sw = Number(tr.smoothTail);
-    if (!isFinite(sw)) sw = 0;
     var verts = (cols + 1) * (rows + 1);
-    var txt = (cols + 1) + ' 列 × ' + (rows + 1) + ' 行 = ' + verts + ' 顶点 / ' + bl + ' 骨骼';
+    var txt = (cols + 1) + ' 列 × ' + (rows + 1) + ' 行 = ' + verts + ' 顶点 / ' + blSet + ' 骨骼';
     var warn = false;
-    if (auto) {
-      txt += '　骨骼跟随列数，导出与预览一致';
-    } else {
-      /* ⚠️ 说清楚：骨骼数**只影响导出**（Spine 里的折线段数），预览永远按「网格列」画。
-         （2026-12-10 用户反馈「关闭骨骼跟随网格列后改骨骼画面不变」——
-         这不是 bug，是设计如此；但必须写出来，否则会以为没生效。）
-         预览为什么不用骨骼数：预览是 Canvas2D 直接沿中心线铺四边形，
-         没有骨骼蒙皮这个概念；骨骼只在导出到 Spine 时才有意义。 */
-      txt += '　骨骼只影响「导出到 Spine」的折线段数（' + Math.max(1, bl - 1) + ' 段），预览始终按网格列画';
-      if (bl < cols) {
-        warn = true;
-        txt += '；骨骼少于列数，大曲率（漩涡）时会明显变形';
-      }
-    }
-    if (sw > 0 && tr.enabled) {
-      txt += '　尾部平滑=' + sw + '（轨迹有大曲率时会削弱形状，可设 0 关闭）';
+    /* 骨骼少于列数时：预览会按**蒙皮公式**如实画出折线（与 Spine 一致），
+       所以这里明确提示「折角会变明显」——用户看到的和导出的一致，不会误会。 */
+    if (blSet < cols) {
+      warn = true;
+      txt += '　骨骼少于列数（' + Math.max(1, blSet - 1) + ' 段折线），折角会比 Spine 里更硬';
     }
     el.textContent = txt;
     if (warn) el.setAttribute('data-warn', '1'); else el.removeAttribute('data-warn');
@@ -28466,7 +28397,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.29',
+    version: '2.30',
     enter: enter,
     leave: leave,
     getState: function () {
