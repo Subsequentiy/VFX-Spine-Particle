@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.28</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.29</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.28</span>
+          <span class="version">v2.29</span>
         </div>
       </div>
     </aside>
@@ -26053,16 +26053,27 @@ window.addEventListener('unhandledrejection', function (event) {
             /* width / height 是贴图尺寸（Spine 用它算 UV 对应的像素大小） */
             width: spineR4(trailTex.base * ((trailTex.w || mMax) / mMax)),
             height: spineR4(trailTex.base * ((trailTex.h || mMax) / mMax)),
-            /* 拖尾有自己贴图时用已登记的名字（它的 png 在纹理清单里）；
-               否则沿用粒子贴图的名字。 */
-            path: (ownTex && trailTexName) ? trailTexName : plan.texNamer(trailTex, 0),
+            /* ⚠️ 附件名与 path 统一（2026-12-10 按用户要求改）。
+               以前：附件名 = `<粒子>_TM`（每个 slot 下唯一），path = 贴图名 ——
+               这是 Spine 支持的「一个 region 被多个附件复用」的标准做法，
+               但 Spine 会认为「附件名 ≠ path」，于是在「重命名附件」弹框里
+               出现「清除路径」勾选项；**用户一旦勾上，path 就被改成附件名，
+               找不到同名 region → 贴图变空白**。
+               现在：附件名**直接等于贴图名**，`path` 省略（等于这个名字），
+               Spine 里两者一致，不会再有那个提示。
+               同一 slot 下不会重名（每条拖尾在自己的 slot 里）；
+               多条拖尾共用同一张贴图也完全没问题 —— 它们在不同的 slot 下，
+               Spine 允许不同 slot 的附件同名（各自指向同一个 region）。 */
             uvs: uvs,
             triangles: tris,
             vertices: verts,
             hull: hullCount
           };
+          /* 附件名：有自己贴图时用贴图名，否则沿用原来的 `_TM` 命名
+             （没贴图的纯色拖尾走不到这里 —— 那类在下面按纯色处理）。 */
+          var attName = (ownTex && trailTexName) ? trailTexName : meshName;
           skinAtt[slotName] = {};
-          skinAtt[slotName][meshName] = meshAtt;
+          skinAtt[slotName][attName] = meshAtt;
 
           /* 每帧、每根骨骼的**局部**变换：
              骨骼 k 的世界位置 = 第 k 个骨骼节点，世界朝向 = 指向第 k+1 个节点。
@@ -26191,7 +26202,9 @@ window.addEventListener('unhandledrejection', function (event) {
           trailExport.list.push({
             gid: gid,
             bones: boneNames,
-            meshName: meshName,
+            /* 附件轨里引用的名字 = 实际写进 skin 的附件名（见上面 attName 的说明）。
+               两者必须一致，否则 Spine 找不到附件 → 拖尾不显示。 */
+            meshName: attName,
             slotName: slotName,
             keys: frames.map(function (f2) { return { time: f2.time }; }),
             boneLocal: boneLocal
@@ -28453,7 +28466,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.28',
+    version: '2.29',
     enter: enter,
     leave: leave,
     getState: function () {
