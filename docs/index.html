@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.27</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.28</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.27</span>
+          <span class="version">v2.28</span>
         </div>
       </div>
     </aside>
@@ -16775,7 +16775,68 @@ window.addEventListener('unhandledrejection', function (event) {
     return Math.max(1, Math.min(64, Math.round(Number(cfg.bones) || 3)));
   }
 
-  function trailGeometry(p, cfg, cols, rows, nodeCount) {
+  /* 预览专用：按**导出到 Spine 后的真实蒙皮**逐顶点算出网格。
+     为什么要它（2026-12-10 用户问「骨骼 3 / 列 5 预览没折角，Spine 里有」）：
+     导出到 Spine 后，顶点是被骨架蒙皮的 —— 每个顶点 = 相邻两根骨骼的变换
+     加权混合。骨骼数少于列数时，相邻骨骼的**旋转差**会把顶点「拧」出折角，
+     实测（骨 3 / 列 5 / 漩涡）网格中心线逐段转角是
+       36.6° / 49.8° / **137.9°** / 77.2°
+     —— 这个 137.9° 的硬折完全来自蒙皮，光把中心线连成折线是复现不出来的。
+     所以这里照搬导出的三条公式（与 buildOneSystem 里逐一对应）：
+       · 骨骼节点位置  P_k = 中心线上 k/(nodes−1) 处
+       · 骨骼旋转      θ_k = 该处切向
+       · 顶点局部 x    lx_i = REST_LEN × (i/(nodes−1) − u)
+       · 顶点局部 y    ±实际半宽（导出用 scaleY 把静止半宽缩到实际半宽，等价）
+       · 混合          pos = Σ w_i × ( P_i + R(θ_i)·(lx_i, ly) )
+     坐标系与 `pts` 相同（系统局部），调用方照旧用 toScreen 换算。 */
+  function trailSkinGrid(pts, cols, rows, nodes, cfg, p, uAge, lifeSF) {
+    var out = new Array((rows + 1) * (cols + 1));
+    if (!(nodes > 1)) nodes = 2;
+    var segDiv = nodes - 1;
+    var REST_LEN = trailBaseLength(cfg);
+    /* 骨骼节点位置与切向 */
+    var nodeP = [], nodeT = [];
+    for (var k = 0; k <= segDiv; k++) {
+      var f = (k / segDiv) * cols;
+      var q0 = Math.floor(f), q1 = Math.min(cols, q0 + 1), t = f - q0;
+      nodeP.push({
+        x: pts[q0].x + (pts[q1].x - pts[q0].x) * t,
+        y: pts[q0].y + (pts[q1].y - pts[q0].y) * t
+      });
+      var ia = Math.max(0, q0 - 1), ib = Math.min(cols, q1 + 1);
+      var tx = pts[ib].x - pts[ia].x, ty = pts[ib].y - pts[ia].y;
+      if (!(Math.abs(tx) > 1e-9) && !(Math.abs(ty) > 1e-9)) {
+        tx = pts[cols].x - pts[0].x; ty = pts[cols].y - pts[0].y;
+      }
+      nodeT.push(Math.atan2(ty, tx));
+    }
+    /* 顶点：逐列算局部 x，逐行算局部 y，再按权重混合两根骨骼 */
+    var halfBase = trailWidthAt(p, cfg, uAge, lifeSF) * 0.5;
+    for (var r = 0; r <= rows; r++) {
+      var v = r / rows;
+      for (var c = 0; c <= cols; c++) {
+        var u = c / cols;
+        var halfHere = halfBase * trailWidthProfile(cfg, u);
+        var yOff = (v - 0.5) * 2 * halfHere;
+        var ff = u * segDiv;
+        var i0 = Math.floor(ff), i1b = Math.min(segDiv, i0 + 1);
+        var w1 = ff - i0;
+        var w0 = 1 - w1;
+        var lx0 = REST_LEN * (i0 / segDiv - u);
+        var lx1 = REST_LEN * (i1b / segDiv - u);
+        var c0 = Math.cos(nodeT[i0]), s0 = Math.sin(nodeT[i0]);
+        var c1 = Math.cos(nodeT[i1b]), s1 = Math.sin(nodeT[i1b]);
+        var x0 = nodeP[i0].x + (lx0 * c0 - yOff * s0);
+        var y0 = nodeP[i0].y + (lx0 * s0 + yOff * c0);
+        var x1 = nodeP[i1b].x + (lx1 * c1 - yOff * s1);
+        var y1 = nodeP[i1b].y + (lx1 * s1 + yOff * c1);
+        out[r * (cols + 1) + c] = { x: x0 * w0 + x1 * w1, y: y0 * w0 + y1 * w1 };
+      }
+    }
+    return out;
+  }
+
+  function trailGeometry(p, cfg, cols, rows, nodeCount, lifeSF) {
     var hist = p.history;
     /* 至少要有 1 个历史点才谈得上几何。
        只有 1 个点（第 0 帧、刚出生那一拍）时**不再直接放弃**：
@@ -16846,9 +16907,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var uCoord = c / cols;
       pts.push(posAtAge(p.age - uCoord * trailTime));
     }
-    /* 按节点数重采样（预览专用，见 trailResample 说明）：
-       放在平滑之前 —— 先还原成「骨架折线」，再谈平滑。 */
-    pts = trailResample(pts, nodeCount, cols);
+
     /* 尾部平滑（2026-12-09 按用户要求）：把中心线上**过急的弯折**抹平一点。
        起因：漩涡接管位置时，粒子刚出生那几帧朝向变化极快
        （`p.x = 中心 + cos(swA)*swR`，swA 起手就转），拖尾最尾端会出现
@@ -16912,7 +16971,14 @@ window.addEventListener('unhandledrejection', function (event) {
       var dotN = normals[d2].x * normals[d2 - 1].x + normals[d2].y * normals[d2 - 1].y;
       if (dotN < 0) { normals[d2].x = -normals[d2].x; normals[d2].y = -normals[d2].y; }
     }
-    return { pts: pts, normals: normals, cols: cols, rows: rows };
+    /* grid：按导出蒙皮公式算出的**真实顶点网格**（只有预览传了 nodeCount 时才给）。
+       预览优先用它 —— 这样「骨骼数」造成的折角会和 Spine 里一模一样。
+       没传 nodeCount（导出侧）时为 null，调用方仍走 pts + normals 的老路。 */
+    var grid = null;
+    if (nodeCount > 0) {
+      grid = trailSkinGrid(pts, cols, rows, nodeCount, cfg, p, p.age / p.life, lifeSF);
+    }
+    return { pts: pts, normals: normals, cols: cols, rows: rows, grid: grid };
   }
 
   /* 拖尾曲线的取值（2026-12-08）。
@@ -17034,7 +17100,7 @@ window.addEventListener('unhandledrejection', function (event) {
        参考站的预览也是直接用 config.trail.columns，同样不加密。 */
     var cols = colsCfg;
     /* 预览：把「骨骼数」传进去 —— 导出到 Spine 后带子会被骨架拉成 bl 个节点的折线，预览如实呈现。 */
-    var geo = trailGeometry(p, cfg, cols, rows, trailNodeCount(cfg, cols));
+    var geo = trailGeometry(p, cfg, cols, rows, trailNodeCount(cfg, cols), lifeSF);
     if (!geo) return;
     var w = trailWidthAt(p, cfg, uAge, lifeSF);
     if (!(w > 0)) return;
@@ -17889,7 +17955,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var py = cy - wp[1] * zoom;
 
       if (trailVisible && cols) {
-        var geo = trailGeometry(p, trailCfg, cols, rows, trailNodeCount(trailCfg, cols));
+        var geo = trailGeometry(p, trailCfg, cols, rows, trailNodeCount(trailCfg, cols), sf);
         if (geo) {
           var tw = trailWidthAt(p, trailCfg, u, sf);
           if (tw > 0) {
@@ -17942,14 +18008,25 @@ window.addEventListener('unhandledrejection', function (event) {
                 return [cx + wq[0] * zoom, cy - wq[1] * zoom];
               }
               var vlist = [];
-              for (var r2 = 0; r2 <= rows; r2++) {
-                var vc = r2 / rows;
-                for (var c2 = 0; c2 <= cols; c2++) {
-                  var uc = c2 / cols;
-                  var wOff = (vc - 0.5) * tw * trailWidthProfile(trailCfg, uc);
-                  var pt = geo.pts[c2], nm = geo.normals[c2];
-                  var scr = toScreen2(pt.x + nm.x * wOff, pt.y + nm.y * wOff);
-                  vlist.push({ x: scr[0], y: scr[1], u: uc, v: vc });
+              if (geo.grid) {
+                /* 按导出蒙皮算出的真实顶点（骨骼少时的折角会如实出现）*/
+                for (var r2 = 0; r2 <= rows; r2++) {
+                  for (var c2 = 0; c2 <= cols; c2++) {
+                    var gv = geo.grid[r2 * (cols + 1) + c2];
+                    var scrG = toScreen2(gv.x, gv.y);
+                    vlist.push({ x: scrG[0], y: scrG[1], u: c2 / cols, v: r2 / rows });
+                  }
+                }
+              } else {
+                for (var r3 = 0; r3 <= rows; r3++) {
+                  var vc = r3 / rows;
+                  for (var c3 = 0; c3 <= cols; c3++) {
+                    var uc = c3 / cols;
+                    var wOff = (vc - 0.5) * tw * trailWidthProfile(trailCfg, uc);
+                    var pt = geo.pts[c3], nm = geo.normals[c3];
+                    var scr = toScreen2(pt.x + nm.x * wOff, pt.y + nm.y * wOff);
+                    vlist.push({ x: scr[0], y: scr[1], u: uc, v: vc });
+                  }
                 }
               }
               /* ⚠️ 有贴图时**顶点色给白色**，不要乘固定色
@@ -28376,7 +28453,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.27',
+    version: '2.28',
     enter: enter,
     leave: leave,
     getState: function () {
