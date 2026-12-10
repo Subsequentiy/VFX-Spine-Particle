@@ -3096,7 +3096,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.41</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.42</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3224,7 +3224,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.41</span>
+          <span class="version">v2.42</span>
         </div>
       </div>
     </aside>
@@ -22034,12 +22034,14 @@ window.addEventListener('unhandledrejection', function (event) {
          两个都开就叠加。开关 + 一组参数，排在噪波这一块的最后。 */
       /* 力场（2026-12-10 按用户要求改成**最多 3 个同时生效**）：
          · 标题行那颗开关 = **当前选中的那个力场**的开关；
-         · 紧跟一行「力场 N」选择器 + 添加 / 删除（用户指定放在「强度」上面）；
+         · 「力场」标题行（选中那个的开关）；
+         · 紧跟一行编号选择器 + 添加 / 删除（用户指定：放在「力场」和「强度」之间）；
          · 下面所有属性行都绑 `modifiers.forces.<选中下标>.xxx`，
            所以选力场 2 时下面显示、修改的就是力场 2 的属性。
          为什么用「动态下标路径」而不是给三个力场各渲染一套控件：
          各渲染一套会让面板变成三倍长、而且分不清哪个在生效；
          选中式更符合用户描述的交互（「选中力场1下面的属性就是力场1的」）。 */
+      fCheck('力场', 'modifiers.forces.<SEL>.enabled', null, null, { head: true }) +
       (function () {
         /* ⚠️ buildPanels 只拼 HTML 字符串、手里没有系统对象，所以这里必须走 `sys()`
            取「当前系统」—— 不能像物理 / 手柄那边那样直接用局部变量 `s`。 */
@@ -22055,8 +22057,11 @@ window.addEventListener('unhandledrejection', function (event) {
             ' data-force-pick="' + pi + '" aria-pressed="' + (pi === sel ? 'true' : 'false') + '"' +
             ' title="选中力场 ' + (pi + 1) + '">' + (pi + 1) + '</button>';
         }
+        /* ⚠️ 选择器行**不能**跟 enabled 联动（曾经加过 `data-when=…enabled=true`，
+           那会造成死角：关掉当前力场后选择器跟着消失，就再也切不到别的力场了）。
+           它必须常驻，和「力场」标题行一样。 */
         return '<div class="pt-field pt-force-pick-row">' +
-            '<span class="pt-label">力场</span>' +
+            '<span class="pt-label">选择</span>' +
             '<span class="pt-force-picks">' + pick + '</span>' +
             '<button class="pt-force-add" type="button" data-force-add="1"' +
               (canAdd ? '' : ' disabled') + ' title="添加力场（最多 ' + MAX_FORCES + ' 个）">＋</button>' +
@@ -22064,7 +22069,6 @@ window.addEventListener('unhandledrejection', function (event) {
               (F.length > 1 ? '' : ' disabled') + ' title="删除当前选中的力场">−</button>' +
           '</div>';
       })() +
-      fCheck('力场', 'modifiers.forces.<SEL>.enabled', null, null, { head: true }) +
       fModeRow('强度', 'modifiers.forces.<SEL>.strengthMode', 'modifiers.forces.<SEL>.strengthMin', 'modifiers.forces.<SEL>.strengthMax', {
         step: 50, fixedPath: 'modifiers.forces.<SEL>.strength',
         when: 'modifiers.forces.<SEL>.enabled=true', ariaName: '力场强度'
@@ -28948,7 +28952,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.41',
+    version: '2.42',
     enter: enter,
     leave: leave,
     getState: function () {
