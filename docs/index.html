@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.16</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.17</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.16</span>
+          <span class="version">v2.17</span>
         </div>
       </div>
     </aside>
@@ -16851,6 +16851,19 @@ window.addEventListener('unhandledrejection', function (event) {
       var len = Math.sqrt(dx * dx + dy * dy);
       normals.push(len > 1e-6 ? { x: -dy / len, y: dx / len } : { x: 0, y: 1 });
     }
+    /* 法线连续化（2026-12-10 修「开噪波后拖尾长尖刺」，只在预览里出现）：
+       噪波会让中心线来回抖，相邻两点的「前→后」差分方向可能整个翻掉，
+       于是相邻法线反向（点积 < 0）。而预览是**逐列画四边形**的
+       （`a0,b0,a1,b1` 用该点法线 ± 宽/2 算四角），法线一反向，
+       这一格的四角就交叉成「蝴蝶结」，画出来就是一根根尖刺。
+       导出侧用的是中心线折线 + 骨骼切线，不吃这套法线，所以 Spine 里正常 ——
+       这正是「预览有尖刺、导出没事」的原因。
+       做法：沿拖尾一遍扫过去，只要某根法线和前一根反向就把它翻过来。
+       翻一根法线只改变这一格「哪边是上/下」，对带子轮廓没有任何影响。 */
+    for (var d2 = 1; d2 <= cols; d2++) {
+      var dotN = normals[d2].x * normals[d2 - 1].x + normals[d2].y * normals[d2 - 1].y;
+      if (dotN < 0) { normals[d2].x = -normals[d2].x; normals[d2].y = -normals[d2].y; }
+    }
     return { pts: pts, normals: normals, cols: cols, rows: rows };
   }
 
@@ -17086,31 +17099,83 @@ window.addEventListener('unhandledrejection', function (event) {
        整个轮廓是一条闭合路径，内部没有任何接缝，边缘也不再有「格」的概念，
        锯齿只取决于分段数（现在 48 段足够细）。
        贴图模式做不到这一点：贴图要按格取不同切片，只能逐格 clip+drawImage。 */
+    /* 按**局部曲率**限制半宽（2026-12-10 修「开噪波后拖尾长尖刺 / 缺一块」）。
+       噪波会让轨迹在小尺度上剧烈抖动：实测段长最小只有 1.26 单位、转角却有 35°，
+       换算出的**最小曲率半径只有 4~8 单位**，而这条带子的半宽是 20 ——
+       内侧边的偏移量已经超过转弯半径，几何上必然**自我折返**，
+       预览一次 fill 时就被 nonzero 规则啃掉一块、边缘冒出尖刺。
+       导出到 Spine 之所以「看着没事」，是因为那边是**逐格四边形**的网格，
+       折叠只表现为相邻格重叠，不会互相抵消 —— 但形状其实同样是折的。
+       标准做法（偏移曲线的 offset limit）：把该处的半宽压到 `0.85 × 曲率半径` 以内，
+       带子在急弯处自然收一点，既不折返也不会啃出缺口。
+       注意：**只作用于预览绘制**，导出数据一个字不改 ——
+       用户明确要求「改一种情况不能影响另一种」，导出那边现在是好的，就不动它。 */
+    var halfLimit = new Array(cols + 1);
+    for (var hl = 0; hl <= cols; hl++) halfLimit[hl] = Infinity;
+    for (var hc = 1; hc < cols; hc++) {
+      var hA = geo.pts[hc - 1], hB = geo.pts[hc], hC = geo.pts[hc + 1];
+      var h1x = hB.x - hA.x, h1y = hB.y - hA.y;
+      var h2x = hC.x - hB.x, h2y = hC.y - hB.y;
+      var hl1 = Math.sqrt(h1x * h1x + h1y * h1y);
+      var hl2 = Math.sqrt(h2x * h2x + h2y * h2y);
+      if (hl1 > 1e-6 && hl2 > 1e-6) {
+        var hcos = (h1x * h2x + h1y * h2y) / (hl1 * hl2);
+        if (hcos > 1) hcos = 1; else if (hcos < -1) hcos = -1;
+        var hturn = Math.acos(hcos);
+        if (hturn > 1e-4) {
+          var hR = ((hl1 + hl2) * 0.5) / (2 * Math.sin(hturn * 0.5));
+          halfLimit[hc] = 0.85 * hR;
+        }
+      }
+    }
+    /* 端点借用邻点的限制，免得带子两端在急弯处突兀 */
+    halfLimit[0] = halfLimit[1];
+    halfLimit[cols] = halfLimit[cols - 1];
+    function limitedHalf(u01) {
+      var wp = w * trailWidthProfile(cfg, u01) * 0.5;
+      var dIdx = Math.round(u01 * cols);
+      if (dIdx < 0) dIdx = 0; else if (dIdx > cols) dIdx = cols;
+      var lim = halfLimit[dIdx];
+      return (wp < lim) ? wp : lim;
+    }
+
     if (!timg) {
+      /* 一次 fill，但**每一格作为独立子路径、绕向一致**（2026-12-10 修
+         「开噪波后拖尾长尖刺 / 被啃掉一块」）。
+         以前这里是：沿上边描一整条折线 → 沿下边描回来 → closePath → fill。
+         接缝是没了，但**噪波会让中心线打弯**：当半个带宽大于相邻采样点间距时
+         （实测带宽 40 → 半宽 20，而段长只有 ~12），内侧边会**自我折返**，
+         整条闭合路径自交；`fill()` 默认的 nonzero 规则在自交处**相互抵消**，
+         于是带子被啃掉一块、边缘多出尖刺。
+         导出侧是**逐格四边形**的网格，没有这个问题 —— 所以 Spine 里是正常的。
+         现在的写法：仍然只调一次 fill（避免逐格抗锯齿接缝），
+         但每一格是**独立子路径**且四角顺序一致，于是重叠处 winding 相加（不为 0），
+         既不会被抵消出洞，也不会有接缝，形状和导出的网格一致。 */
       tctx.beginPath();
-      for (var up = 0; up <= cols; up++) {
-        var uu = up / cols;
-        var wu = w * trailWidthProfile(cfg, uu) * 0.5;
-        var pu = geo.pts[up], nu = geo.normals[up];
-        var sp = toScreen(pu.x + nu.x * wu, pu.y + nu.y * wu);
-        if (up === 0) tctx.moveTo(sp[0], sp[1]); else tctx.lineTo(sp[0], sp[1]);
+      for (var cq = 0; cq < cols; cq++) {
+        var uq0 = cq / cols, uq1 = (cq + 1) / cols;
+        var wq0 = limitedHalf(uq0);
+        var wq1 = limitedHalf(uq1);
+        var pq0 = geo.pts[cq], pq1 = geo.pts[cq + 1];
+        var nq0 = geo.normals[cq], nq1 = geo.normals[cq + 1];
+        var qa0 = toScreen(pq0.x + nq0.x * wq0, pq0.y + nq0.y * wq0);
+        var qb0 = toScreen(pq0.x - nq0.x * wq0, pq0.y - nq0.y * wq0);
+        var qa1 = toScreen(pq1.x + nq1.x * wq1, pq1.y + nq1.y * wq1);
+        var qb1 = toScreen(pq1.x - nq1.x * wq1, pq1.y - nq1.y * wq1);
+        tctx.moveTo(qa0[0], qa0[1]);
+        tctx.lineTo(qa1[0], qa1[1]);
+        tctx.lineTo(qb1[0], qb1[1]);
+        tctx.lineTo(qb0[0], qb0[1]);
+        tctx.closePath();
       }
-      for (var dn = cols; dn >= 0; dn--) {
-        var ud = dn / cols;
-        var wd = w * trailWidthProfile(cfg, ud) * 0.5;
-        var pd = geo.pts[dn], nd = geo.normals[dn];
-        var sd = toScreen(pd.x - nd.x * wd, pd.y - nd.y * wd);
-        tctx.lineTo(sd[0], sd[1]);
-      }
-      tctx.closePath();
       tctx.fill();
       tctx.restore();
       return;
     }
     for (var c = 0; c < cols; c++) {
       var u0 = c / cols, u1 = (c + 1) / cols;
-      var w0 = w * trailWidthProfile(cfg, u0) * 0.5;
-      var w1 = w * trailWidthProfile(cfg, u1) * 0.5;
+      var w0 = limitedHalf(u0);
+      var w1 = limitedHalf(u1);
       var p0 = geo.pts[c], p1 = geo.pts[c + 1];
       var n0 = geo.normals[c], n1 = geo.normals[c + 1];
       /* 四角（屏幕坐标）：上边 + 下边 */
@@ -27755,7 +27820,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.16',
+    version: '2.17',
     enter: enter,
     leave: leave,
     getState: function () {
