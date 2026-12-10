@@ -3060,7 +3060,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.39</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.40</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3188,7 +3188,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.39</span>
+          <span class="version">v2.40</span>
         </div>
       </div>
     </aside>
@@ -26241,6 +26241,39 @@ window.addEventListener('unhandledrejection', function (event) {
              以前写的是「全部顶点数」（uvs/2）：Spine 拿 hull 建命中测试用的凸包，
              给多了不报错，但和参考站的结构对不上。 */
           var hullCount = 2 * (cols + rows);
+          /* `edges`：Spine 的**可选**字段，作用是「约束三角剖分」——
+             声明这些顶点对之间的边不允许被三角形跨过。
+             不写的话 Spine 每次导入都会弹
+             「Nonessential unchecked when exporting, mesh internal edges lost」，
+             并改用自己算的剖分：**导入后的显示不受影响**（Spine 直接用我们写的
+             `triangles`），但用户之后在 Spine 里编辑网格顶点时，
+             重新三角化可能把每格的对角线换成另一条 —— 那样弯曲的带子形状会变。
+             写法取**被两个三角形共享的所有边**（= 全部非轮廓边，含每格对角线）。
+             把这些边都声明为约束，剖分就被完全锁死成我们这里的连法，
+             Spine 再三角化也只能得到同一结果。
+             轮廓边**不写**：外轮廓由 `hull` 定义，Spine 本来就知道。
+             （2026-12-10 按用户要求补上。） */
+          var edgesArr = (function () {
+            var eMap = {}, eout = [];
+            for (var te = 0; te < tris.length; te += 3) {
+              for (var ee = 0; ee < 3; ee++) {
+                var va2 = tris[te + ee], vb2 = tris[te + (ee + 1) % 3];
+                if (va2 === vb2) continue;                     /* 退化边不要 */
+                var lo2 = va2 < vb2 ? va2 : vb2, hi2 = va2 < vb2 ? vb2 : va2;
+                var ek2 = lo2 * 100000 + hi2;                  /* 顶点数远小于 10 万 */
+                eMap[ek2] = (eMap[ek2] || 0) + 1;
+              }
+            }
+            /* 按数值排序输出，保证同样的网格每次都导出同样的字节 */
+            var keys2 = [];
+            for (var ek3 in eMap) keys2.push(+ek3);
+            keys2.sort(function (x, y) { return x - y; });
+            for (var ek4 = 0; ek4 < keys2.length; ek4++) {
+              if (eMap[keys2[ek4]] !== 2) continue;            /* 只收内部边 */
+              eout.push(Math.floor(keys2[ek4] / 100000), keys2[ek4] % 100000);
+            }
+            return eout;
+          })();
           var meshAtt = {
             type: 'mesh',
             /* width / height 是贴图尺寸（Spine 用它算 UV 对应的像素大小） */
@@ -26260,7 +26293,10 @@ window.addEventListener('unhandledrejection', function (event) {
             uvs: uvs,
             triangles: tris,
             vertices: verts,
-            hull: hullCount
+            hull: hullCount,
+            /* 约束边（见上面 edgesArr 的说明）。空数组时不写 ——
+               和以前逐字节一致，也避免给 Spine 塞一个无意义的字段。 */
+            edges: edgesArr.length ? edgesArr : undefined
           };
           /* 附件名：有自己贴图时用贴图名，否则沿用原来的 `_TM` 命名
              （没贴图的纯色拖尾走不到这里 —— 那类在下面按纯色处理）。 */
@@ -28674,7 +28710,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.39',
+    version: '2.40',
     enter: enter,
     leave: leave,
     getState: function () {
