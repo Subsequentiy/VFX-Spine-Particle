@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.25</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.26</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.25</span>
+          <span class="version">v2.26</span>
         </div>
       </div>
     </aside>
@@ -16990,59 +16990,17 @@ window.addEventListener('unhandledrejection', function (event) {
     var w = trailWidthAt(p, cfg, uAge, lifeSF);
     if (!(w > 0)) return;
 
-    /* 四边形凸化（2026-12-10 修「带子上被切出一块楔形缺口」）。
-       问题：噪波让轨迹抖动时，相邻采样点可能**几乎重合**
-       （实测最小段长只有 0.48 单位，而带宽是 20），
-       这时两侧的偏移点会互相越过，四边形变成**蝴蝶结（自交）**。
-       实测这套参数下 400 个格子里有 4~13 个是蝴蝶结 —— 用户截图里那些缺口就是它们。
-       蝴蝶结无论怎么填充都不对：nonzero 会挖掉一块、拆三角形会留楔形缝。
-       正确的做法（偏移曲线的标准处理）：**把带宽限制在「该段的半长」以内**，
-       这样上边和下边永远不会越过对方的法线平面，四边形恒为凸、恒不自交。
-       具体怎么限？不按单段长度，而是按「相邻两段方向的夹角」算一个安全半宽：
-       用前后两段方向的平均方向做一次"中轴化"——把每个控制点沿其法线夹到
-       前后两点的法线平面之间。
-       为保持简单且绝不越界，这里用：`半宽 ≤ 0.5 × min(前段长, 后段长) / sin(转角/2)`
-       的下界近似 `0.5 × min(前段长, 后段长)`，再取一个宽松系数 0.9。
-       只在会自交的地方收窄，正常位置完全不受影响。 */
-    (function bevelNormals() {
-      var pts2 = geo.pts, nn = geo.normals, half = w * 0.5;
-      var segL = new Array(cols + 1);
-      for (var i = 1; i <= cols; i++) {
-        segL[i] = Math.sqrt((pts2[i].x - pts2[i - 1].x) * (pts2[i].x - pts2[i - 1].x) +
-                            (pts2[i].y - pts2[i - 1].y) * (pts2[i].y - pts2[i - 1].y));
-      }
-      /* 相邻法线的夹角（弧度）：转角越大，允许的半宽越小。
-         只用段长不够 —— 段长 0.48、转角 90° 时，即便 h=0.43 也会自交。
-         判据取 `h ≤ 0.9·minSeg / max(1, Δφ)`：
-           · 轨迹接近直（Δφ≈0）→ 上限就是 0.9·minSeg，完全不收窄（正常位置不受影响）
-           · 急弯（Δφ 大）→ 按角度反比收窄，保证上下两条边不越过对方 */
-      var capPt = new Array(cols + 1);
-      for (var j = 0; j <= cols; j++) {
-        var lPrev = (j > 0) ? segL[j] : segL[1];
-        var lNext = (j < cols) ? segL[j + 1] : segL[cols];
-        var lm = Math.min(lPrev, lNext);
-        var dphi = 1;
-        if (j > 0 && j < cols) {
-          var d1x = nn[j - 1].x, d1y = nn[j - 1].y, d2x = nn[j].x, d2y = nn[j].y;
-          var dot = d1x * d2x + d1y * d2y;
-          if (dot > 1) dot = 1; else if (dot < -1) dot = -1;
-          dphi = Math.acos(dot);            /* 0 = 法线同向 */
-        }
-        var angFactor = (dphi > 1) ? dphi : 1;   /* 小于 1 弧度时按 1 处理（不过度收窄） */
-        capPt[j] = (lm > 1e-6) ? (0.9 * lm / angFactor) : 0;
-      }
-      /* 每格取两端较小值，保证同一格两端都够安全 */
-      for (var k = 0; k < cols; k++) {
-        var cap = Math.min(capPt[k], capPt[k + 1]);
-        if (half > cap) {
-          if (!geo.capHalf) {
-            geo.capHalf = new Array(cols);
-            for (var z = 0; z < cols; z++) geo.capHalf[z] = half;
-          }
-          geo.capHalf[k] = Math.max(0, cap);
-        }
-      }
-    })();
+    /* ⚠️ 这里的「按曲率收窄半宽」已于 2026-12-10 撤销。
+       经过量化对比才发现它是个**错误的修复**：
+       判据 `0.9 × 相邻段长` 对「宽度大于段长」的拖尾几乎总是成立 ——
+       实测 长度 200 / 列 20 → 段长约 10，而半宽是 20，于是被削到 9，
+       预览只有真实宽度的一半（与 GL / 导出的宽度差 2.2~2.7 倍）。
+       它本意是防「四边形自交」，但那个问题现在由 WebGL 内容层从根上解决
+       （GPU 逐三角形独立光栅化，自交只重叠、不挖洞）。
+       所以：**不再收窄，直接用真实半宽**，预览与导出宽度一致。
+       （Canvas2D 回退路径在急弯处可能会有轻微自交痕迹，属于该管线的固有局限；
+       需要接近参考站表现时应保持 WebGL 开启。） */
+    var capHalfUnused = null;
 
     /* 透明度：跟随粒子 / 固定 / 曲线
        ⚠️「固定」要**完全不受粒子透明度影响**（2026-12-08 按用户要求）：
@@ -17179,11 +17137,8 @@ window.addEventListener('unhandledrejection', function (event) {
       for (var cs = 0; cs < cols; cs++) {
         var us0 = cs / cols, us1 = (cs + 1) / cols;
         /* 每格半宽：基准半宽 与「防自交安全半宽」取小（见上面 bevelNormals） */
-        var baseH0 = w * trailWidthProfile(cfg, us0) * 0.5;
-        var baseH1 = w * trailWidthProfile(cfg, us1) * 0.5;
-        var capH = geo.capHalf ? geo.capHalf[cs] : Infinity;
-        var ws0 = Math.min(baseH0, capH);
-        var ws1 = Math.min(baseH1, capH);
+        var ws0 = w * trailWidthProfile(cfg, us0) * 0.5;
+        var ws1 = w * trailWidthProfile(cfg, us1) * 0.5;
         var ps0 = geo.pts[cs], ps1 = geo.pts[cs + 1];
         var ns0 = geo.normals[cs], ns1 = geo.normals[cs + 1];
         var sA0 = toScreen(ps0.x + ns0.x * ws0, ps0.y + ns0.y * ws0);
@@ -17202,11 +17157,8 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     for (var c = 0; c < cols; c++) {
       var u0 = c / cols, u1 = (c + 1) / cols;
-      var baseW0 = w * trailWidthProfile(cfg, u0) * 0.5;
-      var baseW1 = w * trailWidthProfile(cfg, u1) * 0.5;
-      var capW = geo.capHalf ? geo.capHalf[c] : Infinity;
-      var w0 = Math.min(baseW0, capW);
-      var w1 = Math.min(baseW1, capW);
+      var w0 = w * trailWidthProfile(cfg, u0) * 0.5;
+      var w1 = w * trailWidthProfile(cfg, u1) * 0.5;
       var p0 = geo.pts[c], p1 = geo.pts[c + 1];
       var n0 = geo.normals[c], n1 = geo.normals[c + 1];
       /* 四角（屏幕坐标）：上边 + 下边 */
@@ -17933,8 +17885,20 @@ window.addEventListener('unhandledrejection', function (event) {
                   vlist.push({ x: scr[0], y: scr[1], u: uc, v: vc });
                 }
               }
-              glLayer.mesh(trailSpri, vlist, ilist,
-                [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, tA], blend);
+              /* ⚠️ 有贴图时**顶点色给白色**，不要乘固定色
+                 （2026-12-10 修「加了拖尾贴图画面不变化」）。
+                 原因：2D 路径的贴图分支是 `clip + drawImage(timg)`，
+                 **不把 col 乘进去**；而 GL 的片元是 `vCol * texture`，
+                 两者口径不同 —— 固定色一旦不是白色（比如绿色），
+                 相乘会把贴图乘成黑色，看起来就像「贴图没生效」。
+                 所以这里与 2D 对齐：有贴图 → 顶点色白色（只保留 alpha）；
+                 没贴图（纯色）→ 才用真正的拖尾颜色。
+                 （参考站与 Spine 都是「槽位色 × 贴图」，属于另一种语义；
+                  本工具历史行为是贴图不着色，为不改变现有观感，保持与 2D 一致。） */
+              var vcol = trailSpri
+                ? [1, 1, 1, tA]
+                : [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, tA];
+              glLayer.mesh(trailSpri, vlist, ilist, vcol, blend);
               }          /* if (tA > 0) */
             }            /* if (tA > 0.002) */
           }              /* if (tw > 0) */
@@ -28345,7 +28309,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.25',
+    version: '2.26',
     enter: enter,
     leave: leave,
     getState: function () {
