@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.21</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.22</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.21</span>
+          <span class="version">v2.22</span>
         </div>
       </div>
     </aside>
@@ -17160,6 +17160,7 @@ window.addEventListener('unhandledrejection', function (event) {
          裁剪 / 填充用外扩后的四个角，仿射矩阵仍用原始四角（贴图采样位置不变）。 */
       var exs = a1[0] - a0[0], eys = a1[1] - a0[1];
       var elen = Math.sqrt(exs * exs + eys * eys) || 1;
+      /* 沿拖尾方向外扩 0.7px，盖住相邻格之间的抗锯齿缝（沿用 2026-12-08 的逻辑） */
       var ox = exs / elen * 0.7, oy = eys / elen * 0.7;
       var a0e = [a0[0] - ox, a0[1] - oy], b0e = [b0[0] - ox, b0[1] - oy];
       var a1e = [a1[0] + ox, a1[1] + oy], b1e = [b1[0] + ox, b1[1] + oy];
@@ -17182,27 +17183,38 @@ window.addEventListener('unhandledrejection', function (event) {
         continue;
       }
       {
-        /* 贴图：把这一格拆成**两个三角形**放进同一个路径，再裁一次、画一次贴图。
-           以前是「整格四边形 clip + drawImage」：四边形自交时（噪波让轨迹抖动，
-           折叠处就是蝴蝶结）clip 区域被 nonzero 规则**互相抵消**，
-           而且 clip 是**每格累积**叠上去的 —— 一格算错，后面所有格都被吃掉一块，
-           表现就是贴图拖尾被啃出细碎缺口。
-           三角形**不可能自交**，两个三角形合成一个路径后它们的并集就是这一格，
-           不存在抵消。只调一次 clip / 一次 drawImage，开销和以前一样。
+        /* 贴图：**凸四边形用单个四点路径裁剪**，只有自交（蝴蝶结）时才拆成两个三角形。
+           （2026-12-10 第三次修正）
+           上一版一律拆成两个三角形，虽然避开了自交抵消，
+           但两个三角形共享一条对角线 —— 裁剪时那条对角线会被光栅化**留下一条 1px 亮线**。
+           `cols=5` 时每格一条，整条带子上就是 4 条横线，
+           正是用户说的「中间多了很多线，像被切开」。
+           所以：
+             · 正常（凸）格子 → 一个四点路径，**没有内部对角线** → 没有线；
+             · 折叠（自交）格子 → 才拆两个三角形，避免 nonzero 抵消。
+           判据：两个三角形的绕向是否同号（叉积同号 = 凸四边形）。
              ① 单位方块 (u,v) → 屏幕（用这一格的两条边向量）
              ② 贴图像素 → 该格的 u,v 切片（含平移 -c）
-           两次变换按调用顺序复合，几何点先过最后一次调用的变换。
-           角度已经在 trailTexRotated 里把图转好了，这里不再动。 */
+           两次变换按调用顺序复合，几何点先过最后一次调用的变换。 */
         var ex = a1[0] - a0[0], ey = a1[1] - a0[1];
         var fx = b0[0] - a0[0], fy = b0[1] - a0[1];
+        var cr1 = (a1[0] - a0[0]) * (b1[1] - a0[1]) - (a1[1] - a0[1]) * (b1[0] - a0[0]);
+        var cr2 = (b1[0] - a0[0]) * (b0[1] - a0[1]) - (b1[1] - a0[1]) * (b0[0] - a0[0]);
+        var bowtie = (cr1 * cr2) < 0;
         tctx.save();
         tctx.beginPath();
-        /* 三角形 1：a0 - a1 - b1 */
-        tctx.moveTo(a0e[0], a0e[1]); tctx.lineTo(a1e[0], a1e[1]); tctx.lineTo(b1e[0], b1e[1]);
-        tctx.closePath();
-        /* 三角形 2：a0 - b1 - b0（与三角形 1 同向，并集即整格） */
-        tctx.moveTo(a0e[0], a0e[1]); tctx.lineTo(b1e[0], b1e[1]); tctx.lineTo(b0e[0], b0e[1]);
-        tctx.closePath();
+        if (!bowtie) {
+          tctx.moveTo(a0e[0], a0e[1]);
+          tctx.lineTo(a1e[0], a1e[1]);
+          tctx.lineTo(b1e[0], b1e[1]);
+          tctx.lineTo(b0e[0], b0e[1]);
+          tctx.closePath();
+        } else {
+          tctx.moveTo(a0e[0], a0e[1]); tctx.lineTo(a1e[0], a1e[1]); tctx.lineTo(b1e[0], b1e[1]);
+          tctx.closePath();
+          tctx.moveTo(a0e[0], a0e[1]); tctx.lineTo(b1e[0], b1e[1]); tctx.lineTo(b0e[0], b0e[1]);
+          tctx.closePath();
+        }
         tctx.clip();
         tctx.transform(ex, ey, fx, fy, a0[0], a0[1]);
         tctx.transform(cols / imgW, 0, 0, 1 / imgH, -c, 0);
@@ -27815,7 +27827,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.21',
+    version: '2.22',
     enter: enter,
     leave: leave,
     getState: function () {
