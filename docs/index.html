@@ -3047,7 +3047,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.26</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.27</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3175,7 +3175,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.26</span>
+          <span class="version">v2.27</span>
         </div>
       </div>
     </aside>
@@ -16730,7 +16730,52 @@ window.addEventListener('unhandledrejection', function (event) {
      下面这个函数被预览和导出**共用**，保证两边算出来的带子一模一样。
      返回：{ pts:[{x,y}...], normals:[{x,y}...], cols, rows }（cols+1 个点）
      坐标是**系统局部坐标**（和粒子储存的坐标一致），世界变换由调用方负责。 */
-  function trailGeometry(p, cfg, cols, rows) {
+  /* nodeCount（可选，2026-12-10 加）：先在中心线上按 **nodeCount** 个节点取样，
+     再线性插值到 cols 个顶点列。
+     用途：让预览如实反映「骨骼数」的影响 —— 导出到 Spine 时，
+     顶点是被骨架**蒙皮**的，骨架只有 bl 根骨骼，于是带子实际被拉成
+     **bl 个节点的折线**（节点之间是直的）。以前预览永远按 cols 平滑绘制，
+     用户改了「骨骼」画面却毫无变化（他问了两轮）。
+     导出侧不传这个参数（默认等于 cols），几何一个字不变；
+     预览侧传 bl，所见即所得。
+     只有 bl < cols 时才需要重采样 —— bl ≥ cols 时折线比顶点列还密，
+     重采样没有意义。 */
+  function trailResample(pts, nodeCount, cols) {
+    if (!(nodeCount > 1) || nodeCount >= cols) return pts;
+    var knots = [];
+    for (var k = 0; k < nodeCount; k++) {
+      var f = (k / (nodeCount - 1)) * cols;
+      var i0 = Math.floor(f), i1 = Math.min(cols, i0 + 1), t = f - i0;
+      knots.push({
+        x: pts[i0].x + (pts[i1].x - pts[i0].x) * t,
+        y: pts[i0].y + (pts[i1].y - pts[i0].y) * t
+      });
+    }
+    var out = [];
+    for (var c = 0; c <= cols; c++) {
+      var g = (c / cols) * (nodeCount - 1);
+      var j0 = Math.floor(g), j1 = Math.min(nodeCount - 1, j0 + 1), tt = g - j0;
+      out.push({
+        x: knots[j0].x + (knots[j1].x - knots[j0].x) * tt,
+        y: knots[j0].y + (knots[j1].y - knots[j0].y) * tt
+      });
+    }
+    return out;
+  }
+
+  /* 预览用的「节点数」= 导出时那条链的**骨骼数**。
+     ⚠️ 必须与导出侧 `bl` 的算法逐字一致（`bonesAuto ? cols : bones`），
+     否则预览和导出又会各画各的。
+     为什么要算它：导出到 Spine 后，顶点被骨架蒙皮，骨架只有 bl 根骨骼，
+     带子实际被拉成 bl 个节点的**折线**（节点之间是直的）。
+     预览按这个节点数重采样，就能如实看到「骨骼改小 → 折角变明显」。 */
+  function trailNodeCount(cfg, cols) {
+    var auto = (cfg.bonesAuto !== false);
+    if (auto) return Math.min(64, Math.max(2, cols));
+    return Math.max(1, Math.min(64, Math.round(Number(cfg.bones) || 3)));
+  }
+
+  function trailGeometry(p, cfg, cols, rows, nodeCount) {
     var hist = p.history;
     /* 至少要有 1 个历史点才谈得上几何。
        只有 1 个点（第 0 帧、刚出生那一拍）时**不再直接放弃**：
@@ -16801,6 +16846,9 @@ window.addEventListener('unhandledrejection', function (event) {
       var uCoord = c / cols;
       pts.push(posAtAge(p.age - uCoord * trailTime));
     }
+    /* 按节点数重采样（预览专用，见 trailResample 说明）：
+       放在平滑之前 —— 先还原成「骨架折线」，再谈平滑。 */
+    pts = trailResample(pts, nodeCount, cols);
     /* 尾部平滑（2026-12-09 按用户要求）：把中心线上**过急的弯折**抹平一点。
        起因：漩涡接管位置时，粒子刚出生那几帧朝向变化极快
        （`p.x = 中心 + cos(swA)*swR`，swA 起手就转），拖尾最尾端会出现
@@ -16985,7 +17033,8 @@ window.addEventListener('unhandledrejection', function (event) {
        预览与导出是同一套几何，调大列数能立刻看到变顺，不用先导出才知道效果。
        参考站的预览也是直接用 config.trail.columns，同样不加密。 */
     var cols = colsCfg;
-    var geo = trailGeometry(p, cfg, cols, rows);
+    /* 预览：把「骨骼数」传进去 —— 导出到 Spine 后带子会被骨架拉成 bl 个节点的折线，预览如实呈现。 */
+    var geo = trailGeometry(p, cfg, cols, rows, trailNodeCount(cfg, cols));
     if (!geo) return;
     var w = trailWidthAt(p, cfg, uAge, lifeSF);
     if (!(w > 0)) return;
@@ -17610,11 +17659,12 @@ window.addEventListener('unhandledrejection', function (event) {
       return true;
     }
 
+    /* 只改混合模式：**必须先 flush**，否则已累积的顶点会用新的混合画出来。
+       （现在实际调用点都走 setState，这里保留只是为了让导出的 API 完整。） */
     function setBlend(mode) {
       if (curBlend === mode) return;
-      curBlend = mode;
-      if (mode === 'add') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      flush();
+      setState(curTex, mode);
     }
 
     /* 贴图：按源对象（Image / Canvas / ImageBitmap）缓存 WebGL texture。
@@ -17648,9 +17698,23 @@ window.addEventListener('unhandledrejection', function (event) {
       }
     }
 
-    function bindTex(src) {
-      if (curTex === src) return;
+    /* 绑贴图 + 设混合：**状态一变就先把已累积的顶点画掉**
+       （2026-12-10 修「拖尾贴图不生效、必须勾『关闭粒子渲染』才显示」）。
+       以前是「先绑贴图、再accumulate 顶点」，整帧只在最后 flush 一次 ——
+       于是同一帧里所有粒子/拖尾的顶点都被**最后绑定的那张贴图**统一画出来。
+       勾上「关闭粒子渲染」时最后一颗是拖尾（贴图正确）所以看着正常；
+       不勾时最后绑定的是粒子本体（默认白块），拖尾就被画成白色。
+       现在改成标准的自带批次：状态变化前先 flush，每个批次用自己的贴图。 */
+    function setState(src, blend) {
+      var mode = blend || 'normal';
+      if (curTex === src && curBlend === mode) return;
+      flush();                    /* 状态要变 → 先把已累积的画掉 */
       curTex = src;
+      if (curBlend !== mode) {
+        curBlend = mode;
+        if (mode === 'add') gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        else gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      }
       var t = textureFor(src);
       if (t) {
         gl.activeTexture(gl.TEXTURE0);
@@ -17660,6 +17724,11 @@ window.addEventListener('unhandledrejection', function (event) {
       } else {
         gl.uniform1f(loc.uUseTex, 0);
       }
+    }
+
+    function bindTex(src) {
+      if (curTex === src) return;
+      setState(src, curBlend);
     }
 
     function flush() {
@@ -17694,8 +17763,7 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 四边形（贴图 sprite）：屏幕坐标 + 旋转 + 轴心；uv 为 [u0,v0,u1,v1] */
     function quad(spr, cx, cy, w, h, rotRad, pvX, pvY, col, blend, uv) {
       if (!init()) return;
-      setBlend(blend || 'normal');
-      bindTex(spr);
+      setState(spr, blend);
       if (vCount + 4 > CAP_V || iCount + 6 > CAP_I) flush();
       var hw = w * 0.5, hh = h * 0.5;
       /* 轴心：与 2D 路径完全一致（pvX/pvY ∈ [-1,1]，±1 = 贴图边缘对齐粒子） */
@@ -17721,8 +17789,7 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 任意三角网格（拖尾用）：verts=[{x,y,u,v}]，idx 为局部索引，长度必须是 3 的倍数 */
     function mesh(spr, verts, idx, col, blend) {
       if (!init()) return;
-      setBlend(blend || 'normal');
-      bindTex(spr);
+      setState(spr, blend);
       if (vCount + verts.length > CAP_V || iCount + idx.length > CAP_I) flush();
       var base = vCount;
       for (var i = 0; i < verts.length; i++) {
@@ -17822,7 +17889,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var py = cy - wp[1] * zoom;
 
       if (trailVisible && cols) {
-        var geo = trailGeometry(p, trailCfg, cols, rows);
+        var geo = trailGeometry(p, trailCfg, cols, rows, trailNodeCount(trailCfg, cols));
         if (geo) {
           var tw = trailWidthAt(p, trailCfg, u, sf);
           if (tw > 0) {
@@ -28309,7 +28376,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.26',
+    version: '2.27',
     enter: enter,
     leave: leave,
     getState: function () {
