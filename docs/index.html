@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.59</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.60</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.59</span>
+          <span class="version">v2.60</span>
         </div>
       </div>
     </aside>
@@ -20391,7 +20391,10 @@ window.addEventListener('unhandledrejection', function (event) {
       '<div class="pt-field pt-val-field" data-when="' + W + '">' +
         '<span class="pt-label">骨骼</span>' +
         '<span class="pt-inline">' +
-          '<input class="pt-num" type="text" readonly tabindex="-1"' +
+          /* ⚠️ 要加 `pt-readonly` class —— 光有 `readonly` 属性不会变灰，
+             项目里现成的只读样式是这个 class（见 CSS `.pt-num.pt-readonly`：
+             opacity .55 + cursor not-allowed）。 */
+          '<input class="pt-num pt-readonly" type="text" readonly tabindex="-1"' +
             ' data-trail-bones-auto="1" aria-label="拖尾骨骼数（= 网格列数 + 1，自动）">' +
         '</span>' +
       '</div>' +
@@ -23737,6 +23740,14 @@ window.addEventListener('unhandledrejection', function (event) {
       renderColliderPanel();
     }
     if (path && path.indexOf('colliders.') === 0) draw();
+
+    /* 「骨骼」只读框要跟着「网格列」实时变（2026-12-11 修「不会变化」）。
+       它显示的是「自动 = 列数 + 1」，所以列一改就得刷 ——
+       不能只靠 refreshTrailGridHint 那两个调用点（它们只在建面板 / 切系统时跑）。 */
+    if (path && (path === 'modifiers.trail.cols' || path === 'modifiers.trail.rows' ||
+                 path === 'modifiers.trail.bones' || path === 'modifiers.trail.bonesAuto')) {
+      refreshTrailGridHint();
+    }
 
     if (oldBox && lifeRange) rescaleLifeCurves(lifeRange[1], oldBox[0], oldBox[1]);
 
@@ -30430,7 +30441,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.59',
+    version: '2.60',
     enter: enter,
     leave: leave,
     getState: function () {
