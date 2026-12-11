@@ -102,16 +102,57 @@
              parseInt(b.slot.replace(/_TS$/, '').split('_').pop(), 10);
     });
 
-    var res = { chains: [], meshDegenerate: false, meshLocalXCount: 0, rotOver180: 0, rotAltSign: 0, rotTracks: 0 };
+    var res = { chains: [], meshDegenerate: false, meshLocalXCount: 0, meshSetupW: 0, meshSetupH: 0,
+                rotOver180: 0, rotAltSign: 0, rotTracks: 0 };
 
     if (meshs.length) {
+      /* ⚠️ 2026-12-11 判据改了：**不再用「局部 x 去重数」判退化**。
+         原因：参考站自己导出的 JSON 就是「局部 x 恒为 0、每列只绑 1 根骨骼、
+         权重 1.0」，形状完全靠骨骼 setup（0 → −长度）铺开 —— 那是**正确**结构。
+         我们照它改之后局部 x 自然全 0，用老判据会误报「网格退化」。
+         正确判据是**Setup Pose 的世界包围盒**：宽应 ≈ 拖尾长度、高应 ≈ 宽度，
+         只要它是个正常矩形，网格就是好的（局部坐标是什么形式不重要）。 */
       var v = meshs[0].mesh.vertices, i = 0, xs = {};
+      var bones = j.bones || [];
+      var bIdx = {};
+      bones.forEach(function (b, bi) { bIdx[b.name] = bi; });
+      /* Setup Pose 世界矩阵（只含平移/旋转/缩放，不含动画） */
+      var MW = new Array(bones.length);
+      function mtx(x, y, rot, sx, sy) {
+        var r = rot * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+        return [c * sx, s * sx, -s * sy, c * sy, x, y];
+      }
+      function mmul(a, b) {
+        return [a[0]*b[0] + a[1]*b[2], a[0]*b[1] + a[1]*b[3],
+                a[2]*b[0] + a[3]*b[2], a[2]*b[1] + a[3]*b[3],
+                a[4]*b[0] + a[5]*b[2] + b[4], a[4]*b[1] + a[5]*b[3] + b[5]];
+      }
+      bones.forEach(function (b, bi) {
+        var loc = mtx(b.x || 0, b.y || 0, b.rotation || 0,
+                      b.scaleX === undefined ? 1 : b.scaleX,
+                      b.scaleY === undefined ? 1 : b.scaleY);
+        MW[bi] = b.parent ? mmul(MW[bIdx[b.parent]], loc) : loc;
+      });
+      var wx0 = Infinity, wx1 = -Infinity, wy0 = Infinity, wy1 = -Infinity;
       while (i < v.length) {
         var n = v[i] | 0; i += 1;
-        for (var k = 0; k < n; k++) { xs[Math.round(v[i + 1] * 1000)] = 1; i += 4; }
+        var px = 0, py = 0;
+        for (var k = 0; k < n; k++) {
+          xs[Math.round(v[i + 1] * 1000)] = 1;         /* 仍记录局部 x 去重数（仅供参考） */
+          var m = MW[v[i]] || [1, 0, 0, 1, 0, 0];
+          px += (m[0] * v[i + 1] + m[2] * v[i + 2] + m[4]) * v[i + 3];
+          py += (m[1] * v[i + 1] + m[3] * v[i + 2] + m[5]) * v[i + 3];
+          i += 4;
+        }
+        if (px < wx0) wx0 = px; if (px > wx1) wx1 = px;
+        if (py < wy0) wy0 = py; if (py > wy1) wy1 = py;
       }
       res.meshLocalXCount = Object.keys(xs).length;
-      res.meshDegenerate = res.meshLocalXCount < 4;
+      res.meshSetupW = +(wx1 - wx0).toFixed(2);
+      res.meshSetupH = +(wy1 - wy0).toFixed(2);
+      /* 退化 = Setup Pose 的世界包围盒塌了（宽或高接近 0）。
+         正常拖尾：宽 ≈ 长度、高 ≈ 宽度，都远大于 1。 */
+      res.meshDegenerate = !(res.meshSetupW > 1 && res.meshSetupH > 0.5);
     }
 
     var limit = Math.min(8, meshs.length);
@@ -212,7 +253,10 @@
   /* 判断审核结果是否全部通过 */
   function judge(audit) {
     var fail = [];
-    if (audit.meshDegenerate) fail.push('网格退化（局部 x 只有 ' + audit.meshLocalXCount + ' 个值）');
+    if (audit.meshDegenerate) {
+      fail.push('网格 Setup 包围盒退化（宽 ' + audit.meshSetupW + ' × 高 ' + audit.meshSetupH +
+        '，局部 x 去重 ' + audit.meshLocalXCount + ' 个）');
+    }
     if (audit.rotOver180 > 0) fail.push('旋转单步 > 180° 的轨道 ' + audit.rotOver180 + ' 条');
     if (audit.rotAltSign > 0) fail.push('旋转正负交替（绕回）' + audit.rotAltSign + ' 条');
     audit.chains.forEach(function (c) {
@@ -240,6 +284,7 @@
       KB: Math.round(JSON.stringify(j).length / 1024),
       骨数: audit.chains.length ? audit.chains[0].骨首帧 != null ? '有' : '无' : '无',
       网格局部x数: audit.meshLocalXCount,
+    Setup包围盒: audit.meshSetupW + ' × ' + audit.meshSetupH,
       旋转超180: audit.rotOver180,
       旋转交替: audit.rotAltSign,
       链: audit.chains,

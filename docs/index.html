@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.55</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.56</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.55</span>
+          <span class="version">v2.56</span>
         </div>
       </div>
     </aside>
@@ -27329,17 +27329,27 @@ window.addEventListener('unhandledrejection', function (event) {
            可以关掉再手填（那时会重新出现折角，属于明确取舍）。 */
         var bonesAuto = (tc.bonesAuto !== false);
         var blSet = Math.max(1, Math.min(64, Math.round(Number(tc.bones) || 3)));
-        /* ⚠️ 自动值取 **cols**，不能取 cols+1（2026-12-09 修「加完漩涡更不对了」）：
-           骨骼节点在 `k/(bl−1)`、顶点列在 `c/cols`。
-           取 bl = cols+1 时两者**完全重合**（每个顶点正好压在自己的骨骼原点上），
-           代入局部坐标公式 `x = 长度 × (k/(bl−1) − u)` 就恒等于 **0** ——
-           静止网格的全部顶点挤在同一个 x 上，**三角形零面积、整张网格退化**。
-           实测：bl=cols+1 时局部 x 去重数 = 1；bl=cols 时 = 19（正常展开 ±117）。
-           退化网格虽然蒙皮后数学上还能算，但结构异常（hull 共线、静止包围盒零宽），
-           导入 Spine 后观感明显不对，所以取 **bl = cols**：
-             骨骼间距 = 长度/(cols−1)，顶点列仍按 c/cols 铺，两者错开约 5%，
-             局部 x 正常展开，折线段数 = cols−1 ≈ 预览的 cols 段（几乎一致）。 */
-        var bl = bonesAuto ? Math.max(2, Math.min(64, cols)) : blSet;
+        /* ⚠️⚠️ 2026-12-11 **改回 bl = cols + 1**（照参考站导出的真实文件核对）。
+           来龙去脉：
+             · 最早（2026-12-09）取 `bl = cols`，理由见下 —— 怕 bl=cols+1 让
+               「顶点局部 x 恒为 0、网格退化」。
+             · 但用户拿到**参考站自己导出的 JSON**（`Particle System 1_spine (1).json`），
+               逐字段核对后发现：参考站**就是** `bl = cols + 1`、顶点局部 x **恒为 0**：
+                   vertices: [1, 3, -0.0, -10.0, 1.0,  1, 4, 0.0, -10.0, 1.0, ...]
+                              ↑影响数 ↑骨骼 ↑局部x  ↑y   ↑权重=1
+               每列顶点只绑**一根**骨骼、权重恒 1.0，形状完全靠骨骼 setup
+               （`0, −5, −10 … −100`，步长 = 长度/**列数**）把它摆开。
+               这才是 Spine 期待的蒙皮网格形式。
+             · 我们取 `bl = cols` 时：骨骼间距 = 长度/(cols−1)、顶点列按 c/cols 铺，
+               两者错开 → 顶点变成**双骨骼混合**、局部 x 带偏移
+               （`长度 × (k/(cols−1) − u)`）。Spine 导入这种网格时会
+               **重新三角化 + 重算顶点绑定**，把它自己的姿势套上去 ——
+               结果整条带子被扭转拉伸成尖刺（用户反复反馈的「拖到别的骨架就变形」）。
+             **结论：跟参考站一致 —— bl = cols + 1、局部 x = 0、单骨骼权重。**
+           代价：静止姿势的顶点局部 x 全部为 0（看起来「退化」），
+           但世界坐标由骨骼 setup 正确铺开（实测包围盒 宽=长度、高=宽度），
+           和参考站的文件完全一致。 */
+        var bl = bonesAuto ? Math.max(2, Math.min(65, cols + 1)) : blSet;
         /* ===== 静止姿势（2026-12-09 照参考站的服务端实现复刻）=====
            反推方法：直接调参考站的 `POST /generate` 接口，扫参得到确凿数值。
            参考站的规则（逐项验证过，见报告第一百三十二节）：
@@ -27485,20 +27495,25 @@ window.addEventListener('unhandledrejection', function (event) {
              和骨骼链的静止姿势完全对不上 —— 顶点被骨骼一带就散成了短刺，
              导出的样子和预览差得十万八千里（用户图 1 / 图 2）。 */
           var uvs = [], verts = [], tris = [];
-          /* 每列落在哪根骨骼上的权重 —— **完全照参考站的公式**：
-                f = u × (骨骼数 − 1)
-                骨骼 i0 = floor(f)、i1 = i0+1，权重按 f 的小数部分线性混合。
-             分母是 `(bl − 1)` 而不是 `bl`：参考站的骨骼是「铺满 0 → −长度」的
-             bl 个**节点**（不是 bl 段），所以列参数 u 要乘 (bl−1) 才对得上。
-             这也解释了它的顶点局部 x 能写成 `长度 × (k/(bl−1) − u)`。 */
+          /* 每列落在哪根骨骼上的权重 —— **完全照参考站导出的真实文件**（2026-12-11 核对）。
+             参考站（`bl = cols + 1`）的顶点长这样：
+                 v0  影响数=1  [(3,  -0.0, -10.0, 1.0)]
+                 v1  影响数=1  [(4,   0.0, -10.0, 1.0)]
+                 v21 影响数=1  [(23,  0.0,   0.0, 1.0)]
+                 v22 影响数=1  [(23,  0.0,  10.0, 1.0)]
+             即：**每列只绑一根骨骼、权重恒 1.0、局部 x 恒 0**。
+             形状（0 → −长度 的直带）完全由骨骼 setup（`0, −5, −10 … −100`，
+             步长 = 长度/列数）摆开 —— 这就是「静止姿势」，
+             Spine 拿它算凸包、算蒙皮，一切自洽，不会重算网格。
+             我们以前用 `bl = cols`：骨骼间距 = 长度/(cols−1)、顶点列按 c/cols 铺，
+             两者错开 → 顶点成了**双骨骼混合**、局部 x 带偏移
+             （`长度 × (k/(cols−1) − u)`）。Spine 导入这种网格会重新三角化 +
+             重算顶点绑定，把它自己的姿势套上去，整条带子被扭转拉伸成尖刺。
+             所以这里改成「列 → 骨骼」一一对应、单骨骼权重。 */
           function colWeights(c) {
-            var u = (cols > 0) ? (c / cols) : 0;
-            var f = u * segDiv;
-            var i0 = Math.max(0, Math.min(bl - 1, Math.floor(f)));
-            var i1 = Math.max(0, Math.min(bl - 1, i0 + 1));
-            var w1 = Math.max(0, Math.min(1, f - i0));
-            if (i0 >= bl - 1) { i1 = i0; w1 = 0; }
-            return [{ i: i0, w: 1 - w1 }, { i: i1, w: w1 }];
+            /* 列 c 直接对应骨骼 c（bl = cols + 1，列数与骨骼数相同） */
+            var i0 = Math.max(0, Math.min(bl - 1, c));
+            return [{ i: i0, w: 1 }];
           }
           for (var ri = 0; ri <= rows; ri++) {
             var vv = ri / rows;
@@ -27510,29 +27525,19 @@ window.addEventListener('unhandledrejection', function (event) {
                  代入 length=100 / bl=3 / u 按 0.2 步进，得到局部 x 恰好铺满
                  [−40, 40]，与参考站输出逐个数字吻合。 */
               var vy = (vv - 0.5) * 2 * REST_HALF;
-              var wts = colWeights(cj);
+              var wtsUse = colWeights(cj);
               /* 蒙皮顶点格式（Spine 3.8 JSON，官方解析器顺序）：
                    [ 骨骼数, (骨骼全局下标, x, y, 权重) × 骨骼数 ]
-                 ① 每个顶点以骨骼数量开头（解析器先读 boneCount 再按 ×4 跳）；
-                 ② x / y 在每一组里都要重复；
-                 ③ x / y 是**该骨骼局部空间**的坐标 —— Spine runtime 直接算
-                    `world = 骨骼当前世界矩阵 × (x, y)`（**不乘 setup 的逆**），
-                    所以这里写的就是「相对该骨骼原点的偏移」。
-                 ⚠️ 2026-12-11 把骨骼 setup 改成 0 之后，这个公式**一个字都没动**：
-                    它算出的「相对骨骼的偏移」与骨骼 setup 具体是多少无关
-                    （runtime 只用这个相对量），动画播放结果完全一致。
-                    setup 只决定 **Setup Pose 长什么样**（现在是所有拖尾骨骼
-                    叠在原点、顶点聚成一小团），播放时看不出区别。
-                    用独立脚本把 setup 归零复算验证：顶点偏差 **0.0000**。 */
-              var wtsUse = [{ i: wts[0].i, w: wts[0].w }];
-              if (wts[1].i !== wts[0].i && wts[1].w > 1e-6) wtsUse.push({ i: wts[1].i, w: wts[1].w });
-              if (wtsUse.length === 1) wtsUse[0].w = 1;
-              /* 行优先收集每个顶点的骨骼影响，再一次性摊平进 `verts` */
+                 ⚠️ 2026-12-11 起 **局部 x 恒为 0**（照参考站的真实文件）：
+                 参考站每个顶点都是 `影响数=1, (骨骼 k, x=0, y=±半宽, 权重=1)`，
+                 带的形状完全由骨骼 setup（0 → −长度）铺开。
+                 以前写的是 `长度 × (k/segDiv − u)`（相对骨骼的偏移），
+                 配合 `bl = cols` 的双骨骼混合 —— Spine 会认不出、重算网格。
+                 `y` 仍保留 ±半宽 / 中间值，宽度方向靠它。 */
               var infl = [];
               for (var wi = 0; wi < wtsUse.length; wi++) {
                 var bi3 = wtsUse[wi].i;
-                var lx = REST_LEN * ((bi3 / segDiv) - uu);
-                infl.push([boneBase + bi3, spineR4(lx), spineR4(vy), spineR4(wtsUse[wi].w)]);
+                infl.push([boneBase + bi3, 0, spineR4(vy), spineR4(wtsUse[wi].w)]);
               }
               verts.push(infl.length);
               for (var pv = 0; pv < infl.length; pv++) {
@@ -27673,8 +27678,11 @@ window.addEventListener('unhandledrejection', function (event) {
             uvs: uvs,
             triangles: tris,
             vertices: verts,
-            /* ⚠️ **不写 `hull`**（2026-12-11 定案，见下方长注释）
-               —— 交给 Spine 从 `triangles` 自己推凸包。 */
+            /* `hull` = **凸包顶点个数**（2026-12-11 恢复写入，照参考站）。
+               参考站导出的每一个网格都写着 `"hull": 44`（= 2×(cols+rows)）。
+               我们的顶点局部坐标现在是 `x=0, y=±半宽/中间值`，
+               与参考站一致，所以用同一个公式。 */
+            hull: 2 * (cols + rows),
             /* 约束边（见上面 edgesArr 的说明）。空数组时不写 ——
                和以前逐字节一致，也避免给 Spine 塞一个无意义的字段。 */
             edges: edgesArr.length ? edgesArr : undefined
@@ -30354,7 +30362,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.55',
+    version: '2.56',
     enter: enter,
     leave: leave,
     getState: function () {
