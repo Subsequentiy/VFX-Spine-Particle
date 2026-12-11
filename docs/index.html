@@ -2488,6 +2488,17 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-track-btn:hover { background: #1c212b; color: var(--text); }
 .pt-track-draw { flex: 1.5 1 0; }
+/* 碰撞体管理条（2026-12-11）：下拉占满剩余宽度，三颗按钮**固定宽度、不许压缩**
+   —— 以前它们和下拉一起 `flex: 1 1 0`，右栏一窄就全被挤成一条缝，
+   「复制 ⧉」几乎点不到。 */
+.pt-col-bar { align-items: center; }
+.pt-col-bar > .pt-select { flex: 1 1 auto; min-width: 0; width: auto; height: 24px; }
+.pt-col-bar > .pt-track-btn { flex: 0 0 auto; width: 28px; padding: 0; font-size: 12px; }
+/* 碰撞块（2026-12-11）：整块嵌在影响器里，和拖尾一样是个「块」——
+   和上下模块之间留一点间距，块内的行沿用全局 .pt-field 布局，自动对齐。
+   折叠时的 data-when 由 updateVisibility 处理（总开关关掉整块隐藏）。 */
+.pt-collider-block { margin: 2px 0 6px; }
+.pt-collider-block .pt-fields { display: block; }
 .pt-track-btn.is-on {
   border-color: var(--accent); color: #ddd6fe;
   background: rgba(167, 139, 250, .16);
@@ -3111,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.48</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.49</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3239,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.48</span>
+          <span class="version">v2.49</span>
         </div>
       </div>
     </aside>
@@ -3558,20 +3569,8 @@ body.particle-active .sidebar { display: none !important; }
           </div>
         </details>
       </div>
-      <!-- 碰撞体（2026-12-10 按用户要求「参考参考站加入粒子碰撞完美复刻」）：
-           和「轨道」同一套卡片做法 —— 独立的 pt-card + 动态字段容器。
-           碰撞体是**场景级**对象（不属于某个粒子系统），所以放在系统参数之外。
-           默认折叠：不是每次都用，展开着占一屏。 -->
-      <div class="pt-card" id="pt-collider-card">
-        <details class="pt-group" id="pt-collider-group">
-          <summary class="pt-group-head">
-            <span class="pt-group-title">粒子碰撞</span>
-          </summary>
-          <div class="pt-fold-body">
-            <div class="pt-fields" id="pt-collider-fields"></div>
-          </div>
-        </details>
-      </div>
+      <!-- 碰撞体（2026-12-11 按用户要求**移进影响器**里，见 buildPanels 的
+           「碰撞」那一块）。这里原来有一张独立的 #pt-collider-card，已删除。 -->
       <!-- 「对象属性」固定在右栏最上面，和下面的折叠组一起滚动。
            2026-11-03 第二十六轮：外壳换成 <details>、标题行换成 <summary>，
            和「发射模式 / 基础属性」一样点标题就能收起来（默认展开）。
@@ -14197,6 +14196,13 @@ window.addEventListener('unhandledrejection', function (event) {
            界面上不直接暴露 —— 要单独停用某个力场时用删除。
            老工程没有 `forcesOn` 时按「有任一力场启用即视为开」迁移（见 applyProject）。 */
         forcesOn: false,
+        /* 碰撞模块总开关（2026-12-11 按用户要求「影响器中增加碰撞UI的开关，
+           打开后粒子碰撞界面才会显示，关上隐藏」）。
+           关掉时：下面的碰撞体选择 / 属性整块隐藏，**且该系统粒子不参与碰撞检测**。
+           放在系统上（而不是场景级）：每个粒子系统可以独立决定是否与碰撞体互动，
+           和影响器里其它模块（重力 / 风 / 力场…）同一套口径。
+           碰撞体本身仍是场景级对象，被所有开了这个开关的系统共用。 */
+        collidersOn: false,
         /* 漩涡（2026-12-08 按用户要求拆成**独立影响器模块**，不再挂在力场的 mode 里）：
            绕一个中心旋转位移。两种模式（按用户命名）：
              mode = 'rotate' 「静止」：半径不变，只转角度
@@ -16014,7 +16020,7 @@ window.addEventListener('unhandledrejection', function (event) {
          坐标：碰撞体是**世界坐标**（场景里摆的），粒子是系统局部坐标，
          所以先转成世界坐标做判定，修正完再转回局部。
          `p.prevWX/prevWY` 供「开放路径」的射线穿越检测用（参考站也留了这一对）。 */
-      if (colliders.length) {
+      if (colliders.length && s.modifiers && s.modifiers.collidersOn) {
         var wpos = worldFromLocal(s, p.x, p.y, time);
         var wvx = p.vx, wvy = p.vy;
         var sref = Math.sqrt((Number(p.isx) || 0) * (Number(p.isx) || 0)
@@ -16820,6 +16826,36 @@ window.addEventListener('unhandledrejection', function (event) {
      用和右栏其它行同一套控件（fNum / fCycle / fCheck），
      所以宽度、右边缘、内边距自动与全栏对齐。
      `data-path` 走 `colliders.<下标>.<字段>` 这条路（见 colliderPathSet）。 */
+  /* 把碰撞体面板里的控件值回填一遍（2026-12-11 修「新建后输入框全空 / 切了形状
+     文字不变」）。为什么不能直接用 syncControls：
+       · 它遍历的是 `#particle-view [data-path]`，碰撞体的 path 虽然也在里面，
+         但 `renderColliderPanel()` 是**新建 DOM**，重建完必须有人回填一次；
+       · 而 syncControls 会顺带刷所有系统字段，可能打断用户正在输入的系统参数。
+     所以这里只刷 `colliders.` 前缀的控件，精确又不打扰别处。 */
+  function syncColliderControls() {
+    var root = { colliders: colliders };
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#particle-view [data-path^="colliders."]'),
+      function (el) {
+        var path = el.getAttribute('data-path');
+        var v = pathGet(root, path);
+        var kind = el.getAttribute('data-kind');
+        if (kind === 'check') { el.checked = !!v; return; }
+        if (el === document.activeElement && el.tagName === 'INPUT'
+            && el.type !== 'range' && el.type !== 'checkbox') return;
+        if (el.type === 'range') { el.value = v == null ? '' : String(v); fillRange(el); return; }
+        el.value = (v == null) ? '' : String(v);
+      });
+    /* 值格（形状 / 响应模式 / 阻挡侧）：它们显示的是**文字标签**，不是数值 */
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#particle-view [data-cycle-val^="colliders."]'),
+      function (el) {
+        var path = el.getAttribute('data-cycle-val');
+        var v = pathGet(root, path);
+        if (typeof cycleLabel === 'function') el.textContent = cycleLabel(el, v);
+      });
+  }
+
   function renderColliderPanel() {
     var box = $('pt-collider-fields');
     if (!box) return;
@@ -16827,10 +16863,7 @@ window.addEventListener('unhandledrejection', function (event) {
       box.innerHTML =
         '<div class="pt-track-bar">' +
           '<button class="pt-track-btn" type="button" data-col-add="1">＋ 新建</button>' +
-        '</div>' +
-        '<div class="pt-field pt-trail-hint"><span class="pt-trail-hint-text">' +
-          '新建一个碰撞体，粒子碰到它会被弹开（或按「响应模式」停住 / 消失）' +
-        '</span></div>';
+        '</div>';
       return;
     }
     var cur = selCollider();
@@ -16846,7 +16879,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var vis = P + 'enabled=true';
     var type = String(cur.type);
     var html =
-      '<div class="pt-track-bar">' +
+      /* 管理条：下拉占满剩余宽度，三颗按钮固定宽度、不压缩
+         （2026-12-11 修「复制按钮被挤没了」—— 以前它们会和下拉抢空间）。 */
+      '<div class="pt-track-bar pt-col-bar">' +
         '<select class="pt-select" data-col-pick="1" aria-label="当前碰撞体">' + optHtml + '</select>' +
         '<button class="pt-track-btn" type="button" data-col-add="1" title="新建碰撞体">＋</button>' +
         '<button class="pt-track-btn" type="button" data-col-dup="1" title="复制当前碰撞体">⧉</button>' +
@@ -16890,6 +16925,9 @@ window.addEventListener('unhandledrejection', function (event) {
     box.innerHTML = html;
     /* 折叠组里的 data-when 需要重新求值一次 */
     if (typeof updateVisibility === 'function') updateVisibility();
+    /* ⚠️ 重建完必须回填控件值（2026-12-11 修「新建后输入框全空、切形状文字不变」）——
+       `box.innerHTML = html` 造出来的全是**空控件**，没人写值就是空的。 */
+    syncColliderControls();
   }
 
   function renderTrackPanel() {
@@ -19163,7 +19201,7 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 碰撞体是**场景级**对象（世界坐标），所以和轨道一样在 renderScene 里画一次，
      不按系统重复画。选中那个用高亮色 + 中心可拖，其余暗色。
      观感参考参考站的 drawDebugColliders：虚线轮廓 + 中心十字。 */
-  var colliderHandle = { sx: 0, sy: 0, r: 0, drag: null };
+  var colliderHandle = { sx: 0, sy: 0, r: 0, drag: null, rotR: 0, rotBand: 0, hoverRot: false };
 
   function colliderById(id) {
     for (var i = 0; i < colliders.length; i++) if (colliders[i].id === id) return colliders[i];
@@ -19264,6 +19302,45 @@ window.addEventListener('unhandledrejection', function (event) {
         colliderHandle.sx = ccx;
         colliderHandle.sy = ccy;
         colliderHandle.r = 14 * dpr;
+
+        /* 旋转手柄（2026-12-11 按用户要求「碰撞体只有位移手柄，增加旋转手柄」）：
+           照系统旋转手柄的做法 —— 一圈虚线环 + 环上一颗把手，拖环即改 rotation。
+           环半径按「碰撞体自己的尺寸」取，这样圆 / 矩形 / 椭圆 / 多边形都套得上；
+           太小的碰撞体给一个下限，免得环缩到中心点上抓不住。 */
+        var cSize = 0;
+        var cty = String(c.type);
+        if (cty === 'circle') cSize = Number(c.radius) || 50;
+        else if (cty === 'rectangle') cSize = Math.max(Number(c.width) || 100, Number(c.height) || 50) / 2;
+        else if (cty === 'ellipse') cSize = Math.max(Number(c.radiusX) || 80, Number(c.radiusY) || 50);
+        else if (cty === 'polygon') cSize = Number(c.polyRadius) || 60;
+        else cSize = 60;
+        var rotR = Math.max(cSize * zoom + 16 * dpr, 26 * dpr);
+        colliderHandle.rotR = rotR;
+        colliderHandle.rotBand = 7 * dpr;
+        var rotOn = colliderHandle.hoverRot || !!colliderHandle.drag;
+        ctx.save();
+        ctx.translate(ccx, ccy);
+        ctx.beginPath();
+        ctx.arc(0, 0, rotR, 0, Math.PI * 2);
+        ctx.setLineDash([3 * dpr, 4 * dpr]);
+        ctx.lineWidth = 1.2 * dpr;
+        ctx.strokeStyle = rotOn ? 'rgba(255, 200, 120, .95)' : 'rgba(255, 159, 67, .45)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+        /* 把手：一颗小圆 + 指向圆心的短线，落在当前 rotation 的「上方」方向 */
+        var rotA = rad(Number(c.rotation) || 0);
+        ctx.rotate(-rotA);
+        ctx.beginPath();
+        ctx.moveTo(0, -rotR + 6 * dpr);
+        ctx.lineTo(0, -rotR - 6 * dpr);
+        ctx.strokeStyle = rotOn ? 'rgba(255, 220, 150, .95)' : 'rgba(255, 190, 110, .8)';
+        ctx.lineWidth = 1.8 * dpr;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, -rotR, 4 * dpr, 0, Math.PI * 2);
+        ctx.fillStyle = rotOn ? '#ffcf7a' : '#ffb367';
+        ctx.fill();
+        ctx.restore();
       } else {
         ctx.fillStyle = col;
         ctx.globalAlpha = 0.7;
@@ -23090,6 +23167,15 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 拖尾整块（2026-12-08）：抽成 fTrailBlock()，这样加 / 清拖尾贴图时
          可以只刷这一块（refreshTrailBlock），不必重建整个右栏。 */
       '<div class="pt-trail-block">' + fTrailBlock() + '</div>' +
+      /* 碰撞（2026-12-11 按用户要求，从右栏顶部的独立卡片**移进影响器**）：
+         · 标题行那颗开关是**整个碰撞模块的总开关**（`collidersOn`）——
+           关掉时下面的碰撞体选择 / 属性整块隐藏，和「力场」同一套做法；
+         · 碰撞体本身是场景级对象（不属于某个系统），所以具体参数在下面的子面板里，
+           由 renderColliderPanel() 单独渲染到 #pt-collider-fields。 */
+      fCheck('碰撞', 'modifiers.collidersOn', null, null, { head: true }) +
+      '<div class="pt-collider-block" data-when="modifiers.collidersOn=true">' +
+        '<div class="pt-fields" id="pt-collider-fields"></div>' +
+      '</div>' +
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
          而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
@@ -28396,6 +28482,12 @@ window.addEventListener('unhandledrejection', function (event) {
          被系统手柄压住时应该让系统手柄先响应。 */
       if (colliderHandle.r) {
         var cdx = px - colliderHandle.sx, cdy = py - colliderHandle.sy;
+        /* 旋转环优先于中心：环在外圈、中心在内圈，两者不重叠，
+           先判环能让「抓环转」的手感更准（贴着环点就转，不会误拖位置）。 */
+        if (colliderHandle.rotR) {
+          var cdist = Math.sqrt(cdx * cdx + cdy * cdy);
+          if (Math.abs(cdist - colliderHandle.rotR) <= colliderHandle.rotBand) return 'colliderRot';
+        }
         if (Math.sqrt(cdx * cdx + cdy * cdy) <= colliderHandle.r) return 'collider';
       }
       /* 漩涡中心同样可拖（2026-12-08 独立模块后） */
@@ -28474,8 +28566,11 @@ window.addEventListener('unhandledrejection', function (event) {
     function setHover(which) {
       posHandle.hover = which === 'pos';
       rotHandle.hover = which === 'rot';
+      /* 碰撞体旋转环悬停（2026-12-11）：这里只记状态，
+         要不要重画由调用方决定（pointermove 的悬停分支本来就带一次 draw）。 */
+      colliderHandle.hoverRot = (which === 'colliderRot');
       stage.classList.toggle('over-handle', posHandle.hover);
-      stage.classList.toggle('over-rot', rotHandle.hover);
+      stage.classList.toggle('over-rot', rotHandle.hover || colliderHandle.hoverRot);
     }
     stage.addEventListener('pointerdown', function (event) {
       if (!active) return;
@@ -28552,7 +28647,27 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 碰撞体中心拖拽（2026-12-10）：拖的是**当前选中的**那个碰撞体
          （只有它登记了 hit 半径，见 drawColliders）。 */
       if (event.button === 0 && handleAt(event) === 'collider') {
-        colliderHandle.drag = { pointerId: event.pointerId };
+        colliderHandle.drag = { pointerId: event.pointerId, mode: 'move' };
+        stage.setPointerCapture(event.pointerId);
+        stage.classList.remove('panning');
+        setHover('');
+        draw();
+        return;
+      }
+      /* 碰撞体旋转（2026-12-11 按用户要求加）：抓环拖动改 rotation。
+         记下按下时的初始角度与当前 rotation，拖动时按「转过的角度」累加 ——
+         这样从任意位置开始抓都能接着转，不会跳。 */
+      if (event.button === 0 && handleAt(event) === 'colliderRot') {
+        var mcR = canvasMetrics();
+        var cpxR = (event.clientX - mcR.rect.left) * mcR.dpr;
+        var cpyR = (event.clientY - mcR.rect.top) * mcR.dpr;
+        var selR = selCollider();
+        colliderHandle.drag = {
+          pointerId: event.pointerId,
+          mode: 'rotate',
+          startAngle: deg(Math.atan2(-(cpyR - colliderHandle.sy), cpxR - colliderHandle.sx)),
+          startRot: selR ? (Number(selR.rotation) || 0) : 0
+        };
         stage.setPointerCapture(event.pointerId);
         stage.classList.remove('panning');
         setHover('');
@@ -28640,15 +28755,26 @@ window.addEventListener('unhandledrejection', function (event) {
         if (!mcC.zoom) return;
         var cpx = (event.clientX - mcC.rect.left) * mcC.dpr;
         var cpy = (event.clientY - mcC.rect.top) * mcC.dpr;
-        var cwx = (cpx - ctrC.cx) / mcC.zoom;
-        var cwy = (ctrC.cy - cpy) / mcC.zoom;
         var curC = selCollider();
         if (curC) {
-          curC.x = Math.round(cwx * 10) / 10;
-          curC.y = Math.round(cwy * 10) / 10;
           var cIdx = colliders.indexOf(curC);
-          syncPath('colliders.' + cIdx + '.x');
-          syncPath('colliders.' + cIdx + '.y');
+          if (colliderHandle.drag.mode === 'rotate') {
+            /* 旋转：按「相对按下时转过的角度」加在初始 rotation 上 */
+            var nowA = deg(Math.atan2(-(cpy - colliderHandle.sy), cpx - colliderHandle.sx));
+            var delta = nowA - colliderHandle.drag.startAngle;
+            var next = colliderHandle.drag.startRot + delta;
+            next = ((next % 360) + 360) % 360;          /* 收进 0~360 */
+            curC.rotation = Math.round(next * 10) / 10;
+            syncPath('colliders.' + cIdx + '.rotation');
+          } else {
+            /* 位移：碰撞体是**世界坐标**（场景级对象），指针世界坐标直接就是它的 x/y */
+            var cwx = (cpx - ctrC.cx) / mcC.zoom;
+            var cwy = (ctrC.cy - cpy) / mcC.zoom;
+            curC.x = Math.round(cwx * 10) / 10;
+            curC.y = Math.round(cwy * 10) / 10;
+            syncPath('colliders.' + cIdx + '.x');
+            syncPath('colliders.' + cIdx + '.y');
+          }
         }
         draw();
         return;
@@ -30134,7 +30260,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.48',
+    version: '2.49',
     enter: enter,
     leave: leave,
     getState: function () {
@@ -30238,16 +30364,21 @@ window.addEventListener('unhandledrejection', function (event) {
       if (opts) deepAssign(c, opts);
       colliders.push(c);
       if (!colliderSel) colliderSel = c.id;
+      renderColliderPanel();
       draw();
       return c.id;
     },
     clearCollidersForTest: function () {
       colliders = [];
       colliderSel = '';
+      renderColliderPanel();
       draw();
     },
     listColliders: function () { return JSON.parse(JSON.stringify(colliders)); },
-    _colliderHandle: function () { return { sx: colliderHandle.sx, sy: colliderHandle.sy, r: colliderHandle.r }; }
+    _colliderHandle: function () {
+      return { sx: colliderHandle.sx, sy: colliderHandle.sy, r: colliderHandle.r,
+        rotR: colliderHandle.rotR, rotBand: colliderHandle.rotBand };
+    }
   };
 
   if (document.readyState === 'loading') {
