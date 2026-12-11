@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.61</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.62</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.61</span>
+          <span class="version">v2.62</span>
         </div>
       </div>
     </aside>
@@ -28133,36 +28133,52 @@ window.addEventListener('unhandledrejection', function (event) {
                  会把它覆盖成真正的网格名（同一时刻后来者胜，Spine 读 JSON 时
                  也是按顺序覆盖的）。 */
               tAtt.push({ time: 0, name: null });
-              /* ⚠️ 附件「挂上」的时间要用**骨骼动画的首帧时间**，不能直接用粒子出生时间
-                 （2026-12-09 修「导进 Spine 里拖尾变成短直条/塌陷」）。
-                 原因：骨骼轨道是从 `frames` 拟合出来的，而 `frames` 可能把最初一两帧
-                 跳掉了（长度≈0、方向未定义的那一拍，见上面 trailGeometry 的说明）。
-                 于是出现「附件在 0.100s 挂上、骨骼首帧却是 0.133s」这种 0.033 的错位 ——
-                 Spine 在首个关键帧之前**保持该帧的值**，那 0.033 秒里整条带子的骨骼
-                 全部叠在同一个姿态上 → 看起来就是「一瞬间塌成一点、然后弹开」。
-                 这里用 te.keys[0].time（= 实际首帧）对齐，两边就不会错开了。 */
-              var tFirst = (te.keys && te.keys.length) ? te.keys[0].time : null;
+              /* ⚠️ 2026-12-09 曾在这里加过一个「把第一段挂上时刻推到骨骼首帧」的兜底：
+                     var tFirst = te.keys[0].time;  +  tsi===0 时前推
+                 2026-12-11 核对发现 **它从来没生效过** —— key 对象的时间字段是 `.t`，
+                 `.time` 恒为 undefined，`tFirst != null` 永远是 false。
+                 而且它解决的问题已被下面「吸附到骨骼关键帧」完整覆盖
+                 （那个更精确：逐段吸附到该段自己的关键帧上）。所以**直接删掉**，
+                 不再保留一个从未生效、又和后来逻辑打架的分支。 */
               for (var tsi = 0; tsi < teIt.segs.length; tsi++) {
                 var tsg = teIt.segs[tsi];
-                /* 挂上时刻 = 该段拖尾的**有效首帧**（见 segs 里 trailFrom 的说明）。
-                   ⚠️ 每一段都要这么对齐，不能只对齐第一段（2026-12-10 修）。 */
+                /* 挂上时刻 = 该段拖尾的**有效首帧**（见 segs 里 trailFrom 的说明）。 */
                 var tFrom = spineTime(tsg.trailFrom != null ? tsg.trailFrom : tsg.from);
-                /* 第一段保留「与骨骼首帧一致（只提前不推后）」的兜底。
-                   ⚠️⚠️ 2026-12-11 加**单调性保护**（修「中间会有一帧图片闪」）：
-                   这个兜底会把第一段往前推到 `tFirst`，但若第一段的 trailFrom
-                   本来就比 tFirst 晚（同一 gid 被复用、段被缩短过），
-                   推完就会**比后面的段还晚**，附件轨的时间轴变成非单调
-                   （实测出现过 `[(0.5667,M), (0,null), (0.5333,M)]` ——
-                    第二个 0 排在 0.5667 后面）。Spine 读这种轨道会错乱，
-                   表现就是中间闪一帧。
-                   所以：只有**不会破坏单调性**时才做这个前推。 */
-                var tNextMin = null;
-                if (tsi + 1 < teIt.segs.length) {
-                  var nx = teIt.segs[tsi + 1];
-                  tNextMin = spineTime(nx.trailFrom != null ? nx.trailFrom : nx.from);
+                /* ⚠️⚠️ 2026-12-11 **吸附到骨骼关键帧**（修「中间闪一下、拉出一条长带」）：
+                    附件必须在**骨骼真正写出关键帧的那一时刻**挂上 / 摘下。
+                    反例（实测）：`_2_TS` 在 t=0.3333 挂上，而该组骨骼 `_2_T20` 的关键帧
+                    是 0.2333 → 0.3667，两帧之间位移 427 单位（速度 3200）。
+                    Spine 解到 0.3333 时会把骨骼**插值**到中途位置（约 (260,300)），
+                    远离带子真正该在的地方 —— 那一刻整条带子被拉成一条横跨画面的长条，
+                    就是「闪一下」。
+                    ⚠️ 关键：吸附目标必须是 **`animBones` 里真正写出的关键帧时间**
+                    （`spineFit` 拟合后的稀疏帧），**不是**段内原始帧 ——
+                    段内帧有几十个（每 1/30 秒一个），而骨骼拟合后可能只剩 2~5 个；
+                    吸到原始帧上仍然不等于骨骼关键帧，Spine 照样会插值。
+                    做法：取该组**所有**拖尾骨骼的 translate/rotate 关键帧时间并集，
+                    挂上时刻吸到「≥ 它的最小值」，摘下时刻吸到「≤ 它的最大值」。 */
+                var segKTs = [], ktSeen = Object.create(null);
+                for (var tb3 = 0; tb3 < te.bones.length; tb3++) {
+                  var tbE3 = animBones[te.bones[tb3]];
+                  if (!tbE3) continue;
+                  var kkinds = ['translate', 'rotate', 'scale'];
+                  for (var kk2 = 0; kk2 < kkinds.length; kk2++) {
+                    var karr = tbE3[kkinds[kk2]];
+                    if (!karr) continue;
+                    for (var kk3 = 0; kk3 < karr.length; kk3++) {
+                      var ktv = spineTime(karr[kk3].time);
+                      var kkey = Math.round(ktv * 1e6);
+                      if (!ktSeen[kkey]) { ktSeen[kkey] = 1; segKTs.push(ktv); }
+                    }
+                  }
                 }
-                if (tsi === 0 && tFirst != null && tFirst > tFrom - 1e-9) {
-                  if (tNextMin == null || tFirst < tNextMin - 1e-9) tFrom = spineTime(tFirst);
+                segKTs.sort(function (a, b) { return a - b; });
+                if (segKTs.length) {
+                  var snapped = null;
+                  for (var ks2 = 0; ks2 < segKTs.length; ks2++) {
+                    if (segKTs[ks2] >= tFrom - 1e-6) { snapped = segKTs[ks2]; break; }
+                  }
+                  tFrom = (snapped != null) ? snapped : segKTs[segKTs.length - 1];
                 }
                 /* 最终保险：不得早于上一个已写入的键（严格单调） */
                 if (tAtt.length && tFrom < tAtt[tAtt.length - 1].time - 1e-9) {
@@ -28184,9 +28200,24 @@ window.addEventListener('unhandledrejection', function (event) {
                    位置跳变全部落在不可见的窗口里。
                    摘下时刻同样用**有效末帧**，与骨骼最后一个关键帧对齐。 */
                 if (tsg.closed) {
-                  tAtt.push({ time: spineTime(tsg.trailTo != null ? tsg.trailTo : tsg.to), name: null });
+                  /* 摘下时刻同样吸附到**该段最后一个关键帧**（与挂上时刻同款理由：
+                     落在两帧之间会让 Spine 把骨骼插值到中途位置，画出多余的移动）。
+                     并且不得早于挂上时刻。 */
+                  var tTo = spineTime(tsg.trailTo != null ? tsg.trailTo : tsg.to);
+                  if (segKTs.length) {
+                    var snappedTo = null;
+                    for (var kt2 = segKTs.length - 1; kt2 >= 0; kt2--) {
+                      if (segKTs[kt2] <= tTo + 1e-6) { snappedTo = segKTs[kt2]; break; }
+                    }
+                    if (snappedTo != null) tTo = snappedTo;
+                  }
+                  if (tTo < tFrom) tTo = tFrom;
+                  if (tTo > tFrom + 1e-9) {
+                    tAtt.push({ time: tTo, name: null });
+                  }
                 }
               }
+
               animSlots[tslot] = { attachment: tAtt };
               /* ⚠️ 拖尾槽位必须**自己带一份颜色轨**（2026-12-09 修
                  「拖尾选『跟随』后，粒子加了透明度，导入 Spine 却没生效」）。
@@ -28248,11 +28279,21 @@ window.addEventListener('unhandledrejection', function (event) {
                 if (cDense.length < 2) {
                   return cDense.map(function (q3) { return { time: q3.time, color: spineHex(q3.cv) }; });
                 }
-                /* 颜色轨也从**骨骼首帧**开始（和上面附件挂上时间同一条口径）。
+                /* 颜色轨也从**骨骼首帧**开始（和附件挂上时间同一条口径）。
                    dc 里包含被跳过的退化帧，直接用它会让颜色轨比几何轨早开始 ——
-                   那种「有颜色但没几何」的段落在 Spine 里没有意义。 */
-                if (tFirst != null) {
-                  while (cDense.length > 1 && cDense[0].time < tFirst - 1e-9) cDense.shift();
+                   那种「有颜色但没几何」的段落在 Spine 里没有意义。
+                   ⚠️ 2026-12-11：这里原来用的 `tFirst` 来自上面那个**从未生效**的
+                   `te.keys[0].time`（字段名写错成 `.time`）。改成直接取**该组拖尾骨骼
+                   最早的 translate 关键帧时间**，口径更明确、也不再依赖别处变量。 */
+                var tFirstBone = null;
+                for (var tb2 = 0; tb2 < te.bones.length; tb2++) {
+                  var tbE = animBones[te.bones[tb2]];
+                  if (!tbE || !tbE.translate || !tbE.translate.length) continue;
+                  var t0b = spineTime(tbE.translate[0].time);
+                  if (tFirstBone == null || t0b < tFirstBone) tFirstBone = t0b;
+                }
+                if (tFirstBone != null) {
+                  while (cDense.length > 1 && cDense[0].time < tFirstBone - 1e-9) cDense.shift();
                 }
                 var cTol = spineTrackTol(cDense, 'cv',
                   [SPINE_TOL_COLOR, SPINE_TOL_COLOR, SPINE_TOL_COLOR, SPINE_TOL_COLOR],
@@ -30456,7 +30497,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.61',
+    version: '2.62',
     enter: enter,
     leave: leave,
     getState: function () {
