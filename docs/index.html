@@ -584,6 +584,29 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; marg
 #pt-right .pt-field.pt-slider-row > .pt-slider-lead > .pt-label { flex: none; }
 #pt-right .pt-field.pt-slider-row > .pt-slider-lead > .pt-range { flex: 1 1 auto; min-width: 0; }
 #pt-right .pt-field.pt-slider-row > .pt-num { grid-column: 2; width: 100%; }
+/* 金色强调文字（2026-12-11 按用户要求）：
+   用于「网格列 / 骨骼 / 方向速度」这几行的标签，以及「骨骼 = 网格列 + 1」的说明。
+   暗底上取 #f0b429 一档，清楚又不刺眼。 */
+.pt-gold { color: #f0b429; }
+.pt-gold-hint {
+  color: #f0b429; opacity: .85; font-size: 10px; line-height: 1.5;
+  padding: 0 0 2px 2px;
+}
+/* 角度行（2026-12-11）：标签 / 90° 切换按钮 / 滑杆 挤在第一列，数字框在第二列 */
+#pt-right .pt-field.pt-angle-row { align-items: center; }
+#pt-right .pt-field.pt-angle-row > .pt-slider-lead {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+#pt-right .pt-field.pt-angle-row > .pt-slider-lead > .pt-label { flex: none; }
+#pt-right .pt-field.pt-angle-row > .pt-slider-lead > .pt-range { flex: 1 1 auto; min-width: 0; }
+#pt-right .pt-field.pt-angle-row > .pt-num { grid-column: 2; width: 100%; }
+#pt-right .pt-angle-step {
+  flex: 0 0 auto; width: 30px; height: 20px; padding: 0;
+  font-size: 10px; line-height: 1; cursor: pointer;
+  border-radius: 4px; border: 1px solid rgba(255,255,255,.18);
+  background: rgba(255,255,255,.07); color: inherit;
+}
+#pt-right .pt-angle-step:hover { background: rgba(255,255,255,.14); }
 input[type="range"] {
   appearance: none;
   -webkit-appearance: none;
@@ -3122,7 +3145,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.62</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.63</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3273,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.62</span>
+          <span class="version">v2.63</span>
         </div>
       </div>
     </aside>
@@ -3672,21 +3695,6 @@ body.particle-active .sidebar { display: none !important; }
           </div>
           <div class="pt-field full pt-anim-preview">
             <div class="pt-anim-hint" id="pt-anim-hint" hidden></div>
-          </div>
-          <!-- 「唯一名」（2026-12-11 按用户要求加）：
-               勾上之后，导出的骨骼 / 槽位 / 附件名末尾会带一段短后缀
-               （例如 `Particle System 1_GEN` → `Particle System 1_GEN_r2k9`）。
-               为什么需要：把同一份导出**反复导入同一个 Spine 骨架**时，
-               Spine 遇到同名对象会**复用并"更新"**它 —— 网格顶点 (`vertices`)
-               和附件会被一轮轮叠加改写，最后带子被压扁成一团
-               （实测：世界坐标包围盒从宽 100 塌到 4.6）。
-               名字带上后缀后每次都是全新对象，Spine 会新建，不会复用旧的。
-               代价：Spine 里看到的骨骼名后面多一截；不勾时保持原样。 -->
-          <div class="pt-field pt-export-row">
-            <span class="pt-label">唯一名</span>
-            <span class="pt-inline">
-              <input type="checkbox" id="pt-spine-uniq" aria-label="导出时给骨骼/槽位/附件名加唯一后缀" style="width:auto">
-            </span>
           </div>
           <div class="pt-field full">
             <button class="pt-btn primary pt-export-spine" id="pt-export-spine" type="button">导出 Spine</button>
@@ -13102,8 +13110,10 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 全局碰撞体表（2026-12-10 按用户要求「参考参考站加入粒子碰撞完美复刻」）。
      和轨道一样放在**系统之外**：一个碰撞体对所有系统生效（参考站用 tag 区分，
      我们没做 tag，等价于全部命中「Default」标签），所以存工程顶层一份。
-     默认空 —— 碰撞体是用户自己摆出来的东西，凭空塞一个会让人以为已经配好了。
-     字段与参考站 addCollider() 逐项对齐（见 newCollider 的注释）。 */
+     ⚠️ 2026-12-11 按用户要求改成「**默认就有一个**」（原来是空数组）：
+       用户原话「我打开碰撞时，不用新建，默认就会有一个」——
+       打开碰撞体模块立刻能拖能调，少一步「新建」。
+     ⚠️ 同时删除「启用」开关（见 newCollider 的 `enabled` 注释）：**添加了即是启用**。 */
   var colliders = [];
   var colliderSeq = 0;
   /* 当前选中的碰撞体 id（画布上只有它可拖、属性面板显示它的参数），
@@ -13116,6 +13126,9 @@ window.addEventListener('unhandledrejection', function (event) {
       id: 'col' + (++colliderSeq) + '_' + Math.floor(Math.random() * 1e6).toString(36),
       name: '碰撞体 ' + (colliders.length + 1),
       type: 'circle',            /* circle / rectangle / ellipse / polygon / custom */
+      /* ⚠️ 2026-12-11：「启用」开关已删 —— **存在即启用**。
+         字段保留（老工程、导出、模拟三处都还在读它），恒为 true；
+         想停用就删掉这个碰撞体（面板上的 ✕）。 */
       enabled: true,
       tag: 'Default',            /* 参考站用它筛粒子系统；我们等价于「全部生效」 */
       x: 0, y: 0, rotation: 0,
@@ -13123,7 +13136,13 @@ window.addEventListener('unhandledrejection', function (event) {
       radiusX: 80, radiusY: 50,  /* ellipse */
       width: 100, height: 50,    /* rectangle */
       sides: 6, polyRadius: 60,  /* polygon */
-      points: [],                /* custom：贝塞尔锚点 [{x,y,cpIn,cpOut}] */
+      /* custom：**直接引用一条轨道**（2026-12-11 按用户要求「能得话用轨道」）。
+         轨道的钢笔绘制 / 贝塞尔手柄 / 闭合开关 / 颜色全都是现成的，
+         碰撞体只存一个 id 指向它 —— 一条路径可以同时给「发射器跟随」和
+         「碰撞形状」用，改一处两边一起变。
+         `points` 保留给老工程（没有 trackId 时回落），新工程一律走 trackId。 */
+      points: [],
+      trackId: '',
       closed: true,              /* custom：闭合区域 / 开放路径 */
       collisionSide: 'left',     /* custom 开放路径：哪一侧是阻挡面 */
       bounce: 0.8,               /* 反弹系数 */
@@ -13524,6 +13543,41 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   /* 把自定义碰撞体的贝塞尔路径采样成多边形顶点（局部坐标） */
+  /* 把「轨道」的节点转成碰撞体自定义路径用的锚点（2026-12-11 按用户要求：
+     「碰撞得形状自定义路径得钢笔绘制不是没做吗现在加上，（他能直接用轨道吗，
+      能得话用轨道）」→ 直接用轨道）。
+     两边的点结构不同，这里做一次转换：
+       轨道   `{ x, y, inX, inY, outX, outY }` —— 手柄是**相对锚点的偏移**
+       碰撞体 `{ x, y, cpIn: {x,y}, cpOut: {x,y} }` —— 手柄是**绝对坐标**
+     所以 cpOut = 锚点 + out 偏移，cpIn = 锚点 + in 偏移。
+     轨道节点为空（直线段）时手柄落在锚点上，等价于直线 —— 正好是
+     `colliderCustomVertices` 里 `p0.cpOut || p0` 那个兜底想要的形态。 */
+  function colliderPointsFromTrack(track) {
+    if (!track || !Array.isArray(track.nodes)) return [];
+    return track.nodes.map(function (n) {
+      var x = Number(n.x) || 0, y = Number(n.y) || 0;
+      return {
+        x: x, y: y,
+        cpIn: { x: x + (Number(n.inX) || 0), y: y + (Number(n.inY) || 0) },
+        cpOut: { x: x + (Number(n.outX) || 0), y: y + (Number(n.outY) || 0) }
+      };
+    });
+  }
+
+  /* 取碰撞体的自定义路径锚点：**轨道优先**（2026-12-11 起的唯一来源），
+     老工程里直接存了 `points` 的仍然回落到它，保证旧工程打开照旧能碰撞。 */
+  function colliderCustomPoints(col) {
+    if (!col) return [];
+    if (col.trackId) {
+      var tk = null;
+      for (var i = 0; i < tracks.length; i++) {
+        if (tracks[i].id === col.trackId) { tk = tracks[i]; break; }
+      }
+      if (tk) return colliderPointsFromTrack(tk);
+    }
+    return Array.isArray(col.points) ? col.points : [];
+  }
+
   function colliderCustomVertices(points, closed, samplesPerSeg) {
     if (!points || !points.length) return [];
     samplesPerSeg = Math.max(4, samplesPerSeg || 16);
@@ -13856,7 +13910,7 @@ window.addEventListener('unhandledrejection', function (event) {
         }
       } else if (String(col.type) === 'custom') {
         var isClosed = col.closed !== false;
-        var cverts = colliderCustomVertices(col.points, isClosed, 32);
+        var cverts = colliderCustomVertices(colliderCustomPoints(col), isClosed, 32);
         var dxc = wx - cx, dyc = wy - cy;
         var lxc = dxc * cosR + dyc * sinR;
         var lyc = -dxc * sinR + dyc * cosR;
@@ -15761,12 +15815,17 @@ window.addEventListener('unhandledrejection', function (event) {
            起因：发射点和力场中心重合时（都在原点），粒子一出生就满足「到中心了」，
            于是**第一帧就被钉死在中心**、根本没机会飞出去 ——
            用户看到的就是「力场中心一开始就有个粒子」。
-           最初试过「必须曾经离开中心 4 倍阈值」的门槛，但那个太严：
-           力场较强时粒子最多只能飞到 10 来个单位、**永远够不到门槛**，
-           结果一直吸不到中心（实测距离在 3.5~12.5 之间来回振荡）。
-           改用**时间门槛**：出生后过了 `FORCE_SNAP_DELAY`（约 6 帧）才允许吸附 ——
-           既保证「先飞出去一下」（用户认可的过程），又不会因为力度大就永远吸不到。 */
-        var maySnap = (p.age > FORCE_SNAP_DELAY);
+           改用**时间门槛**：出生后过了 `FORCE_SNAP_DELAY`（约 6 帧）才允许吸附。
+           ⚠️⚠️ 2026-12-11 再修：这个门槛原来是**无条件**的 —— 于是**所有**粒子
+           在头 6 帧都不能吸附。用户场景（图 4：B 是发射点、A 是吸力中心）里
+           B 离 A 不算远、力场又强，粒子会在这 6 帧里**直接穿过中心**飞到另一侧，
+           等门槛过去它已经在外面了 —— 用户看到的就是「粒子飞过了中心」。
+           现在补一条「**正在接近中心**就立刻解除门槛」：
+             · 发射点与中心重合 → 粒子在往外飞，fdist 在**增大** → 仍受门槛保护
+               （保住 2026-12-10 那个「先飞出去一下」的效果）；
+             · 从远处飞向中心   → fdist 在**减小** → 门槛立即失效，该吸就吸。 */
+        var approaching = (prevD != null && fdist < prevD - 1e-9);
+        var maySnap = (p.age > FORCE_SNAP_DELAY) || approaching;
         if (wantSnap && (mForce.snapToCenter || mForce.dieAtCenter)) {
           /* 「到中心了」的**动态阈值**（2026-12-10 第三版，用户反馈「没有全部聚到中心」）：
              只靠 `crossed`（越过中心）是不够的 —— 粒子被吸到中心附近后速度降到很低，
@@ -15778,8 +15837,19 @@ window.addEventListener('unhandledrejection', function (event) {
                · 低速慢慢靠近：位移小 → 阈值退回 6 个世界单位 → 逐步逼近后必然进入。 */
           var fvlen = Math.sqrt((Number(p.fvx) || 0) * (Number(p.fvx) || 0)
                               + (Number(p.fvy) || 0) * (Number(p.fvy) || 0));
-          var reachDist = Math.max(FORCE_SNAP_DIST, fvlen * dt * 1.5);
-          if (maySnap && (crossed || fdist <= reachDist)) {
+          /* ⚠️ 2026-12-11 再补一条「**一帧必然会跨过中心**」的判据。
+             `fdist <= reachDist` 只覆盖「已经到跟前」；如果这一帧的位移
+             （含粒子自身的初速度 p.vx/p.vy，不只是力场速度）**大于**当前距离，
+             那么无论朝哪个方向，它这一帧都会跨过中心 —— 必须当帧接住，
+             否则下一帧它就在中心另一侧了（用户图 4 那个红圈）。
+             ⚠️ 位移要把**初速度**算进去：力场速度有 fStr 上限，
+                但 `p.vx/p.vy` 是基础属性给的初速度，两者一起决定实际位移。 */
+          var totVx = (Number(p.fvx) || 0) + (Number(p.vx) || 0);
+          var totVy = (Number(p.fvy) || 0) + (Number(p.vy) || 0);
+          var totV = Math.sqrt(totVx * totVx + totVy * totVy);
+          var reachDist = Math.max(FORCE_SNAP_DIST, fvlen * dt * 1.5, totV * dt * 1.5);
+          var willCross = (totV * dt >= fdist);
+          if (maySnap && (crossed || fdist <= reachDist || willCross)) {
             if (mForce.dieAtCenter) {
               /* 中心即死亡：当场结束这颗粒子 —— 和漩涡的「中心即死亡」同一套写法。
                  ⚠️ 外层循环是 `for (i = parts.length-1; i >= 0; i--)` 倒着走的，
@@ -16908,12 +16978,22 @@ window.addEventListener('unhandledrejection', function (event) {
         '<button class="pt-track-btn" type="button" data-col-dup="1" title="复制当前碰撞体">⧉</button>' +
         '<button class="pt-track-btn danger" type="button" data-col-del="1" title="删除当前碰撞体">✕</button>' +
       '</div>' +
-      fCheck('启用', P + 'enabled', null, null, { head: true }) +
+      /* ⚠️ 2026-12-11 按用户要求**删掉「启用」开关**：
+         「碰撞体的启用 UI 和开关删掉，添加了即是启用」。
+         存在即生效，想停用就点上面的 ✕ 删掉它。 */
       fCycle('形状', P + 'type',
         [['circle', '圆'], ['rectangle', '矩形'], ['ellipse', '椭圆'],
-         ['polygon', '多边形'], ['custom', '自定义路径']], null, true) +
+         ['polygon', '多边形'], ['custom', '自定义']], null, true) +
       fXYRow('位置', P, 'data-col-reset', { step: 10, when: vis, ariaName: '碰撞体位置' }) +
-      fNum('旋转', P + 'rotation', { step: 1, when: vis, ariaName: '碰撞体旋转' }) +
+      /* 旋转：行尾那颗 ↺ 把角度归零（2026-12-11 按用户要求「碰撞体得角度增加重置按钮」）。
+         复用 fNum 的 `extra` 插槽 —— 它落在和「位置」复位按钮同一列上，
+         样式也用同一个 `.pt-pos-reset` 类，看起来就是一对。 */
+      fNum('旋转', P + 'rotation', {
+        step: 1, when: vis, ariaName: '碰撞体旋转',
+        extra: '<button class="pt-pos-reset" type="button" data-col-rot-reset="1"' +
+               ' aria-label="碰撞体旋转归零" title="旋转归零">' +
+               '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>'
+      }) +
       /* 按形状显示各自尺寸（与参考站一致：只有当前形状相关的那些出现） */
       (type === 'circle'
         ? fNum('半径', P + 'radius', { step: 5, min: 1, when: vis, ariaName: '碰撞体半径' })
@@ -16931,12 +17011,32 @@ window.addEventListener('unhandledrejection', function (event) {
           fNum('半径', P + 'polyRadius', { step: 5, min: 1, when: vis, ariaName: '多边形半径' })
         : '') +
       (type === 'custom'
-        ? fCheck('闭合', P + 'closed', vis) +
-          fCycle('阻挡侧', P + 'collisionSide', [['left', '左侧'], ['right', '右侧']],
-            vis + ';' + P + 'closed=false', true) +
+        ? /* 形状来源：**直接用轨道**（2026-12-11 按用户要求）。
+             轨道的钢笔绘制 / 贝塞尔手柄 / 颜色 / 闭合都在「轨道」模块里现成，
+             这里只挑一条。没有轨道时给一句提示指向新建入口。 */
+          '<div class="pt-field pt-val-field" data-when="' + vis + '">' +
+            '<span class="pt-label">轨道</span>' +
+            '<span class="pt-inline">' +
+              '<select class="pt-select" data-col-track="1" aria-label="碰撞形状使用的轨道">' +
+                (tracks.length
+                  ? '<option value="">（未选择）</option>' +
+                    tracks.map(function (tk) {
+                      return '<option value="' + tk.id + '"' +
+                        ((cur.trackId || '') === tk.id ? ' selected' : '') + '>' +
+                        escapeHtml(tk.name || '轨道') + '（' + (tk.nodes ? tk.nodes.length : 0) + ' 点）</option>';
+                    }).join('')
+                  : '<option value="">（还没有轨道）</option>') +
+              '</select>' +
+            '</span>' +
+          '</div>' +
           '<div class="pt-field pt-trail-hint" data-when="' + vis + '"><span class="pt-trail-hint-text">' +
-            '当前 ' + (cur.points ? cur.points.length : 0) + ' 个锚点（用钢笔工具在画布上绘制）' +
-          '</span></div>'
+            (tracks.length
+              ? '当前 ' + (colliderCustomPoints(cur).length) + ' 个锚点（形状跟着轨道走）'
+              : '先在「轨道」里用钢笔画一条，再回来选它') +
+          '</span></div>' +
+          fCheck('闭合', P + 'closed', vis) +
+          fCycle('阻挡侧', P + 'collisionSide', [['left', '左侧'], ['right', '右侧']],
+            vis + ';' + P + 'closed=false', true)
         : '') +
       fNum('反弹', P + 'bounce', { step: 0.05, min: 0, max: 1, when: vis, ariaName: '反弹系数' }) +
       fNum('摩擦', P + 'friction', { step: 0.05, min: 0, max: 1, when: vis, ariaName: '摩擦系数' }) +
@@ -18056,7 +18156,7 @@ window.addEventListener('unhandledrejection', function (event) {
        正确做法：把贴图**预旋转**到一张离屏画布，之后所有切片逻辑一个字都不用改
        （UI 只提供 0/90/180/270，预旋转与「转贴图」完全等价，也没有重采样误差）。 */
     var timg = null, imgW = 1, imgH = 1;
-    if (cfg.texUrl && cfg.texOn !== false) {
+    if (cfg.texUrl) {
       timg = trailTexRotated(cfg.texUrl, cfg.texRotation, col);
       if (timg) { imgW = timg.width || 1; imgH = timg.height || 1; }
     }
@@ -18881,10 +18981,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var trailSpri = null;
     var trailBlend = 'normal';
     if (cols) {
-      /* ⚠️ 必须同时看 **texOn**（2026-12-10 修「关掉拖尾贴图后贴图仍然生效」）。
-         这里原来只判断 `trailCfg.texUrl` —— 贴图文件还挂在配置里，
-         于是关掉「拖尾贴图」开关后预览继续用贴图，开关形同虚设。
-         2D 路径的判断是 `cfg.texUrl && cfg.texOn !== false`，两边必须一致。
+      /* ⚠️ 2026-12-11：「拖尾贴图」开关已按用户要求**删除**，`texOn` 恒为 true，
+         所以这里只判断 `trailCfg.texUrl`（有图就用）。
          贴图缺失/未解码时返回 null → 下面退回纯色（uUseTex=0）。
          ⚠️ 贴图**不在这里取**：它要按每颗粒子的颜色着色（见下面的 tint），
          所以放到循环内、颜色算出来之后再取。 */
@@ -18961,7 +19059,7 @@ window.addEventListener('unhandledrejection', function (event) {
               /* 按该粒子的颜色取（着色后的）贴图 —— 颜色随生命/曲线变化时
                  每颗粒子拿到的贴图可能不同，但都进缓存（键含颜色），
                  颜色量化后命中率高，不会每帧新建画布。 */
-              trailSpri = (trailCfg.texUrl && trailCfg.texOn !== false)
+              trailSpri = (trailCfg.texUrl)
                 ? trailTexRotated(trailCfg.texUrl, trailCfg.texRotation, tCol)
                 : null;
               var rgb = parseHex(tCol);
@@ -19264,7 +19362,7 @@ window.addEventListener('unhandledrejection', function (event) {
       for (i = 0; i < pv.length; i++) pts.push(toWorld(pv[i].x, pv[i].y));
     } else if (tp === 'custom') {
       closed = c.closed !== false;
-      var cv2 = colliderCustomVertices(c.points, closed, 16);
+      var cv2 = colliderCustomVertices(colliderCustomPoints(c), closed, 16);
       for (i = 0; i < cv2.length; i++) pts.push(toWorld(cv2[i].x, cv2[i].y));
     }
     return { closed: closed, pts: pts, cx: cx, cy: cy };
@@ -20168,9 +20266,32 @@ window.addEventListener('unhandledrejection', function (event) {
        6px 的 gap 中间，正好是右栏那条 24px 的按钮留白），以前那里是空的，
        现在把按钮塞进去就自动落在和「位置」复位同一列上。 */
     return '<div class="pt-field pt-val-field' + (opts.half ? ' pt-half-field' : '') + '"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
-      '<span class="pt-label">' + label + '</span>' +
+      '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + label + '</span>' +
       '<span class="pt-inline"><input class="pt-num" type="number"' + attrs + '></span>' +
       (opts.extra || '') +
+      '</div>';
+  }
+
+  /* 角度行：**切换按钮 + 滑杆 + 数字框**（2026-12-11 按用户要求，先用于风向）。
+     用户原话：「风的方向增加切换按钮按（0，90，180，270，0）这样切换，增加滑杆（0到360）」。
+     结构：一颗按钮（点一次 +90°，到 270 后回到 0）+ 一条 0~360 滑杆 + 一个数字框。
+     按钮和滑杆 / 数字框共用同一个 `data-path`，都靠 syncControls 回写；
+     按钮的点击走事件委托（`data-angle-step`），不在这里绑。 */
+  function fAngleRow(label, path, opts) {
+    opts = opts || {};
+    var min = (opts.min != null) ? opts.min : 0;
+    var max = (opts.max != null) ? opts.max : 360;
+    var step = (opts.step != null) ? opts.step : 1;
+    var attrs = ' data-path="' + path + '" data-kind="num" min="' + min + '" max="' + max + '" step="' + step + '"';
+    var aria = opts.ariaName || label;
+    return '<div class="pt-field pt-val-field pt-angle-row"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
+      '<span class="pt-slider-lead">' +
+        '<span class="pt-label">' + label + '</span>' +
+        '<button class="pt-angle-step" type="button" data-angle-step="' + path + '"' +
+          ' aria-label="' + aria + ' 按 90 度切换">90°</button>' +
+        '<input class="pt-range" type="range"' + attrs + ' aria-label="' + aria + '（滑杆）">' +
+      '</span>' +
+      '<input class="pt-num" type="number"' + attrs + ' aria-label="' + aria + '">' +
       '</div>';
   }
 
@@ -20282,7 +20403,7 @@ window.addEventListener('unhandledrejection', function (event) {
 
     return '<div class="pt-field pt-mode-field"' + (opts.when ? ' data-when="' + opts.when + '"' : '') +
       (opts.offWhen ? ' data-off-when="' + opts.offWhen + '"' : '') + '>' +
-      '<span class="pt-label">' + labelHtml + '</span>' +
+      '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + labelHtml + '</span>' +
       '<div class="pt-mode-inputs">' + inputs + '</div>' +
       /* opts.cycle 给了几个值，那颗 ▾ 就在这几个值之间轮（2026-12-08 按用户要求）：
          拖尾的「长度」用它做三态 —— 一个值=固定、两个值=随机、曲线=生命周期内长度。
@@ -20312,8 +20433,10 @@ window.addEventListener('unhandledrejection', function (event) {
     return fCheck('拖尾', 'modifiers.trail.enabled', null, null, { head: true }) +
       /* 拖尾贴图整组放在**最上面**（2026-12-08 按用户要求）：
          它是「这条带子用什么图」的素材设定，比长度/宽度更靠前也更常调。
-         标题行不带 head 样式（用户嫌重），开关打开就展开、关闭就收起来。 */
-      fCheck('拖尾贴图', 'modifiers.trail.texOn', W) +
+         ⚠️ 2026-12-11 按用户要求**删掉「拖尾贴图」那个开关**，默认始终打开
+         （`texOn` 字段保留、值恒为 true，老工程与导出逻辑一个字不用改）：
+         以前关掉它等于「不用这张图、退回粒子贴图」，实际只有一个意图 —— 用了就用了。
+         整组现在始终展开，不再受开关控制。 */
       fTrailImageRow(tr) +
       /* 关闭粒子渲染：勾上只画拖尾、不画粒子本体，用来单独看拖尾形状（只管预览）。
          不导出粒子：勾上导出的 Spine 里不再生成粒子槽位和贴图附件（只管导出）。
@@ -20376,27 +20499,27 @@ window.addEventListener('unhandledrejection', function (event) {
           '<span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
       '</div>' +
       fTrailCurveBox('color', '拖尾颜色', W + ';modifiers.trail.colorMode=curve', 0.05) +
-      fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
-      fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
+      /* 「网格列 / 网格行 / 骨骼」标签用金色（2026-12-11 按用户要求，参照工具里
+         那条「长度超出生命上限」提示的金色），因为它们直接决定导出网格的精度。 */
+      fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, gold: true, ariaName: '拖尾网格列数' }) +
+      fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, gold: true, ariaName: '拖尾网格行数' }) +
       /* 骨骼（2026-12-11 按用户要求**改回自动**）：
          自动模式下「骨骼数 = 网格列数 + 1」—— 每列正好对应一根骨骼，
          顶点只绑一根、权重 1、局部 x = 0，形状完全靠骨骼 setup 铺开。
          **这正是参考站导出的结构**（逐字段核对过），也是 Spine 能原样导入、
-         不重算网格的形式。列数一改骨骼数跟着变，所以这里做成**只读显示**，
-         免得用户改了个实际不生效的值（2026-12-10~11 那次手填 10 就踩过：
-         20 列挤到最后一根骨骼上、顶点重合 → Spine 里碎片/切边）。
-         老工程写了 `bonesAuto:false` + 具体 `bones` 值的，仍然按手填值导出，
-         那时这个框是可编辑的（由 updateVisibility / syncPath 控制可编辑性太绕，
-         这里统一显示「auto → 实际值」，提示文字里写明）。 */
+         不重算网格的形式。列数一改骨骼数跟着变，所以这里做成**只读显示**。 */
       '<div class="pt-field pt-val-field" data-when="' + W + '">' +
-        '<span class="pt-label">骨骼</span>' +
+        '<span class="pt-label pt-gold">骨骼</span>' +
         '<span class="pt-inline">' +
           /* ⚠️ 要加 `pt-readonly` class —— 光有 `readonly` 属性不会变灰，
-             项目里现成的只读样式是这个 class（见 CSS `.pt-num.pt-readonly`：
-             opacity .55 + cursor not-allowed）。 */
+             项目里现成的只读样式是这个 class（见 CSS `.pt-num.pt-readonly`） */
           '<input class="pt-num pt-readonly" type="text" readonly tabindex="-1"' +
             ' data-trail-bones-auto="1" aria-label="拖尾骨骼数（= 网格列数 + 1，自动）">' +
         '</span>' +
+      '</div>' +
+      /* 骨骼下面的说明（2026-12-11 按用户要求，金色） */
+      '<div class="pt-field full" data-when="' + W + '">' +
+        '<div class="pt-gold-hint">骨骼 ＝ 网格列 ＋ 1</div>' +
       '</div>' +
       '<div class="pt-field pt-trail-hint" data-when="' + W + '">' +
         '<span class="pt-trail-hint-text" data-trail-grid-hint="1"></span>' +
@@ -20413,7 +20536,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var thumb = has ? '<img src="' + tr.texUrl + '" alt="">' : '<span class="pt-field-plus">＋</span>';
     var rot = Number(tr && tr.texRotation) || 0;
     var rotLabel = ((Math.round(rot / 90) * 90) % 360 + 360) % 360;
-    var showWhen = 'modifiers.trail.enabled=true;modifiers.trail.texOn=true';
+    /* 2026-12-11：拖尾贴图开关已删除，条件里不再看 `texOn`（它恒为 true）。
+       只保留「拖尾开启」这一个条件。 */
+    var showWhen = 'modifiers.trail.enabled=true';
     return '<div class="pt-field pt-trail-tex-row" data-when="' + showWhen + '">' +
         '<span class="pt-field-drop pt-field-drop-wide" data-trail-pick="1" aria-label="选择拖尾贴图" title="' +
           escapeHtml(tr && tr.texName ? tr.texName : '选择拖尾贴图') + '">' +
@@ -20495,14 +20620,24 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 曲线画布 */
       '<canvas class="pt-curve pt-trail-curve" data-trail-curve="' + ch + '" aria-label="' + title + '曲线"></canvas>' +
       /* 选中点那一行：颜色的色标除了「位置 + 颜色」，还给一个不透明度和两颗按钮
-         （删点 / 重置），和「基础属性 → 生命周期内颜色」那一行保持一致（2026-12-08）。 */
+         （删点 / 重置），和「基础属性 → 生命周期内颜色」那一行保持一致（2026-12-08）。
+         ⚠️⚠️ 2026-12-11 把「位置 / 值 / 不透明度」三格从 `type=number` 改成
+         `type=text` + `inputmode=decimal`（修「输入 0.5 变成 50」）。
+         原因：`type=number` 的输入框在逐字符输入时会**把中间态 `0.` 直接清空**
+         （实测：给 .value 赋 `'0.'` 读回来是空串），于是 `0` → `0.`（清空）→ `5`
+         最后只剩 `5`；从旧值 50 开始接着打就是 `50`。
+         这是浏览器对 number 输入框的规范化行为，事件层拦不住。
+         换成 text 后：
+           · `0.` 能正常停留在框里，用户能接着打 `5`
+           · 引擎侧仍然用 `parseFloat` 解析，非法输入直接忽略（onTrailPtInput 里已有 isFinite 判断）
+           · `inputmode=decimal` 让手机弹出数字键盘，手感不变 */
       '<div class="pt-life-pt" data-trail-pt-row="' + ch + '">' +
         '<span class="pt-life-pt-tag" data-trail-pt-tag="' + ch + '">第 1/1 点</span>' +
-        '<input class="pt-num" type="number" step="0.001" min="0" max="1" data-trail-pt-t="' + ch + '" aria-label="点的位置">' +
+        '<input class="pt-num" type="text" inputmode="decimal" data-trail-pt-t="' + ch + '" aria-label="点的位置">' +
         (isColor
           ? '<input class="pt-color" type="color" data-trail-pt-c="' + ch + '" aria-label="色标颜色">' +
-            '<input class="pt-num" type="number" step="0.01" min="0" max="1" data-trail-pt-a="' + ch + '" aria-label="色标不透明度">'
-          : '<input class="pt-num" type="number" step="' + step + '" data-trail-pt-v="' + ch + '" aria-label="点的值">') +
+            '<input class="pt-num" type="text" inputmode="decimal" data-trail-pt-a="' + ch + '" aria-label="色标不透明度">'
+          : '<input class="pt-num" type="text" inputmode="decimal" data-trail-pt-v="' + ch + '" aria-label="点的值">') +
         '<button class="pt-life-reset" type="button" data-trail-pt-del="' + ch + '" aria-label="删除这个点">&#10005;</button>' +
         /* 颜色通道没有「范围」那一行（色标不需要纵轴刻度），所以重置按钮挪到这一行 */
         (isColor ? '<button class="pt-life-reset" type="button" data-trail-curve-reset="' + ch + '" aria-label="重置为默认">&#8635;</button>' : '') +
@@ -22225,6 +22360,26 @@ window.addEventListener('unhandledrejection', function (event) {
     return tr[spec.arr];
   }
 
+  /* ⚠️⚠️ 2026-12-11 **正在输入的那一格不回写**（修「输入 0.5 变成 50」）。
+     用户逐字符打进 `0.5` 时，中间会短暂出现 `0.` —— `parseFloat('0.')` = 0，
+     于是回写把框里改成 `0`，**小数点被吃掉**；接着按 `5` 就拼成 `5`
+     （从旧值 50 接着打就变成 50）。
+     两层保护，任一命中就跳过回写：
+       ① `trailPtFocusEl` —— 由 focusin / focusout 维护的「当前正在编辑的输入框」。
+          用焦点事件而不是读 document.activeElement：后者在某些时序下会短暂是
+          body（面板重建、程序化 focus），焦点事件更可靠。
+       ② `sameNumberText` —— 框里的文本与模型数字**已经等价**，或它是明显的
+          中间态（末尾是 `.` / `-` / `+`）时也不回写。这一层不依赖焦点，
+          即使 ① 没命中，`0.` 也不会被 `0` 覆盖掉。 */
+  var trailPtFocusEl = null;
+  function sameNumberText(str, num) {
+    var s = String(str == null ? '' : str).trim();
+    if (s === '') return false;
+    if (/[.\-+]$/.test(s)) return true;              /* 中间态：`0.` `12.` `-` */
+    var v = parseFloat(s);
+    return isFinite(v) && isFinite(num) && Math.abs(v - num) < 1e-9;
+  }
+
   /* 同步「第 n/m 点」那一行（选中点变了、增删点之后都要刷） */
   function syncTrailPtRow(ch) {
     var row = dom.right && dom.right.querySelector('[data-trail-pt-row="' + ch + '"]');
@@ -22235,17 +22390,28 @@ window.addEventListener('unhandledrejection', function (event) {
     var tag = row.querySelector('[data-trail-pt-tag]');
     if (tag) tag.textContent = '第 ' + (arr.length ? i + 1 : 0) + '/' + arr.length + ' 点';
     var k = arr[i];
+    /* ⚠️⚠️ 2026-12-11 **正在输入的那一格不回写**（修「输入 0.5 变成 50」）——
+       见上面 `trailPtFocusEl` / `sameNumberText` 的说明。两层保护，任一命中就跳过。 */
     var tIn = row.querySelector('[data-trail-pt-t]');
-    if (tIn) tIn.value = k ? String(spineR4(Number(k.t) || 0)) : '0';
+    var tVal = k ? spineR4(Number(k.t) || 0) : 0;
+    if (tIn && !(tIn === trailPtFocusEl || sameNumberText(tIn.value, tVal))) {
+      tIn.value = k ? String(tVal) : '0';
+    }
     if (ch === 'color') {
       var cIn = row.querySelector('[data-trail-pt-c]');
-      if (cIn) cIn.value = (k && k.color) ? k.color : '#ffffff';
+      if (cIn && cIn !== trailPtFocusEl) cIn.value = (k && k.color) ? k.color : '#ffffff';
       var aIn = row.querySelector('[data-trail-pt-a]');
-      if (aIn) aIn.value = String(spineR4(k && k.a != null ? Number(k.a) : 1));
+      var aVal = spineR4(k && k.a != null ? Number(k.a) : 1);
+      if (aIn && !(aIn === trailPtFocusEl || sameNumberText(aIn.value, Number(aVal)))) {
+        aIn.value = String(aVal);
+      }
     } else {
       var vIn = row.querySelector('[data-trail-pt-v]');
       var v = k ? (k.v != null ? k.v : 0) : 0;
-      if (vIn) vIn.value = String(spineR4(Number(v) || 0));
+      var vVal = spineR4(Number(v) || 0);
+      if (vIn && !(vIn === trailPtFocusEl || sameNumberText(vIn.value, Number(vVal)))) {
+        vIn.value = String(vVal);
+      }
     }
     row.classList.toggle('pt-pt-idle', !arr.length);
   }
@@ -23070,12 +23236,14 @@ window.addEventListener('unhandledrejection', function (event) {
          单值行就够（每颗粒子各用各的阻力，看不出区别，只是多一堆参数）。 */
       fCheck('风', 'modifiers.wind.enabled', null, null, { head: true }) +
       fModeRow('强度', 'modifiers.wind.strengthMode', 'modifiers.wind.strengthMin', 'modifiers.wind.strengthMax', { step: 10, fixedPath: 'modifiers.wind.strength', when: 'modifiers.wind.enabled=true', ariaName: '风力' }) +
-      fNum('方向', 'modifiers.wind.angle', { step: 1, when: 'modifiers.wind.enabled=true', ariaName: '风向' }) +
+      /* 风向（2026-12-11 按用户要求）：改成「切换按钮 + 滑杆」——
+         按钮按 0 → 90 → 180 → 270 → 0 循环，滑杆可填 0~360 任意角度。 */
+      fAngleRow('方向', 'modifiers.wind.angle', { when: 'modifiers.wind.enabled=true', ariaName: '风向' }) +
       /* 阻力和「基础属性 → 生命周期内速度」互斥（2026-11-05 用户要求），
          这里也配一条反向的置灰：速度曲线开着时，阻力这一行同样点不动。
          自动关掉另一半的逻辑在 enforceEmissionRules 里。 */
       fCheck('阻力', 'modifiers.drag.enabled', null, 'life.speed.on=false', { head: true }) +
-      fNum('强度', 'modifiers.drag.strength', { step: 0.1, min: 0, when: 'modifiers.drag.enabled=true', ariaName: '阻力强度' }) +
+      fSliderNum('强度', 'modifiers.drag.strength', { min: 0, max: 10, step: 0.1, when: 'modifiers.drag.enabled=true', ariaName: '阻力强度' }) +
       fCheck('噪波', 'modifiers.noise.enabled', null, null, { head: true }) +
       /* 噪波强度（2026-11-14 第五十二轮，用户要求「噪波强度支持随机」）：
          改成和重力 / 风同一套「值 + ▾ 切固定随机」。 */
@@ -23179,12 +23347,15 @@ window.addEventListener('unhandledrejection', function (event) {
         step: 10, fixedPath: 'modifiers.swirl.spinSpeed', when: 'modifiers.swirl.enabled=true', ariaName: '漩涡旋转速度'
       }) +
       fCycle('旋转方向', 'modifiers.swirl.spinDir', [['1', '逆时针'], ['-1', '顺时针']], 'modifiers.swirl.enabled=true', true) +
-      /* 扩散速度：固定 / 随机（2026-12-08 按用户要求加，随机默认 120~240）。
-         支持负数（负 = 向内吸），所以这里不给 min —— 区间两端都可以填负值。 */
-      fModeRow('扩散速度', 'modifiers.swirl.spreadSpeedMode', 'modifiers.swirl.spreadSpeedMin', 'modifiers.swirl.spreadSpeedMax', {
-        step: 10, fixedPath: 'modifiers.swirl.spreadSpeed',
+      /* 方向速度（2026-12-11 按用户要求：原「扩散速度」改名「方向速度」，标签用金色）。
+         它描述的是「沿半径方向的速度」：正 = 向外扩散、负 = 向内吸，
+         所以叫「方向速度」比「扩散速度」更贴切（负值时并没在扩散）。
+         ⚠️ 模型字段仍叫 `spreadSpeed*` —— 老工程、导出、内部算法一个字不用改，
+            这里只改界面文字。 */
+      fModeRow('方向速度', 'modifiers.swirl.spreadSpeedMode', 'modifiers.swirl.spreadSpeedMin', 'modifiers.swirl.spreadSpeedMax', {
+        step: 10, fixedPath: 'modifiers.swirl.spreadSpeed', gold: true,
         when: 'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread',
-        ariaName: '漩涡扩散速度'
+        ariaName: '漩涡方向速度'
       }) +
       /* 衰减只剩两项：半径删掉后「线性」（1−d/r）已经没有 r 可用。
          实际算法见 updateParticles：非「反比」一律按恒定处理（老工程存着 linear 也不会出错）。 */
@@ -23690,8 +23861,7 @@ window.addEventListener('unhandledrejection', function (event) {
   function onFieldInput(event) {
     /* 拖尾曲线「点行」里的输入框（2026-12-08）：它没有 data-path，
        走的是独立的一套（改的是选中点的 t / v / 颜色）。 */
-    if (onTrailPtInput(event)) return;
-    var el = event.target.closest ? event.target.closest('[data-path]') : null;
+    if (onTrailPtInput(event)) return;    var el = event.target.closest ? event.target.closest('[data-path]') : null;
     if (!el) return;
     var path = el.getAttribute('data-path');
     var kind = el.getAttribute('data-kind');
@@ -23734,8 +23904,16 @@ window.addEventListener('unhandledrejection', function (event) {
       syncPath(path);
     }
 
-    /* 碰撞体的「形状 / 闭合」改了要重建面板 —— 不同形状显示的尺寸行不一样
-       （圆只显示半径、矩形显示宽高…，见 renderColliderPanel）。 */
+    /* 打开「碰撞」模块时，如果还一个碰撞体都没有，就**自动建一个**
+       （2026-12-11 按用户要求「我打开碰撞时，不用新建，默认就会有一个」）。
+       只在「从无到有」这一下补，不覆盖用户已经删空的状态 ——
+       删光了再关再开会再给一个，符合直觉。 */
+    if (path === 'modifiers.collidersOn' && val && !colliders.length) {
+      var firstCol = newCollider();
+      colliders.push(firstCol);
+      colliderSel = firstCol.id;
+      renderColliderPanel();
+    }
     if (path && /^colliders\.\d+\.(type|closed|collisionSide)$/.test(path)) {
       renderColliderPanel();
     }
@@ -24468,6 +24646,8 @@ window.addEventListener('unhandledrejection', function (event) {
               cpOut: { x: (pt.cpOut && pt.cpOut.x) || 0, y: (pt.cpOut && pt.cpOut.y) || 0 }
             };
           }),
+          /* 自定义形状引用的轨道（2026-12-11）：存 id，形状本身在顶层 tracks 里 */
+          trackId: c.trackId || '',
           closed: c.closed !== false,
           collisionSide: c.collisionSide,
           bounce: c.bounce, friction: c.friction, responseMode: c.responseMode,
@@ -25824,9 +26004,10 @@ window.addEventListener('unhandledrejection', function (event) {
      最后带子被压扁（实测世界坐标包围盒从宽 100 塌到 4.6）。
      名字唯一就不会复用。 */
   function spineUniqSuffix() {
-    var el = document.getElementById('pt-spine-uniq');
-    if (!el || !el.checked) return '';
-    return '_' + Date.now().toString(36).slice(-4);
+    /* 2026-12-11 按用户要求**删除「唯一名」功能**（「唯一名删除把，也不是他的问题」）。
+       恒返回空串 = 名字保持原样。保留函数体是为了让两个调用点
+       （导出、文件名）一个字都不用改；将来真需要再加回来只需恢复这里的实现。 */
+    return '';
   }
 
   /* ------------------------------------------------------------------ */
@@ -27072,7 +27253,7 @@ window.addEventListener('unhandledrejection', function (event) {
          图还没解码出来时先跳过，本次导出退回粒子贴图。 */
       var trailOwnTex = null;
       var trailCfgForTex = (s.modifiers && s.modifiers.trail) || null;
-      if (trailCfgForTex && trailCfgForTex.enabled && trailCfgForTex.texOn !== false) {
+      if (trailCfgForTex && trailCfgForTex.enabled) {
         var ownInfo = trailTextureInfo(trailCfgForTex);
         if (ownInfo) {
           trailOwnTex = ownInfo;
@@ -27639,8 +27820,8 @@ window.addEventListener('unhandledrejection', function (event) {
              拖尾贴图的 UV 还要按「旋转」绕中心转一下 —— 和预览一致。 */
           var trailTex = info.tex;
           var trailRotDeg = Number(tc.texRotation) || 0;
-          /* 「拖尾贴图」开关关掉时不用自己的图，退回粒子贴图（和预览一致） */
-          var ownTex = (tc.texOn !== false) ? trailTextureInfo(tc) : null;
+          /* 拖尾贴图（2026-12-11：开关已删，有就用） */
+          var ownTex = trailTextureInfo(tc);
           if (ownTex) { trailTex = ownTex; trailRotDeg = ownTex.rot; }
           else if (String(tc.texId || '')) {
             var ti3 = textureInfo('img:' + String(tc.texId));
@@ -29299,6 +29480,21 @@ window.addEventListener('unhandledrejection', function (event) {
       dom.recLoops.addEventListener('pointerenter', syncRecLoopEnabled);
       dom.recLoops.addEventListener('focus', syncRecLoopEnabled);
     }
+    /* 拖尾曲线「点行」输入框的焦点跟踪（2026-12-11 修「输入 0.5 变成 50」）：
+       用 focusin / focusout 这一对（都冒泡）挂在 **document** 上做委托 ——
+       不挂 dom.right 是因为这段初始化跑在 `dom.right = $('pt-right')` 之前，
+       那时它还是 undefined。比每次读 document.activeElement 也可靠：
+       面板重建、程序化 focus 都可能让 activeElement 短暂变成 body。 */
+    document.addEventListener('focusin', function (ev) {
+      var t = ev.target;
+      if (t && t.getAttribute && (t.hasAttribute('data-trail-pt-t') ||
+          t.hasAttribute('data-trail-pt-v') || t.hasAttribute('data-trail-pt-a'))) {
+        trailPtFocusEl = t;
+      }
+    });
+    document.addEventListener('focusout', function (ev) {
+      if (ev.target === trailPtFocusEl) trailPtFocusEl = null;
+    });
     syncRecControls();
     syncRecLoopEnabled();
     var recCancelBtn = document.getElementById('pt-rec-cancel');
@@ -29428,6 +29624,21 @@ window.addEventListener('unhandledrejection', function (event) {
         }
         return;
       }
+      /* 碰撞体自定义形状选哪条轨道（2026-12-11 按用户要求「用轨道」）。
+         改完要重建面板 —— 提示里的锚点数、以及画布上的形状都要跟着变。 */
+      var colTrackSel = event.target.closest ? event.target.closest('[data-col-track]') : null;
+      if (colTrackSel) {
+        var ct = selCollider();
+        if (ct) {
+          ct.trackId = String(colTrackSel.value || '');
+          var cti = colliders.indexOf(ct);
+          syncPath('colliders.' + cti + '.trackId');
+          renderColliderPanel();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
       /* 拖尾曲线预设下拉（2026-12-08）：它在 change 上，不是 input */
       if (onTrailCurvePresetChange(event)) return;
       onFieldInput(event);
@@ -29509,6 +29720,19 @@ window.addEventListener('unhandledrejection', function (event) {
           var ci2 = colliders.indexOf(cr);
           syncPath('colliders.' + ci2 + '.x');
           syncPath('colliders.' + ci2 + '.y');
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
+      /* 碰撞体旋转归零（2026-12-11 按用户要求「碰撞体得角度增加重置按钮」）：
+         和上面那颗同款，只把 rotation 归零。 */
+      if (event.target.closest && event.target.closest('[data-col-rot-reset]')) {
+        var crr = selCollider();
+        if (crr) {
+          crr.rotation = 0;
+          var ci3 = colliders.indexOf(crr);
+          syncPath('colliders.' + ci3 + '.rotation');
           draw();
           if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
         }
@@ -29654,6 +29878,24 @@ window.addEventListener('unhandledrejection', function (event) {
       var rres = event.target.closest('[data-rot-reset]');
       if (rres) {
         onRotReset();
+        return;
+      }
+      /* 角度行的 90° 切换按钮（2026-12-11 按用户要求，先用于风向）：         按 0 → 90 → 180 → 270 → 0 循环。当前值先归一化到 [0,360)，
+         再取「下一个 90 的倍数」；已经落在中间值（如 45）时，
+         取下一个整 90（45 → 90），这样连点四次必然回到起点。 */
+      var astep = event.target.closest('[data-angle-step]');
+      if (astep) {
+        var apath = astep.getAttribute('data-angle-step');
+        var s2a = sys();
+        var cur = Number(pathGet(s2a, apath));
+        if (!isFinite(cur)) cur = 0;
+        var norm = ((cur % 360) + 360) % 360;
+        var next = (Math.floor(norm / 90 + 1e-9) + 1) * 90;
+        if (next >= 360) next = 0;
+        pathSet(s2a, apath, next);
+        syncPath(apath);
+        draw();
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
         return;
       }
       var ltgl = event.target.closest('[data-label-toggle]');
@@ -30497,7 +30739,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.62',
+    version: '2.63',
     enter: enter,
     leave: leave,
     getState: function () {
