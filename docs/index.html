@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.54</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.55</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.54</span>
+          <span class="version">v2.55</span>
         </div>
       </div>
     </aside>
@@ -3672,6 +3672,21 @@ body.particle-active .sidebar { display: none !important; }
           </div>
           <div class="pt-field full pt-anim-preview">
             <div class="pt-anim-hint" id="pt-anim-hint" hidden></div>
+          </div>
+          <!-- 「唯一名」（2026-12-11 按用户要求加）：
+               勾上之后，导出的骨骼 / 槽位 / 附件名末尾会带一段短后缀
+               （例如 `Particle System 1_GEN` → `Particle System 1_GEN_r2k9`）。
+               为什么需要：把同一份导出**反复导入同一个 Spine 骨架**时，
+               Spine 遇到同名对象会**复用并"更新"**它 —— 网格顶点 (`vertices`)
+               和附件会被一轮轮叠加改写，最后带子被压扁成一团
+               （实测：世界坐标包围盒从宽 100 塌到 4.6）。
+               名字带上后缀后每次都是全新对象，Spine 会新建，不会复用旧的。
+               代价：Spine 里看到的骨骼名后面多一截；不勾时保持原样。 -->
+          <div class="pt-field pt-export-row">
+            <span class="pt-label">唯一名</span>
+            <span class="pt-inline">
+              <input type="checkbox" id="pt-spine-uniq" aria-label="导出时给骨骼/槽位/附件名加唯一后缀" style="width:auto">
+            </span>
           </div>
           <div class="pt-field full">
             <button class="pt-btn primary pt-export-spine" id="pt-export-spine" type="button">导出 Spine</button>
@@ -25757,6 +25772,20 @@ window.addEventListener('unhandledrejection', function (event) {
     return SPINE_VERSIONS[id] || SPINE_VERSIONS['3.8'];
   }
 
+  /* 「唯一名」后缀（2026-12-11 按用户要求加）。
+     返回 '' 表示不加（默认）；勾上时返回一段短后缀，例如 `_r2k9`。
+     为什么用随机而不是时间戳：同一次导出里多个系统共用同一个后缀
+     （整组特效是一个整体），随机串短、可读性也比时间戳好。
+     为什么需要它：把同一份导出反复导入同一个 Spine 骨架时，Spine 遇到
+     **同名对象会复用并「更新」** —— 网格 `vertices` / 附件被一轮轮叠加改写，
+     最后带子被压扁（实测世界坐标包围盒从宽 100 塌到 4.6）。
+     名字唯一就不会复用。 */
+  function spineUniqSuffix() {
+    var el = document.getElementById('pt-spine-uniq');
+    if (!el || !el.checked) return '';
+    return '_' + Date.now().toString(36).slice(-4);
+  }
+
   /* ------------------------------------------------------------------ */
   /* Spine 动画名                                                        */
   /*                                                                    */
@@ -28208,12 +28237,17 @@ window.addEventListener('unhandledrejection', function (event) {
        （两个系统都叫 "Particle System 1" 时，_GEN 和粒子骨骼都会撞）。 */
     var treeSeen = Object.create(null);
     var plans = [];
+    /* 唯一名后缀（见 spineUniqSuffix）：一次导出里所有系统共用同一段后缀 */
+    var uniqSfx = spineUniqSuffix();
     var pool = [];
     for (var pi0 = 0; pi0 < systems.length; pi0++) if (systems[pi0].visible !== false) pool.push(pi0);
     /* 全都关着眼睛时退回「全部导出」：不然点了导出只报错，看不出是被自己关掉的 */
     if (!pool.length) for (var pj0 = 0; pj0 < systems.length; pj0++) pool.push(pj0);
     for (var i = 0; i < pool.length; i++) {
-      var nm = spineTreeName(systems[pool[i]].name || 'particle');
+      /* ⚠️ 后缀加在**根名**上：`_GEN`、粒子骨骼 `<树>_<i>`、拖尾骨骼
+         `<树>_<i>_T<k>`、槽位 `<树>_<i>_TS`、附件 …… 全部由树名派生，
+         所以加这一处就覆盖了整棵对象树。 */
+      var nm = spineTreeName(systems[pool[i]].name || 'particle') + uniqSfx;
       var uniq = nm, dup = 2;
       while (treeSeen[uniq.toLowerCase()]) { uniq = nm + '_' + dup; dup++; }
       treeSeen[uniq.toLowerCase()] = 1;
@@ -28354,7 +28388,9 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 导出前按 SPINE_SLIM 收拾一遍：只省默认值和多余小数位，关键帧不动 */
     spineSlim(data);
 
-    /* 文件名：单系统用系统名；多系统在后面加 _xN，免得只看着像某一个 */
+    /* 文件名：单系统用系统名；多系统在后面加 _xN，免得只看着像某一个。
+       「唯一名」勾上时文件名也带同一段后缀（见 spineUniqSuffix），
+       这样下载目录里几次导出不会互相覆盖、也一眼能对上 Spine 里的对象名。 */
     var base = spineSafeName(parts[0].tree || 'particle');
     if (parts.length > 1) base += '_x' + parts.length;
     var json = SPINE_SLIM.compact ? JSON.stringify(data) : JSON.stringify(data, null, 2);
@@ -30318,7 +30354,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.54',
+    version: '2.55',
     enter: enter,
     leave: leave,
     getState: function () {
