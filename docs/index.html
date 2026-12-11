@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.60</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.61</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.60</span>
+          <span class="version">v2.61</span>
         </div>
       </div>
     </aside>
@@ -28144,15 +28144,30 @@ window.addEventListener('unhandledrejection', function (event) {
               var tFirst = (te.keys && te.keys.length) ? te.keys[0].time : null;
               for (var tsi = 0; tsi < teIt.segs.length; tsi++) {
                 var tsg = teIt.segs[tsi];
-                /* 挂上时刻用**该段拖尾的有效首帧**（见 segs 里 trailFrom 的说明）。
-                   ⚠️ 每一段都要这么对齐，不能只对齐第一段（2026-12-10 修）：
-                   以前只在 tsi===0 时用 te.keys[0].time 校正，后面的段直接用
-                   `sg.from`（粒子出生的采样帧）。可拖尾的有效首帧比它晚一帧，
-                   于是「附件已挂上、骨骼还没有关键帧」——Spine 会保持首帧姿态，
-                   整条带子塌在一点上，看起来同样是猛地弹一下。 */
+                /* 挂上时刻 = 该段拖尾的**有效首帧**（见 segs 里 trailFrom 的说明）。
+                   ⚠️ 每一段都要这么对齐，不能只对齐第一段（2026-12-10 修）。 */
                 var tFrom = spineTime(tsg.trailFrom != null ? tsg.trailFrom : tsg.from);
-                /* 第一段仍保留「与骨骼首帧一致（只提前不推后）」的兜底 */
-                if (tsi === 0 && tFirst != null && tFirst > tFrom - 1e-9) tFrom = spineTime(tFirst);
+                /* 第一段保留「与骨骼首帧一致（只提前不推后）」的兜底。
+                   ⚠️⚠️ 2026-12-11 加**单调性保护**（修「中间会有一帧图片闪」）：
+                   这个兜底会把第一段往前推到 `tFirst`，但若第一段的 trailFrom
+                   本来就比 tFirst 晚（同一 gid 被复用、段被缩短过），
+                   推完就会**比后面的段还晚**，附件轨的时间轴变成非单调
+                   （实测出现过 `[(0.5667,M), (0,null), (0.5333,M)]` ——
+                    第二个 0 排在 0.5667 后面）。Spine 读这种轨道会错乱，
+                   表现就是中间闪一帧。
+                   所以：只有**不会破坏单调性**时才做这个前推。 */
+                var tNextMin = null;
+                if (tsi + 1 < teIt.segs.length) {
+                  var nx = teIt.segs[tsi + 1];
+                  tNextMin = spineTime(nx.trailFrom != null ? nx.trailFrom : nx.from);
+                }
+                if (tsi === 0 && tFirst != null && tFirst > tFrom - 1e-9) {
+                  if (tNextMin == null || tFirst < tNextMin - 1e-9) tFrom = spineTime(tFirst);
+                }
+                /* 最终保险：不得早于上一个已写入的键（严格单调） */
+                if (tAtt.length && tFrom < tAtt[tAtt.length - 1].time - 1e-9) {
+                  tFrom = tAtt[tAtt.length - 1].time;
+                }
                 if (tAtt.length && Math.abs(tAtt[tAtt.length - 1].time - tFrom) < 1e-9) {
                   tAtt[tAtt.length - 1] = { time: tFrom, name: te.meshName };
                 } else {
@@ -30441,7 +30456,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.60',
+    version: '2.61',
     enter: enter,
     leave: leave,
     getState: function () {
