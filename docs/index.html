@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.52</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.53</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.52</span>
+          <span class="version">v2.53</span>
         </div>
       </div>
     </aside>
@@ -27455,10 +27455,7 @@ window.addEventListener('unhandledrejection', function (event) {
              以前这里取的是「第一帧真实带子」的世界坐标（跨十几单位、还带弯曲），
              和骨骼链的静止姿势完全对不上 —— 顶点被骨骼一带就散成了短刺，
              导出的样子和预览差得十万八千里（用户图 1 / 图 2）。 */
-          /* `rawVerts` / `rawTris` 是「行优先」的临时结果，最后会按凸包顺序重排
-             成 `verts` / `tris`（见下面的 reorderForHull 段）。 */
           var uvs = [], verts = [], tris = [];
-          var rawVerts = [], rawTris = [];
           /* 每列落在哪根骨骼上的权重 —— **完全照参考站的公式**：
                 f = u × (骨骼数 − 1)
                 骨骼 i0 = floor(f)、i1 = i0+1，权重按 f 的小数部分线性混合。
@@ -27501,14 +27498,17 @@ window.addEventListener('unhandledrejection', function (event) {
               var wtsUse = [{ i: wts[0].i, w: wts[0].w }];
               if (wts[1].i !== wts[0].i && wts[1].w > 1e-6) wtsUse.push({ i: wts[1].i, w: wts[1].w });
               if (wtsUse.length === 1) wtsUse[0].w = 1;
-              /* 先收集成 `rawVerts`（行优先），最后统一重排 —— 见下面 `reorderForHull` */
+              /* 行优先收集每个顶点的骨骼影响，再一次性摊平进 `verts` */
               var infl = [];
               for (var wi = 0; wi < wtsUse.length; wi++) {
                 var bi3 = wtsUse[wi].i;
                 var lx = REST_LEN * ((bi3 / segDiv) - uu);
                 infl.push([boneBase + bi3, spineR4(lx), spineR4(vy), spineR4(wtsUse[wi].w)]);
               }
-              rawVerts.push(infl);
+              verts.push(infl.length);
+              for (var pv = 0; pv < infl.length; pv++) {
+                verts.push(infl[pv][0], infl[pv][1], infl[pv][2], infl[pv][3]);
+              }
               uvs.push(spineR4(uu), spineR4(1 - vv));
             }
           }
@@ -27519,63 +27519,9 @@ window.addEventListener('unhandledrejection', function (event) {
               var v2 = (tr2 + 1) * (cols + 1) + tc3;
               var v3 = v2 + 1;
               /* 逆时针（Spine 用 CCW） */
-              rawTris.push(v0, v2, v1, v1, v2, v3);
+              tris.push(v0, v2, v1, v1, v2, v3);
             }
           }
-          /* ===== 把「凸包顶点」重排到数组最前面（2026-12-11，修「拖到别的骨架变形」）=====
-             Spine 的 `hull` 语义（见官方 runtime SkeletonJson.ts）：
-                 mesh.hullLength = getValue(map, "hull", 0) * 2
-             即 **`hull` 是顶点个数**，且**隐含「数组的前 hull 个顶点就是凸包」**。
-             Spine 编辑器导入时按这条约定校验：它取前 hull 个顶点算凸包，
-             如果这些点连不成凸包，就报
-                 「computed new hull length for mesh: <贴图名>」
-             并**重新三角化 + 重算顶点绑定** —— 用「骨骼全叠在原点」的 setup 重算，
-             于是带子被拽成一团（用户看到的放射状尖刺）。
-             实测证据（对比导出的 60.json 与合并后的 hungubeijing.json）：
-               · triangles 从顶点 0 开始 → 变成从 19 开始（被重排）
-               · vertices 局部坐标被改写
-               · 逐点偏差平均 10.1 / 最大 36.3
-
-             以前我们是**行优先**排顶点（第 0 行 0..cols、第 1 行 …），
-             凸包顶点散在数组各处、前 hull 个根本不是凸包。
-             现在改成：**先把外圈顶点按凸包顺序排到最前**，其余内部顶点随后，
-             再把 `triangles` / `edges` 里的索引跟着重映射。
-
-             外圈 = 矩形网格的周长顶点，共 2×(cols+rows) 个，按逆时针顺序：
-               上边 (0,0)→(0,cols)  →  右边 (1,cols)→(rows-1,cols)
-               →  下边 (rows,cols)→(rows,0)  →  左边 (rows-1,0)→(1,0)
-             内部顶点 = 行列都既非首也非尾的那些。 */
-          var hullOrder = [];          /* 新数组里第 i 个位置放哪个「旧索引」 */
-          var inHull = {};             /* 旧索引 → 是否在外圈 */
-          var hc, hr;
-          for (hc = 0; hc <= cols; hc++) { var ia0 = 0 * (cols + 1) + hc; hullOrder.push(ia0); inHull[ia0] = 1; }
-          for (hr = 1; hr <= rows - 1; hr++) { var ib0 = hr * (cols + 1) + cols; hullOrder.push(ib0); inHull[ib0] = 1; }
-          for (hc = cols; hc >= 0; hc--) { var ic0 = rows * (cols + 1) + hc; hullOrder.push(ic0); inHull[ic0] = 1; }
-          for (hr = rows - 1; hr >= 1; hr--) { var id0 = hr * (cols + 1) + 0; hullOrder.push(id0); inHull[id0] = 1; }
-          var totalV = (rows + 1) * (cols + 1);
-          var hullLen = hullOrder.length;
-          if (hullLen === totalV) {
-            /* rows === 0 的退化情况：整个网格就是一圈，不需要内部顶点 */
-            inHull = {};
-            for (var q0 = 0; q0 < totalV; q0++) inHull[q0] = 1;
-          } else {
-            for (var q1 = 0; q1 < totalV; q1++) if (!inHull[q1]) hullOrder.push(q1);
-          }
-          /* 旧索引 → 新索引 */
-          var remap = [];
-          for (var q2 = 0; q2 < hullOrder.length; q2++) remap[hullOrder[q2]] = q2;
-          /* 按新顺序摊平 vertices */
-          var verts = [];
-          for (var q3 = 0; q3 < hullOrder.length; q3++) {
-            var infl0 = rawVerts[hullOrder[q3]];
-            verts.push(infl0.length);
-            for (var q4 = 0; q4 < infl0.length; q4++) {
-              verts.push(infl0[q4][0], infl0[q4][1], infl0[q4][2], infl0[q4][3]);
-            }
-          }
-          /* triangles 重映射 */
-          var tris = [];
-          for (var q5 = 0; q5 < rawTris.length; q5++) tris.push(remap[rawTris[q5]]);
           /* 贴图：拖尾可以有自己的贴图（2026-12-08），没有就用粒子那张。
              拖尾贴图的 UV 还要按「旋转」绕中心转一下 —— 和预览一致。 */
           var trailTex = info.tex;
@@ -27684,7 +27630,7 @@ window.addEventListener('unhandledrejection', function (event) {
                不写的话 Spine 编辑器会自己算一遍并报
                  「computed new hull length for mesh: <贴图名>」
                （实测：报完就重新三角化 + 重算顶点绑定，带子被拽成尖刺）。 */
-            hull: hullLen,
+            hull: 2 * (cols + rows),
             /* 约束边（见上面 edgesArr 的说明）。空数组时不写 ——
                和以前逐字节一致，也避免给 Spine 塞一个无意义的字段。 */
             edges: edgesArr.length ? edgesArr : undefined
@@ -30357,7 +30303,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.52',
+    version: '2.53',
     enter: enter,
     leave: leave,
     getState: function () {
