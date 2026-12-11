@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.50</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.51</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.50</span>
+          <span class="version">v2.51</span>
         </div>
       </div>
     </aside>
@@ -27544,19 +27544,31 @@ window.addEventListener('unhandledrejection', function (event) {
                cols=5,rows=1 → 12 ｜ cols=5,rows=3 → 16 ｜ cols=5,rows=5 → 20
              以前写的是「全部顶点数」（uvs/2）：Spine 拿 hull 建命中测试用的凸包，
              给多了不报错，但和参考站的结构对不上。 */
-          var hullCount = 2 * (cols + rows);
+          /* ⚠️ 2026-12-11 **不再写 `hull`** —— 它是「把网格拖到别的骨架后变形」
+             的真正元凶。
+             Spine 3.8 的 `hull` 语义是「凸包顶点的**个数**」，而且**隐含着
+             『前 hull 个顶点就是凸包』这条约定**：Spine 自己导出时会把凸包顶点
+             重排到 `vertices` 数组的最前面，再写这个数。我们的顶点是**行优先**
+             排的（凸包顶点散在 [0]、[cols]、[rows*(cols+1)] … 这些位置），
+             却写了 `hull = 2*(cols+rows)`（本例 44，而顶点总数 63）——
+             Spine 读到「44 个凸包顶点」却发现前 44 个根本连不成凸包，
+             于是判定网格数据不可信，**重新三角化并重算顶点的骨骼绑定**。
+             重算时用的 setup 姿势是「全部骨骼叠在原点」，所以重算出来的
+             局部坐标把带子拽成一团 → 用户看到的放射状尖刺。
+             实测（用户给的 hungubeijing.json 对比导出文件）：
+               · triangles 被重排（从顶点 19 开始，而不是 0）
+               · vertices 局部坐标被改写（如 (−5,−10)+(6.11,−10) → (1.83,−9.37)×2）
+               · 逐点偏差平均 10.1、最大 36.3
+             **参考站根本不写 hull**，去掉之后 Spine 直接用我们写的 `triangles`。 */
           /* `edges`：Spine 的**可选**字段，作用是「约束三角剖分」——
              声明这些顶点对之间的边不允许被三角形跨过。
-             不写的话 Spine 每次导入都会弹
+             不写的话 Spine 导入时会提示
              「Nonessential unchecked when exporting, mesh internal edges lost」，
-             并改用自己算的剖分：**导入后的显示不受影响**（Spine 直接用我们写的
-             `triangles`），但用户之后在 Spine 里编辑网格顶点时，
-             重新三角化可能把每格的对角线换成另一条 —— 那样弯曲的带子形状会变。
+             并可能改用自己算的剖分。
              写法取**被两个三角形共享的所有边**（= 全部非轮廓边，含每格对角线）。
-             把这些边都声明为约束，剖分就被完全锁死成我们这里的连法，
-             Spine 再三角化也只能得到同一结果。
-             轮廓边**不写**：外轮廓由 `hull` 定义，Spine 本来就知道。
-             （2026-12-10 按用户要求补上。） */
+             轮廓边不写（Spine 从 `triangles` 也能推出来）。
+             （2026-12-10 按用户要求补上；2026-12-11 保留 —— 它是合法的索引数组、
+             语义明确，不是变形的原因。） */
           var edgesArr = (function () {
             var eMap = {}, eout = [];
             for (var te = 0; te < tris.length; te += 3) {
@@ -27597,7 +27609,10 @@ window.addEventListener('unhandledrejection', function (event) {
             uvs: uvs,
             triangles: tris,
             vertices: verts,
-            hull: hullCount,
+            /* ⚠️ **不写 `hull`**（2026-12-11）。见上面那段长注释：
+               我们的顶点是行优先排列，而 Spine 约定「前 hull 个顶点即凸包」；
+               写一个对不上的数会让它重新三角化、重算顶点绑定，
+               把带子拽成放射状尖刺。参考站也不写。 */
             /* 约束边（见上面 edgesArr 的说明）。空数组时不写 ——
                和以前逐字节一致，也避免给 Spine 塞一个无意义的字段。 */
             edges: edgesArr.length ? edgesArr : undefined
@@ -30271,7 +30286,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.50',
+    version: '2.51',
     enter: enter,
     leave: leave,
     getState: function () {
