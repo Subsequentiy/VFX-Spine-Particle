@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.57</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.58</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.57</span>
+          <span class="version">v2.58</span>
         </div>
       </div>
     </aside>
@@ -27510,9 +27510,30 @@ window.addEventListener('unhandledrejection', function (event) {
              （`长度 × (k/(cols−1) − u)`）。Spine 导入这种网格会重新三角化 +
              重算顶点绑定，把它自己的姿势套上去，整条带子被扭转拉伸成尖刺。
              所以这里改成「列 → 骨骼」一一对应、单骨骼权重。 */
+          /* ⚠️⚠️ 2026-12-11 关键：**顶点局部 x 只在「骨骼数 = 列数 + 1」时才为 0**。
+             参考站的结构要求每列正好一根骨骼（`bl = cols + 1`）：
+             此时顶点绑到「自己那一根」骨骼，局部 x = 0，形状全靠骨骼 setup 铺开。
+             但如果用户**手动把「骨骼」调小**（比如 cols=20、骨骼=10），
+             `colWeights` 会把 10~20 列全部 clamp 到最后一根骨骼上 ——
+             这些顶点的局部坐标都是 `(0, ±10)`、**完全重合**，
+             蒙皮后整条带子被压成一点，Spine 里看到的就是碎片 / 切边。
+             所以这里分两种模式：
+               · `bl === cols + 1`（推荐、默认、与参考站一致）：
+                   列 c → 骨骼 c，权重 1，**局部 x = 0**（靠骨骼 setup 铺开）
+               · 其他（用户手动调小了骨骼数）：
+                   列 c → 骨骼按比例分摊，**局部 x = REST_LEN × (k/segDiv − u)**
+                   （靠局部坐标铺开，这是 2026-12-09 那套写法，同样正确）
+             两种模式都是「单骨骼权重」，只是「形状从哪来」不同。 */
+          var singleBonePerCol = (bl === cols + 1);
           function colWeights(c) {
-            /* 列 c 直接对应骨骼 c（bl = cols + 1，列数与骨骼数相同） */
-            var i0 = Math.max(0, Math.min(bl - 1, c));
+            if (singleBonePerCol) {
+              /* 列 c 直接对应骨骼 c */
+              return [{ i: Math.max(0, Math.min(bl - 1, c)), w: 1 }];
+            }
+            /* 骨骼比列少：按比例把列映射到骨骼，并把余量吃进局部坐标 */
+            var u = (cols > 0) ? (c / cols) : 0;
+            var f = u * segDiv;
+            var i0 = Math.max(0, Math.min(bl - 1, Math.round(f)));
             return [{ i: i0, w: 1 }];
           }
           /* ⚠️⚠️ 顶点**遍历顺序**必须让「前 hull 个顶点」构成 **CCW** 凸包
@@ -27544,7 +27565,12 @@ window.addEventListener('unhandledrejection', function (event) {
               var infl = [];
               for (var wi = 0; wi < wtsUse.length; wi++) {
                 var bi3 = wtsUse[wi].i;
-                infl.push([boneBase + bi3, 0, spineR4(vy), spineR4(wtsUse[wi].w)]);
+                /* 局部 x：单骨骼/列 模式下为 0（靠骨骼 setup 铺开）；
+                   骨骼比列少时用 `长度 ×(k/segDiv − u)` 把余量补进局部坐标
+                   —— 两种模式都能让静止姿势成为一条完整的 0 → −长度 直带。
+                   （见上面 `singleBonePerCol` 的说明） */
+                var lx = singleBonePerCol ? 0 : (REST_LEN * ((bi3 / segDiv) - uu));
+                infl.push([boneBase + bi3, spineR4(lx), spineR4(vy), spineR4(wtsUse[wi].w)]);
               }
               verts.push(infl.length);
               for (var pv = 0; pv < infl.length; pv++) {
@@ -30372,7 +30398,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.57',
+    version: '2.58',
     enter: enter,
     leave: leave,
     getState: function () {
