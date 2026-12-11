@@ -53,7 +53,11 @@
       lengthMode: 'fixed', length: 100, lengthCurveOn: false,
       widthMode: 'fixed', width: 30, widthScaleMode: 'fixed',
       opacityMode: 'fixed', colorMode: 'fixed', color: '#ffffff',
-      rows: 2, cols: 20, bones: 20, bonesAuto: false,
+      /* 2026-12-11：不再手写 `bones: 20, bonesAuto: false` ——
+         默认已改成**自动**（骨骼数 = 列数 + 1 = 21，照参考站结构）。
+         测试跟着走默认路径，才能保住「以后谁把默认改坏会被这条测出来」。
+         （原来手填 20 + 列 20 恰好也接近正确，反而掩盖了默认值的问题。） */
+      rows: 2, cols: 20,
       smoothTail: 0, profileMode2: 'fixed',
       texOn: true, texRotation: 180, texBlend: 'normal',
       hideParticle: true, noExportParticle: true

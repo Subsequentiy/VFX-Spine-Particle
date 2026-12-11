@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.58</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.59</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.58</span>
+          <span class="version">v2.59</span>
         </div>
       </div>
     </aside>
@@ -14377,10 +14377,16 @@ window.addEventListener('unhandledrejection', function (event) {
              **独立于系统的 appearance.blend**，不再有「跟随系统」这一档。
              老工程里这个字段是空串/缺失时按 normal 处理。 */
           texBlend: 'normal',
-          /* 骨骼跟随网格列：2026-12-10 按用户要求**删除该开关**，默认不再跟随。
-             `bonesAuto` 字段只为读老工程保留：老工程写了 true 仍然按列数算，
-             新建工程一律走下面手填的「骨骼」数。 */
-          bonesAuto: false,
+          /* 骨骼跟随网格列（2026-12-11 按用户要求**恢复为默认开启**）：
+             自动模式下「骨骼数 = 列数 + 1」—— 每列正好对应一根骨骼，
+             顶点只绑一根骨骼、权重 1、局部 x = 0，形状完全靠骨骼 setup
+             （0 → −长度）铺开。**这正是参考站导出的结构**（逐字段核对过），
+             也是 Spine 能原样导入、不重算网格的形式。
+             历史：2026-12-10 曾按用户要求删掉这个开关、默认走手填骨骼数，
+             结果手填一个较小的值时（如 列 20 / 骨骼 10）多列会挤到同一根骨骼上、
+             顶点重合，Spine 里就是碎片/切边（2026-12-11 实测复现）。
+             现在默认自动；老工程里写着 false 的仍然按手填值（语义不变）。 */
+          bonesAuto: true,
           /* 尾部平滑：2026-12-10 **已删除**（实测在所有场景下只会让折角变大，
              而它原本要治的「漩涡起步折」现在由蒙皮公式如实呈现）。
              字段只为读老工程保留，不再生效。 */
@@ -17646,14 +17652,16 @@ window.addEventListener('unhandledrejection', function (event) {
      导出侧不传，几何一个字不变。详见 trailSkinGrid / trailNodeCount。 */
 
   /* 预览用的「节点数」= 导出时那条链的**骨骼数**。
-     ⚠️ 必须与导出侧 `bl` 的算法逐字一致（`bonesAuto ? cols : bones`），
-     否则预览和导出又会各画各的。
+     ⚠️ 必须与导出侧 `bl` 的算法逐字一致 —— 现在是
+          `bonesAuto ? min(65, cols + 1) : bones`
+     （2026-12-11 同步：自动模式下导出取 **列数 + 1**，照参考站的结构；
+       这里以前返回 `cols`，比导出少一根，预览和导出会各画各的。）
      为什么要算它：导出到 Spine 后，顶点被骨架蒙皮，骨架只有 bl 根骨骼，
      带子实际被拉成 bl 个节点的**折线**（节点之间是直的）。
      预览按这个节点数重采样，就能如实看到「骨骼改小 → 折角变明显」。 */
   function trailNodeCount(cfg, cols) {
     var auto = (cfg.bonesAuto !== false);
-    if (auto) return Math.min(64, Math.max(2, cols));
+    if (auto) return Math.min(65, Math.max(2, cols + 1));
     return Math.max(1, Math.min(64, Math.round(Number(cfg.bones) || 3)));
   }
 
@@ -20370,12 +20378,23 @@ window.addEventListener('unhandledrejection', function (event) {
       fTrailCurveBox('color', '拖尾颜色', W + ';modifiers.trail.colorMode=curve', 0.05) +
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾网格列数' }) +
       fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
-      /* 骨骼（2026-12-10 按用户要求）：
-         「骨骼跟随网格列」那个勾选已**删除**，默认也不再跟随（模型默认 bonesAuto=false）。
-         理由：跟随列数时骨骼数 = 列数，列调大骨骼也跟着涨，文件随列数一起变大；
-         而骨骼数本来就是一个独立可调的量 —— 直接给一个数字框最直观。
-         骨骼越多折线越顺、文件越大；越少越硬、文件越小。 */
-      fNum('骨骼', 'modifiers.trail.bones', { step: 1, min: 1, max: 64, when: W, ariaName: '拖尾骨骼数' }) +
+      /* 骨骼（2026-12-11 按用户要求**改回自动**）：
+         自动模式下「骨骼数 = 网格列数 + 1」—— 每列正好对应一根骨骼，
+         顶点只绑一根、权重 1、局部 x = 0，形状完全靠骨骼 setup 铺开。
+         **这正是参考站导出的结构**（逐字段核对过），也是 Spine 能原样导入、
+         不重算网格的形式。列数一改骨骼数跟着变，所以这里做成**只读显示**，
+         免得用户改了个实际不生效的值（2026-12-10~11 那次手填 10 就踩过：
+         20 列挤到最后一根骨骼上、顶点重合 → Spine 里碎片/切边）。
+         老工程写了 `bonesAuto:false` + 具体 `bones` 值的，仍然按手填值导出，
+         那时这个框是可编辑的（由 updateVisibility / syncPath 控制可编辑性太绕，
+         这里统一显示「auto → 实际值」，提示文字里写明）。 */
+      '<div class="pt-field pt-val-field" data-when="' + W + '">' +
+        '<span class="pt-label">骨骼</span>' +
+        '<span class="pt-inline">' +
+          '<input class="pt-num" type="text" readonly tabindex="-1"' +
+            ' data-trail-bones-auto="1" aria-label="拖尾骨骼数（= 网格列数 + 1，自动）">' +
+        '</span>' +
+      '</div>' +
       '<div class="pt-field pt-trail-hint" data-when="' + W + '">' +
         '<span class="pt-trail-hint-text" data-trail-grid-hint="1"></span>' +
       '</div>';
@@ -24949,9 +24968,22 @@ window.addEventListener('unhandledrejection', function (event) {
      现在预览本身就按蒙皮公式画出折角，所见即所得，不需要再写一行字提示。 */
   function refreshTrailGridHint() {
     var el = dom.right && dom.right.querySelector('[data-trail-grid-hint]');
-    if (!el) return;
-    el.textContent = '';
-    el.removeAttribute('data-warn');
+    if (el) {
+      el.textContent = '';
+      el.removeAttribute('data-warn');
+    }
+    /* 「骨骼」只读框（2026-12-11）：显示**实际生效**的骨骼数。
+       自动模式（默认）= 列数 + 1；老工程手填模式 = 手填值。 */
+    var bEl = dom.right && dom.right.querySelector('[data-trail-bones-auto]');
+    if (bEl) {
+      var tc = (sys().modifiers && sys().modifiers.trail) || {};
+      var colsN = Math.max(1, Math.min(64, Math.round(Number(tc.cols) || 5)));
+      var autoB = (tc.bonesAuto !== false);
+      bEl.value = String(autoB ? Math.min(65, colsN + 1)
+                               : Math.max(1, Math.min(64, Math.round(Number(tc.bones) || 4))));
+      bEl.title = autoB ? '自动 = 网格列数 + 1（每列一根骨骼，与参考站一致）'
+                        : '老工程手填值';
+    }
   }
 
   function setFieldImage(file) {
@@ -30398,7 +30430,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.58',
+    version: '2.59',
     enter: enter,
     leave: leave,
     getState: function () {
