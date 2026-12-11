@@ -3122,7 +3122,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.53</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.54</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.53</span>
+          <span class="version">v2.54</span>
         </div>
       </div>
     </aside>
@@ -27583,6 +27583,27 @@ window.addEventListener('unhandledrejection', function (event) {
              轮廓边不写（Spine 从 `triangles` 也能推出来）。
              （2026-12-10 按用户要求补上；2026-12-11 保留 —— 它是合法的索引数组、
              语义明确，不是变形的原因。） */
+          /* ⚠️⚠️ 2026-12-11 定案：**不写 `hull`**（这是「拖到别的骨架/重导入后
+             形状变成尖刺」的最终根因）。
+             实测证据 —— 对比「工具导出的 67.json」与「在 Spine 里导入后重新导出的
+             hungubeijing.json」，两者配置相同、`uvs` **完全相同**：
+               · 三角形**集合**            完全相同（只是顺序不同，不影响形状）
+               · `vertices` 局部坐标        **被改写**
+               · 举例：某顶点世界 x 从 −5 变成 +3.59，同一顶点的 y 也从 −10
+                 变成 −9.04 —— **y 也变了，说明重算时引入了旋转**
+             Spine 用了一个**带旋转的动画帧姿势**（不是 setup pose）重新绑定顶点，
+             整条带子被旋转拉伸成尖刺。
+             触发它就是导入时那条警告
+               「computed new hull length for mesh: <贴图名>」——
+             我们写的 `hull` 与它自己算的凸包顶点数不一致，它便判定网格不可信、
+             走「重新三角化 + 重算顶点绑定」那条路。
+             行优先排列的前 N 个顶点在它眼里本来就不是凸包，怎么写都对不上；
+             而按凸包顺序重排（v2.52 试过）又会因为外圈顶点**分属不同骨骼的
+             坐标系**而让它直接崩溃（Unexpected Error）。
+             **最稳的就是不写**：Spine 从我们给的 `triangles` 自己推凸包，
+             推出来的必然与三角形自洽，不会触发任何重算。
+             （v2.51 也这么做过，但那次同时把骨骼 setup 改成了 0、Setup Pose 塌成
+             一团，它连凸包都算不出来 —— 那是另一个问题，setup 现已恢复。） */
           var edgesArr = (function () {
             var eMap = {}, eout = [];
             for (var te = 0; te < tris.length; te += 3) {
@@ -27623,14 +27644,8 @@ window.addEventListener('unhandledrejection', function (event) {
             uvs: uvs,
             triangles: tris,
             vertices: verts,
-            /* `hull` = **凸包顶点的个数**（2026-12-11 恢复写入）。
-               官方 runtime：`mesh.hullLength = getValue(map, "hull", 0) * 2`，
-               它**隐含「数组前 hull 个顶点就是凸包」**。
-               上面已经按凸包顺序把外圈顶点排到最前面，所以这里写外圈个数即可 ——
-               不写的话 Spine 编辑器会自己算一遍并报
-                 「computed new hull length for mesh: <贴图名>」
-               （实测：报完就重新三角化 + 重算顶点绑定，带子被拽成尖刺）。 */
-            hull: 2 * (cols + rows),
+            /* ⚠️ **不写 `hull`**（2026-12-11 定案，见下方长注释）
+               —— 交给 Spine 从 `triangles` 自己推凸包。 */
             /* 约束边（见上面 edgesArr 的说明）。空数组时不写 ——
                和以前逐字节一致，也避免给 Spine 塞一个无意义的字段。 */
             edges: edgesArr.length ? edgesArr : undefined
@@ -30303,7 +30318,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.53',
+    version: '2.54',
     enter: enter,
     leave: leave,
     getState: function () {
