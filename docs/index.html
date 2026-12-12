@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.66</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.67</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.66</span>
+          <span class="version">v2.67</span>
         </div>
       </div>
     </aside>
@@ -14353,16 +14353,18 @@ window.addEventListener('unhandledrejection', function (event) {
                · **方向速度要两条带子**（「我让你给方向速度加两条带子」）
                  → `spreadSpeedCurve` 是**双曲线**，纵轴 −1~1 倍率
                     （正 = 向外扩，负 = 向内吸）。
-               方向速度的上下两条默认**故意分开**（上 1 / 下 0），
-               照「生命周期内旋转」默认 +180/−180 的先例 ——
-               两条重合的话在画布上看着像只有一条（用户报过「只有一条带子」）。 */
+               方向速度的上下两条默认就是**「对转恒速」**那个形状
+               （2026-12-12 按用户要求：「生命周期内方向速度曲线默认对转恒速」）——
+               对范围 −1~1 归一化后就是上 +1 / 下 −1，也就是
+               「一批里有的往外扩、有的往中心吸，各自保持速度」。
+               两条线分开画，画布上能清楚看到是两条（用户报过「只有一条带子」）。 */
           spinCurve: {
             on: false, min: 0, max: 1, interp: 'linear',
             curve: [[0, 1], [1, 1]]
           },
           spreadSpeedCurve: {
             on: false, min: -1, max: 1, interp: 'linear',
-            curve: [[0, 1], [1, 1]], curve2: [[0, 0], [1, 0]]
+            curve: [[0, 1], [1, 1]], curve2: [[0, -1], [1, -1]]
           },
           x: 0,
           y: 0,
@@ -16003,29 +16005,33 @@ window.addEventListener('unhandledrejection', function (event) {
            半径 0 时 cos/sin 不参与定位，粒子正好落在中心。 */
         if (p.swR >= 0) {
           var swDir = (Number(mSwirl.spinDir) === -1) ? -1 : 1;
-          /* 旋转线速度：固定 / 随机（2026-12-08 按用户要求加）。
+          /* 旋转线速度：**先抽基准、再乘曲线**（2026-12-12 按用户要求统一顺序）。
              随机模式每颗粒子一个系数，沿用 p.gravRand，**不额外抽随机数** ——
-             和重力 / 风 / 噪波同一套做法，首尾循环预热与重放才逐帧一致。 */
-          var swSpeed;
-          /* 生命周期内旋转速度（2026-12-12）：**单曲线 + 倍率**。
-             曲线只有一条（用户澄清：「我没让你给旋转速度的曲线加两条带子」），
-             纵轴 0~1，实际转速 = 旋转速度 × 曲线值（1 = 等于旋转速度）。
-             单曲线直接按生命进度取值，没有「每颗粒子在带子里随机取」那一层 ——
-             所以同批粒子转速一致，只是随时间变。 */
-          var swSpinCurve = mSwirl.spinCurve;
-          if (swSpinCurve && swSpinCurve.on) {
-            var swSpinMul = lifeCurveAt(swSpinCurve, 'curve',
-              clamp(p.age / Math.max(1e-6, p.life), 0, 1));
-            swSpeed = Math.abs(Number(mSwirl.spinSpeed) || 0) * Math.max(0, swSpinMul);
-          } else if (String(mSwirl.spinSpeedMode || 'fixed') === 'random') {
+             和重力 / 风 / 噪波同一套做法，首尾循环预热与重放才逐帧一致。
+             ⚠️ 用户原话：「让曲线乘在随机值上（每颗粒子先抽一个随机基准，再乘曲线）」。
+                所以「旋转速度」选随机（如 150~300）时，那个区间不再被曲线忽略。 */
+          var swSpinBase;
+          if (String(mSwirl.spinSpeedMode || 'fixed') === 'random') {
             var swSMin = Number(mSwirl.spinSpeedMin);
             var swSMax = Number(mSwirl.spinSpeedMax);
             if (!isFinite(swSMin)) swSMin = 150;
             if (!isFinite(swSMax)) swSMax = 300;
             var swRnd = (p.gravRand == null) ? 0.5 : p.gravRand;
-            swSpeed = swSMin + swRnd * (swSMax - swSMin);
+            swSpinBase = swSMin + swRnd * (swSMax - swSMin);
           } else {
-            swSpeed = Number(mSwirl.spinSpeed) || 0;
+            swSpinBase = Number(mSwirl.spinSpeed) || 0;
+          }
+          var swSpeed = swSpinBase;
+          /* 生命周期内旋转速度（2026-12-12）：**单曲线 + 倍率**。
+             曲线只有一条（用户澄清：「我没让你给旋转速度的曲线加两条带子」），
+             纵轴 0~1，实际转速 = 上面那个基准 × 曲线值（1 = 等于旋转速度）。
+             单曲线直接按生命进度取值，没有「每颗粒子在带子里随机取」那一层 ——
+             同批粒子的差异来自随机基准，随时间变快变慢来自曲线。 */
+          var swSpinCurve = mSwirl.spinCurve;
+          if (swSpinCurve && swSpinCurve.on) {
+            var swSpinMul = lifeCurveAt(swSpinCurve, 'curve',
+              clamp(p.age / Math.max(1e-6, p.life), 0, 1));
+            swSpeed = swSpinBase * Math.max(0, swSpinMul);
           }
           swSpeed = Math.max(0, swSpeed);
           /* 阻力对漩涡生效（2026-12-08 修）：阻力原来是靠 p.vx/p.vy 衰减实现的，
@@ -16057,24 +16063,34 @@ window.addEventListener('unhandledrejection', function (event) {
                随机系数同样沿用 p.gravRand，不额外抽随机数。
                **区间允许负数**（内吸），所以这里不能套 Math.max(0, …) 的夹法 ——
                夹的是结果半径（swR >= 0），不是速度本身。 */
-            var swSpread;
-            /* 生命周期内方向速度（2026-12-12）：同样是**倍率**乘上「方向速度」。
-               倍率范围 −1~1：正值向外扩、负值向内吸（和方向速度本身的符号一致）。
-               双曲线带子、沿用 p.spinRand，不额外抽随机数。 */
-            var swMoveCurve = mSwirl.spreadSpeedCurve;
-            if (swMoveCurve && swMoveCurve.on) {
-              var swMoveMul = lifeSpin(spinCfg(swMoveCurve),
-                clamp(p.age / Math.max(1e-6, p.life), 0, 1), p.spinRand);
-              swSpread = (Number(mSwirl.spreadSpeed) || 0) * swMoveMul;
-            } else if (String(mSwirl.spreadSpeedMode || 'fixed') === 'random') {
+            /* 先算**基准速度**（每颗粒子自己的一个固定值），再决定要不要乘曲线倍率。
+               ⚠️ 2026-12-12 按用户要求改成这个顺序：「让曲线乘在随机值上
+                  （每颗粒子先抽一个随机基准，再乘曲线）」。
+                  以前是「曲线开着就用固定值 spreadSpeed」——
+                  于是「方向速度」选了**随机**（比如 −240~240）时那个区间被完全忽略，
+                  曲线只乘在固定值上。现在：随机区间先抽成基准，曲线再乘上去。 */
+            var swSpreadBase;
+            if (String(mSwirl.spreadSpeedMode || 'fixed') === 'random') {
               var swPMin = Number(mSwirl.spreadSpeedMin);
               var swPMax = Number(mSwirl.spreadSpeedMax);
               if (!isFinite(swPMin)) swPMin = 120;
               if (!isFinite(swPMax)) swPMax = 240;
               var swPRnd = (p.gravRand == null) ? 0.5 : p.gravRand;
-              swSpread = swPMin + swPRnd * (swPMax - swPMin);
+              swSpreadBase = swPMin + swPRnd * (swPMax - swPMin);
             } else {
-              swSpread = Number(mSwirl.spreadSpeed) || 0;
+              swSpreadBase = Number(mSwirl.spreadSpeed) || 0;
+            }
+            var swSpread = swSpreadBase;
+            /* 生命周期内方向速度（2026-12-12）：**倍率**乘在上面那个基准上。
+               倍率范围 −1~1：正值向外扩、负值向内吸。
+               双曲线带子、沿用 p.spinRand（出生时抽一次、整段固定），
+               所以「同一批粒子里有的扩得快、有的慢」来自基准的随机，
+               「随时间变快变慢」来自曲线倍率。 */
+            var swMoveCurve = mSwirl.spreadSpeedCurve;
+            if (swMoveCurve && swMoveCurve.on) {
+              var swMoveMul = lifeSpin(spinCfg(swMoveCurve),
+                clamp(p.age / Math.max(1e-6, p.life), 0, 1), p.spinRand);
+              swSpread = swSpreadBase * swMoveMul;
             }
             var spreadPrev = p.swR;
             p.swR = Math.max(0, p.swR + swSpread * swDecay * dt);
@@ -21007,7 +21023,8 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       if (!Array.isArray(cfg.curve) || cfg.curve.length < 2) cfg.curve = [[0, 1], [1, 1]];
       if (!isSpinCh) {
-        if (!Array.isArray(cfg.curve2) || cfg.curve2.length < 2) cfg.curve2 = [[0, 0], [1, 0]];
+        /* 方向速度默认「对转恒速」：上 +1 / 下 −1（2026-12-12 按用户要求）*/
+        if (!Array.isArray(cfg.curve2) || cfg.curve2.length < 2) cfg.curve2 = [[0, -1], [1, -1]];
       } else {
         /* 旋转速度是单曲线：老工程里若存着 curve2 也不再用，直接清掉，
            免得画布那边按双曲线去画一条不存在的线。 */
@@ -22210,10 +22227,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var key = btn.getAttribute('data-life-reset');
     var cfg = lifeCfg(key);
     if (!cfg) return;
-    if (key === 'spin') {
-      /* 生命周期内旋转重置回「对转恒速」—— 就是打开开关时的默认曲线
-         （上恒 +180 / 下恒 −180）。以前重置成「两条线都贴 0」，那是当时默认
-         不转才说得通；现在默认是恒速对转，重置完变成不转反而和直觉相反。
+    if (key === 'spin' || key === 'swirlMove') {
+      /* 双曲线通道重置回「对转恒速」—— 就是打开开关时的默认曲线。
+         生命周期内旋转：上恒 +180 / 下恒 −180（度/秒）。
+         漩涡的方向速度（2026-12-12 按用户要求「默认对转恒速」）：
+         范围 −1~1 归一化后就是上 +1 / 下 −1（一批里有的外扩、有的内吸）。
          直接借套预设那条路走，下拉也会跟着显示「对转恒速」。 */
       applyLifePreset(key, 'spinMax');
       return;
@@ -23874,6 +23892,26 @@ window.addEventListener('unhandledrejection', function (event) {
   function enforceEmissionRules(path) {
     var s = sys();
     if (path === 'emission.mode' && s.emission.mode === 'stream') s.emission.seamless = true;
+    /* 「每秒发射」和「粒子数量」切模式时互相同步（2026-12-12 按用户要求）。
+       用户原话：「持续模式每秒发射我给 200，切换爆发模式也要是 200」。
+       这两个是**同一个数量概念**的两种表达（每秒多少颗 / 一共多少颗），
+       来回切的时候把另一个也写成这个数，用户不用重新填一遍。
+       ⚠️ 只在「用户手动切模式」这条路（path 精确匹配）上同步，
+          读工程 / 撤销时不顺手改 —— 否则会把存好的两个值抹成一个。 */
+    if (path === 'emission.mode') {
+      if (s.emission.mode === 'burst') {
+        var r2c = Number(s.emission.rate);
+        if (isFinite(r2c) && r2c >= 0) s.emission.count = Math.round(r2c);
+      } else {
+        var c2r = Number(s.emission.count);
+        if (isFinite(c2r) && c2r >= 0) s.emission.rate = Math.round(c2r);
+      }
+      /* 两个输入框都回填一遍（它们不同时可见，但都可能在 DOM 里） */
+      if (typeof syncPath === 'function') {
+        syncPath('emission.count');
+        syncPath('emission.rate');
+      }
+    }
     /* 打开发射器跟随就切到「持续」并关掉「首尾循环」（2026-12-07 按用户要求）：
        跟随的语义是「发射器沿轨道一路走过去」，它需要一段时间铺开 ——
        爆发是一次性的（所有粒子同一瞬间出生，那一刻轨道上只有一个位置），
@@ -30972,7 +31010,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.66',
+    version: '2.67',
     enter: enter,
     leave: leave,
     getState: function () {
