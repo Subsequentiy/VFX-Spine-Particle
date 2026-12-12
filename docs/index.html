@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.71</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.72</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.71</span>
+          <span class="version">v2.72</span>
         </div>
       </div>
     </aside>
@@ -15912,6 +15912,18 @@ window.addEventListener('unhandledrejection', function (event) {
             aState.fired = true;
             aState.x0 = p.x; aState.y0 = p.y;
             aState.t0 = (aMode === 'global') ? (Number(time) || 0) : (Number(p.age) || 0);
+            /* ★ 曲线侧向（2026-12-12 按用户要求「粒子随机分两侧飞」）：
+               二次贝塞尔的控制点可以在连线的**两侧**，参考站2 的粒子状态里
+               就有一个 `attractionCurveSide`（默认 1），说明它是**每颗粒子**的一份。
+               这里让每颗粒子出生时随机取 ±1，于是同一批粒子会分成**两股**，
+               一股向上鼓、一股向下鼓 —— 用户图里那「两条弧」就是这个效果。
+               ⚠️ 只在**曲线**模式用；直线模式没有侧向可言，抽不抽都不影响结果。
+               ⚠️ 用**已有的** `p.gravRand`（每颗粒子出生时抽好的那个 0~1 随机数），
+                  不额外调 rng() —— 和力场强度随机 / 噪波那几处同一个做法，
+                  避免在「发射」和「更新」两条随机流之间插队（会让预热与重放的
+                  序列对不上、首尾循环接缝抖）。 */
+            var sideRnd = (p.gravRand == null) ? 0.5 : p.gravRand;
+            aState.side = (sideRnd < 0.5) ? -1 : 1;
           }
 
           /* 进入吸附半径 = 到达 */
@@ -15934,24 +15946,27 @@ window.addEventListener('unhandledrejection', function (event) {
             ny2 = aState.y0 + (fy - aState.y0) * u;
           } else {
             /* 曲线：二次贝塞尔 —— 起点 P0、终点 P2、控制点 P1。
-               ⚠️ 2026-12-12 改成**参考站2 的做法**：控制点不再沿「粒子当时的运动方向」
-                  外推，而是取**起终点连线的中点，沿其法线方向偏移**。
-                  依据：参考站2 的粒子状态里有个 `attractionCurveSide`（默认 1）——
-                  那是「曲线往哪一侧鼓」的开关，说明它的弧是**几何上固定朝一侧**的，
-                  和粒子原本往哪飞无关。
-                  实测录屏也印证：曲线模式下所有粒子沿**同一条弧**排开（形状一致），
-                  而不是各自沿自己的弧 —— 正是这里的差别。
-                  偏移量 = 连线长度的 0.5 倍（`CURVE_BULGE`）。 */
+               ⚠️ 2026-12-12 两处定案（都按用户要求）：
+               ① 控制点取**起终点连线的中点、沿其法线方向偏移**，
+                  不再沿「粒子当时的运动方向」外推 —— 依据参考站2 粒子状态里的
+                  `attractionCurveSide`（一个「曲线往哪一侧鼓」的字段）。
+               ② 侧向**每颗粒子随机取 ±1**（见上面 fired 分支里的 aState.side），
+                  于是同一批粒子分成**两股**、形成上下两条弧。
+                  这就是用户图里那「两条弧」——一股向上鼓、一股向下鼓。
+               `CURVE_BULGE` = 偏移量占连线长度的比例（0.5，估值）。
+               ⚠️ 注意：**同一起点的粒子不再重合**了 —— 它们会按各自的 side
+                  分成两股走。这是刻意的行为改变（用户明确要求「随机分两侧飞」）。
+               ⚠️ 直线模式没有侧向可言，那一条路径**不受影响**。 */
             var dxs = fx - aState.x0, dys = fy - aState.y0;
             var span = Math.sqrt(dxs * dxs + dys * dys);
             var midx = (aState.x0 + fx) / 2, midy = (aState.y0 + fy) / 2;
-            /* 法线 = 连线方向逆时针转 90°（乘 CURVE_SIDE 决定朝哪一侧鼓） */
+            /* 法线 = 连线方向逆时针转 90°，乘本颗粒子的 side（±1）决定朝哪侧鼓 */
             var CURVE_BULGE = 0.5;
-            var CURVE_SIDE = 1;
+            var side = (aState.side === -1) ? -1 : 1;
             var nrmx = 0, nrmy = 0;
             if (span > 1e-6) { nrmx = -dys / span; nrmy = dxs / span; }
-            var cxp = midx + nrmx * span * CURVE_BULGE * CURVE_SIDE;
-            var cyp = midy + nrmy * span * CURVE_BULGE * CURVE_SIDE;
+            var cxp = midx + nrmx * span * CURVE_BULGE * side;
+            var cyp = midy + nrmy * span * CURVE_BULGE * side;
             var iu = 1 - u;
             nx2 = iu * iu * aState.x0 + 2 * iu * u * cxp + u * u * fx;
             ny2 = iu * iu * aState.y0 + 2 * iu * u * cyp + u * u * fy;
@@ -24155,6 +24170,26 @@ window.addEventListener('unhandledrejection', function (event) {
         s.emission.mode = 'burst';
       }
     }
+    /* 切成「吸附」模式就顺手把发射方式改成「持续」并关掉「首尾循环」
+       （2026-12-12 按用户要求：「当开启力场吸附模式后发射器方式切换到持续且首尾循环关闭」）。
+       原因：吸附是**时间插值**，一批粒子在同一瞬间出生 → 同时出发 → 同时到达，
+       整批叠在一起、观感很差（用户报的「爆发模式粒子是叠在一起的」）。
+       改成持续发射后粒子错峰出生、沿路径铺开，才看得出「吸进去」的过程。
+       首尾循环一并关掉：吸附会把粒子在路径中途就吃掉/钉住，
+       第 0 帧和最后一帧很难重合，留着循环接缝会抖。
+       ⚠️ 只在「用户把某个力场的 mode 改成 absorb」这一条路上改（path 精确匹配），
+          读工程 / 撤销不顺手改 —— 和上面几条规则同一个原则。 */
+    if (/^modifiers\.forces\.\d+\.mode$/.test(path)) {
+      var selF = forceListOf(s)[forceSelIdx(s)];
+      if (selF && String(selF.mode) === 'absorb') {
+        s.emission.mode = 'stream';
+        s.emission.seamless = false;
+        if (typeof syncPath === 'function') {
+          syncPath('emission.mode');
+          syncPath('emission.seamless');
+        }
+      }
+    }
     /* 关掉噪波就顺手把「背景中预览」也关掉（2026-12-07 按用户要求）：
        预览开关挂在噪波模块里，「使用贴图」整块也跟着噪波隐藏 ——
        噪波关了之后那个开关用户看不见，却还在往画布上铺一张半透明贴图，
@@ -31251,7 +31286,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.71',
+    version: '2.72',
     enter: enter,
     leave: leave,
     getState: function () {
