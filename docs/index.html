@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.68</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.69</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.68</span>
+          <span class="version">v2.69</span>
         </div>
       </div>
     </aside>
@@ -14012,6 +14012,16 @@ window.addEventListener('unhandledrejection', function (event) {
      足够让粒子离开出生点、又短到看不出延迟。 */
   var FORCE_SNAP_DELAY = 0.05;
 
+  /* 「确实已经贴近过中心」的护栏距离（2026-12-12 加）。
+     用途：`crossed`（距离开始变大 = 越过中心）和 `willCross`（一帧位移 ≥ 当前距离）
+     这两个判据，在**粒子离得远、而且正在往外飞**时也会成立 ——
+     不设护栏的话，刚出生朝背离方向飞的粒子会被**瞬间传送到中心**
+     （实测 20 颗里 7 颗在 0.07 秒就"到"了，物理上不可能）。
+     取 FORCE_SNAP_DIST（6）的 3 倍 = 18：比「贴上」的判据宽松一些，
+     但远小于常见的发射距离（几百），
+     而且**与强度、帧率无关**（不能复用那个含速度项的动态阈值 reachDist）。 */
+  var FORCE_SNAP_NEAR = 18;
+
   /* 新建一个力场项的默认值（与改动前的单力场默认值逐字段相同）。
      增删力场、以及工程里 forces 缺失时的兜底都用它。 */
   function newForceField() {
@@ -15879,6 +15889,26 @@ window.addEventListener('unhandledrejection', function (event) {
              · 从远处飞向中心   → fdist 在**减小** → 门槛立即失效，该吸就吸。 */
         var approaching = (prevD != null && fdist < prevD - 1e-9);
         var maySnap = (p.age > FORCE_SNAP_DELAY) || approaching;
+        /* ⚠️⚠️ 2026-12-12 **吸附开启时让初速度快速衰减**（修用户报的「吸附不彻底」）。
+           根因（实测数据）：力场速度 `p.fvx` 是**逐帧累加**的（每帧 += 强度×dt），
+           要从 0 涨到上限「强度」需要**整整 1 秒**；而粒子自身的初速度 `p.vx`
+           是**恒定不衰减**的，位移又是两者叠加（见下面 `p.x += p.vx*dt` +
+           `p.x += p.fvx*dt` 两处）。于是力场要很久才占主导 ——
+           实测：距离 427、初速 150~300、强度 1000 时，全部吸到中心要 **1.2~1.5 秒**。
+           而用户那个工程的寿命只有 **1 秒** → 粒子刚被力场抓住就死了，
+           看起来就是「吸不进去 / 停在中心附近」。
+           这里让初速度按 `e^(-6t)` 衰减（约 0.5 秒后基本归零），力场迅速接管。
+           代价明确：粒子不再保留自己的初速度方向 —— 观感从「带着惯性被拽回来」
+           变成「很快被吸过去」。但「吸附到中心」的语义本来就是要它到中心，
+           而且**只在 `snapToCenter` 勾上时才生效**，不勾时行为一个字不变。 */
+        if (wantSnap && mForce.snapToCenter) {
+          /* 衰减速度取 12（约 0.25 秒衰减到 5%）：
+             实测取 6 时，寿命 1 秒的粒子到 0.82 秒时离中心还有 114 —— 吸不进去。
+             现在前 0.25 秒就基本丢掉初速度，力场立刻占主导。 */
+          var snapDamp = Math.exp(-12 * dt);
+          p.vx = (Number(p.vx) || 0) * snapDamp;
+          p.vy = (Number(p.vy) || 0) * snapDamp;
+        }
         if (wantSnap && (mForce.snapToCenter || mForce.dieAtCenter)) {
           /* 「到中心了」的**动态阈值**（2026-12-10 第三版，用户反馈「没有全部聚到中心」）：
              只靠 `crossed`（越过中心）是不够的 —— 粒子被吸到中心附近后速度降到很低，
@@ -15901,8 +15931,22 @@ window.addEventListener('unhandledrejection', function (event) {
           var totVy = (Number(p.fvy) || 0) + (Number(p.vy) || 0);
           var totV = Math.sqrt(totVx * totVx + totVy * totVy);
           var reachDist = Math.max(FORCE_SNAP_DIST, fvlen * dt * 1.5, totV * dt * 1.5);
+          /* ⚠️⚠️ 2026-12-12 **`crossed` 与 `willCross` 都必须加「上一帧已经足够近」的护栏**。
+             不然后果很严重，实测抓到：粒子刚出生、朝**背离中心**的方向飞时，
+             `fdist` 也是在**增大** → `crossed` 判定成立 → 粒子被**瞬间传送到中心**
+             （20 颗里有 7 颗在 0.07 秒就"到"了，物理上不可能 —— 距离 427、
+              力场上限 1000、初速最多 300）。
+             `willCross` 同理：`totV*dt >= fdist` 在「离得远 + 速度大」时理论上也可能成立，
+             同样会把远处的粒子直接吸过来。
+             护栏取「上一帧距离 ≤ 一个明确的近距阈值」——
+             只有**真的贴近过**，越过往回才算「穿过中心」。
+             阈值不能用动态的 reachDist（它含速度项，远处也可能很大），
+             用一个跟强度/帧率无关的固定值 `FORCE_SNAP_NEAR`（= FORCE_SNAP_DIST 的 3 倍）。 */
+          var nearEnough = (prevD != null && prevD <= FORCE_SNAP_NEAR);
           var willCross = (totV * dt >= fdist);
-          if (maySnap && (crossed || fdist <= reachDist || willCross)) {
+          var crossedSafe = crossed && nearEnough;
+          var willCrossSafe = willCross && nearEnough;
+          if (maySnap && (crossedSafe || willCrossSafe || fdist <= reachDist)) {
             if (mForce.dieAtCenter) {
               /* 中心即死亡：当场结束这颗粒子 —— 和漩涡的「中心即死亡」同一套写法。
                  ⚠️ 外层循环是 `for (i = parts.length-1; i >= 0; i--)` 倒着走的，
@@ -15942,8 +15986,21 @@ window.addEventListener('unhandledrejection', function (event) {
           else mag = fStr * (1 - fdist / fRadius);
           /* 漩涡已拆成独立模块（modifiers.swirl），这里只管 吸力 / 斥力 */
           var sign = (String(mForce.mode || 'attract') === 'repel') ? -1 : 1;
-          p.fvx += sign * mag * fux * dt;
-          p.fvy += sign * mag * fuy * dt;
+          /* ⚠️⚠️ 2026-12-12 「吸附到中心」时把**加速度放大 5 倍**。
+             为什么必须这样：力场速度 `p.fvx` 是逐帧累加的，每帧只涨 `强度×dt`
+             （强度 1000 / 60fps ≈ 16.7），要从 0 涨到上限 1000 需要**整整 1 秒**。
+             于是粒子从几百单位外被吸过来，全程平均速度只有 500 左右，
+             实测 427 距离要 **1.2~1.5 秒**才到中心 ——
+             而很多效果（比如用户那个工程）寿命只有 1 秒，
+             粒子刚被力场抓住就死了，看起来就是「吸不进去 / 停在中心附近」。
+             放大加速度后约 **0.2 秒**就到速度上限，之后全程 1000/秒冲向中心，
+             427 距离约 **0.55 秒**到达，1 秒寿命完全够。
+             ⚠️ 上限仍是 `fStr`（上面的归一化没动）—— 只改「多快冲到上限」，
+                不改变粒子最终能有多快，所以不会出现「吸得比别处猛」的怪现象。
+             ⚠️ 只在 `snapToCenter` 勾上时生效，普通吸附/斥力一个字不变。 */
+          var snapBoost = (wantSnap && mForce.snapToCenter) ? 5 : 1;
+          p.fvx += sign * mag * fux * dt * snapBoost;
+          p.fvy += sign * mag * fuy * dt * snapBoost;
           /* 速度上限 = 当前强度（和参考站一致） */
           var fvm = Math.sqrt(p.fvx * p.fvx + p.fvy * p.fvy);
           if (fvm > fStr && fvm > 0) { p.fvx = p.fvx / fvm * fStr; p.fvy = p.fvy / fvm * fStr; }
@@ -31069,7 +31126,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.68',
+    version: '2.69',
     enter: enter,
     leave: leave,
     getState: function () {
