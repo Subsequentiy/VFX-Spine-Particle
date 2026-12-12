@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.67</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.68</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.67</span>
+          <span class="version">v2.68</span>
         </div>
       </div>
     </aside>
@@ -20418,6 +20418,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var max = (opts.max != null) ? opts.max : 100;
     var step = (opts.step != null) ? opts.step : 1;
     var attrs = ' data-path="' + path + '" data-kind="num" min="' + min + '" max="' + max + '" step="' + step + '"';
+    /* opts.fixedMax（2026-12-12）：上限是**天然上限**（如不透明度 100%），
+       不参与「上限自动跟随当前值」那套（见 syncPath 里的说明）。 */
+    if (opts.fixedMax) attrs += ' data-max-fixed="1"';
     var aria = opts.ariaName || label;
     return '<div class="pt-field pt-val-field pt-slider-row"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
       '<span class="pt-slider-lead">' +
@@ -20591,7 +20594,8 @@ window.addEventListener('unhandledrejection', function (event) {
          对应 Spine 里槽位颜色的 alpha 255）。只在「固定」模式下显示；
          以前 fixed 是把 tA 写死 =1、界面上没有可调项，用户只能看到「固定」。 */
       fSliderNum('不透明度', 'modifiers.trail.opacityValue',
-        { min: 0, max: 100, step: 1, when: W + ';modifiers.trail.opacityMode=fixed', ariaName: '拖尾固定不透明度' }) +
+        { min: 0, max: 100, step: 1, fixedMax: true,
+          when: W + ';modifiers.trail.opacityMode=fixed', ariaName: '拖尾固定不透明度' }) +
       fTrailCurveBox('opacity', '拖尾透明度', W + ';modifiers.trail.opacityMode=curve', 0.05) +
       /* 颜色（2026-12-08 按用户要求改法）：
          取色器放在**控件列**（和上面的数字框同一列、同宽、右边缘对齐），
@@ -23819,8 +23823,13 @@ window.addEventListener('unhandledrejection', function (event) {
       document.querySelectorAll('#particle-view [data-path="' + path + '"]'),
       function (el) {
         /* 正在输入的那个数字框不动它：用户刚敲下 "1" 还没敲 "." 的时候
-           把值写回 "1"，光标和后面的输入就全丢了。 */
-        if (el === document.activeElement && el.getAttribute('data-kind') === 'num') return;
+           把值写回 "1"，光标和后面的输入就全丢了。
+           ⚠️ 2026-12-12 补：**滑杆自己正在被拖**时，同一行的数字框要放行回填 ——
+              否则「拖滑杆 → 数字框不跟着变」，界面和模型对不上。
+              判断依据是「本行的滑杆是 activeElement」，而不是「数字框是 activeElement」。 */
+        var rowOf = el.closest ? el.closest('.pt-field') : null;
+        var rangeActive = !!(rowOf && rowOf.querySelector('input[type="range"]') === document.activeElement);
+        if (el === document.activeElement && el.type === 'number' && !rangeActive) return;
         if (el.getAttribute('data-kind') === 'check') el.checked = !!v;
         else if (el.hasAttribute('data-track-val')) {
           /* 轨道选择行（2026-12-08 改成值格 + ▾）：值格里显示轨道**名字**，
@@ -23846,9 +23855,59 @@ window.addEventListener('unhandledrejection', function (event) {
           }
           if (want !== '') el.value = want;
         }
+        /* 滑杆上限自动跟随当前值（2026-12-12 按用户要求，方案 A）。
+           起因：「阻力」滑杆上限写死 10，用户把输入框改成 20 后，
+           **一拖滑杆就被 HTML range 夹回 10**（range 的 value 永远不超过 max）。
+           ⚠️ 顺序很重要：这段必须在**设 value 之前**跑完 ——
+              否则 `el.value = 20` 会先被旧的 `max=10` 夹成 10，再抬 max 也晚了
+              （实测就是这个症状：输入 20 后滑杆仍停在 10）。
+           规则：**只有「值超出当前上限」才抬高**，抬到恰好等于那个值。
+           不是每次回填都跟着值走 —— 跟着走的话拖滑杆时上限会一路被顶到手指处，
+           滑杆永远贴末端、每动一格范围都在变，很难用。
+           基准上限记在 `data-max-base`（第一次抬高时把当时的 max 存下来）。
+           只增不减：拖回 5 时上限仍是 20；刷新页面回到基准上限。
+           同一行的**数字框**上限一起抬 —— 不然它自己还带 `max="10"`，
+              填 20 会被浏览器标成非法。
+           `data-max-fixed`：天然上限（不透明度 100%），不抬高。 */
+        if (el.type === 'range') {
+          var baseMax = Number(el.getAttribute('data-max-base'));
+          if (!isFinite(baseMax) || !(baseMax > 0)) {
+            baseMax = Number(el.max);
+            if (isFinite(baseMax) && baseMax > 0) el.setAttribute('data-max-base', String(baseMax));
+          }
+          var rowEl = el.closest('.pt-field');
+          var curMax = Number(el.max) || 0;
+          var fixedMax = el.hasAttribute('data-max-fixed') ||
+            (rowEl && rowEl.querySelector('[data-max-fixed]'));
+          if (!fixedMax && isFinite(Number(v)) && Number(v) > curMax) {
+            var wantMax = Math.max(baseMax || 0, Number(v));
+            var rowInputs = rowEl ? rowEl.querySelectorAll('input[type="range"], input[type="number"]')
+                                  : [el];
+            Array.prototype.forEach.call(rowInputs, function (r2) {
+              if (!r2.getAttribute('data-max-base')) r2.setAttribute('data-max-base', String(baseMax));
+              if (Number(r2.max) !== wantMax) r2.max = String(wantMax);
+            });
+          }
+        }
+        if (el.getAttribute('data-kind') === 'check') el.checked = !!v;
+        else if (el.hasAttribute('data-track-val')) {
+          var trv = resolveTrack(v);
+          el.textContent = trv ? (trv.name || '') : '无轨道';
+        }
+        else if (el.tagName === 'SELECT') {
+          var want = v == null ? '' : String(v);
+          var hit = false;
+          for (var oi = 0; oi < el.options.length; oi++) {
+            if (el.options[oi].value === want && want !== '') { hit = true; break; }
+          }
+          if (!hit) {
+            for (var oj = 0; oj < el.options.length; oj++) {
+              if (el.options[oj].value !== '') { want = el.options[oj].value; break; }
+            }
+          }
+          if (want !== '') el.value = want;
+        }
         else el.value = v == null ? '' : String(v);
-        /* 滑杆（type=range）的已填充高亮靠 CSS 变量 `--fill` 画，
-           程序改值必须顺手补一次，否则条上那条进度永远停在 0%（2026-12-10）。 */
         if (el.type === 'range') fillRange(el);
       }
     );
@@ -31010,7 +31069,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.67',
+    version: '2.68',
     enter: enter,
     leave: leave,
     getState: function () {
