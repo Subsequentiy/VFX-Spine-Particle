@@ -2723,6 +2723,12 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-seg button:hover { color:color-mix(in srgb, #ddd calc(var(--ui-accent-inv) * 100%), #000); }
 .pt-seg button.active { background: #2b3040; color:color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
+/* 金色段控件（2026-12-12 按用户要求，用于「发射方式」的爆发 / 持续）：
+   必须写在 `.pt-seg button` **之后**（同优先级、后写者胜），否则被它的
+   `color: var(--muted)` 盖掉。选中项（`.active`）保持白字 —— 金色 + 白字
+   的对比刚好把「当前是哪个」区分出来，一眼能看出。 */
+.pt-seg.pt-gold button { color: var(--warn, #f0b862); }
+.pt-seg.pt-gold button:hover { color:color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
 
 /* 「预设」那一行里的线性 / 贝塞尔（2026-11-03 第二十七轮）。
    必须写在 .pt-seg 后面：那两条是同优先级（各一个类），靠源码顺序分胜负。 */
@@ -3156,7 +3162,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.76</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.77</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3290,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.76</span>
+          <span class="version">v2.77</span>
         </div>
       </div>
     </aside>
@@ -21111,7 +21117,8 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
-  function fSeg(label, path, options, when) {
+  function fSeg(label, path, options, when, opts) {
+    opts = opts || {};
     var btns = options.map(function (o) {
       return '<button type="button" data-value="' + o[0] + '">' + o[1] + '</button>';
     }).join('');
@@ -21119,10 +21126,17 @@ window.addEventListener('unhandledrejection', function (event) {
        移动方向用的是**全宽**的 `.pt-field.pt-mode-field`（不带 pt-half-field），
        控件列 1fr、实测 161px 宽、右边缘 1843。段控件以前固定 142px、左对齐，
        比它窄、位置也偏。这里加成同一个类，配上 CSS 的 width:100% 就一致了。
-       注意**不要**带 pt-half-field：那是「混合模式」那种半宽行（78px）用的。 */
+       注意**不要**带 pt-half-field：那是「混合模式」那种半宽行（78px）用的。
+
+       `opts.gold`（2026-12-12 按用户要求加，用于「发射方式」的爆发/持续）：
+       给**标签**和**两个按钮的文字**都上金色 —— 段控件的按钮默认色是
+       `var(--muted)`（见 CSS `.pt-seg button`），只给标签染金的话，
+       用户真正盯着的「爆发 / 持续」两个字还是灰的，看起来就是没改。
+       按钮上的金色用 `.pt-seg.pt-gold button`，未选中项同样偏金、
+       选中项（`.active`）保持白字以便区分「当前是哪个」。 */
     return '<div class="pt-field pt-mode-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
-      '<span class="pt-label">' + label + '</span>' +
-      '<span class="pt-seg" data-seg="' + path + '">' + btns + '</span>' +
+      '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + label + '</span>' +
+      '<span class="pt-seg' + (opts.gold ? ' pt-gold' : '') + '" data-seg="' + path + '">' + btns + '</span>' +
       '</div>';
   }
 
@@ -23410,7 +23424,7 @@ window.addEventListener('unhandledrejection', function (event) {
          首尾循环时是周期），改它就等于改「持续时间」和「生命」，暴露出来只会
          让人以为是两个互相打架的开关。模型里仍保留 timeline.duration 作为镜像值，
          导出 / getState 会用到。 */
-      fSeg('发射方式', 'emission.mode', [['burst', '爆发'], ['stream', '持续']]) +
+      fSeg('发射方式', 'emission.mode', [['burst', '爆发'], ['stream', '持续']], null, { gold: true }) +
       /* 发射器类型紧跟在发射方式下面：这两行一起决定「怎么发射、从什么形状里
          冒出来」，是同一组问题，中间隔着别的行就得来回找。
          原来这里还有一行「发射器形状」小标题，已删掉 —— 折叠组本身就叫
@@ -23547,6 +23561,7 @@ window.addEventListener('unhandledrejection', function (event) {
       fNum('每秒发射', 'emission.rate', {
         step: 1, min: 0, when: 'emission.mode=stream',
         title: '曲线模式下这是**基准速率**：实际速率 = 它 × 曲线倍率',
+        gold: true,
         extra: countModeArrow()
       }) +
       /* 数量曲线（持续 + 爆发都可用）：描述「发射窗口内每个时刻发多少」 */
@@ -23607,7 +23622,7 @@ window.addEventListener('unhandledrejection', function (event) {
          切到「持续」并补上首尾循环（规则见 enforceEmissionRules）——
          这两段衔接动画本来就只能挂在循环上，而循环只能挂在持续发射上。
          与其让用户去找前置条件，不如让点击本身就把条件补齐。 */
-      fCheck('首尾循环', 'emission.seamless') +
+      fCheck('首尾循环', 'emission.seamless', null, null, { gold: true }) +
       fCheck('生成衔接动画', 'emission.intro', 'emission.mode=stream;emission.seamless=true') +
       fCheck('生成结束衔接动画', 'emission.outro', 'emission.mode=stream;emission.seamless=true');
 
@@ -31481,7 +31496,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.76',
+    version: '2.77',
     enter: enter,
     leave: leave,
     getState: function () {
