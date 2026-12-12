@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.73</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.74</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.73</span>
+          <span class="version">v2.74</span>
         </div>
       </div>
     </aside>
@@ -13443,6 +13443,15 @@ window.addEventListener('unhandledrejection', function (event) {
   function followActive(mods) {
     var f = mods && mods.follow;
     if (!f || !f.enabled) return null;
+    /* ★ 吸附模式下一律不跟随（2026-12-12 按用户要求）。
+       放在这里是因为 `followActive` 是**所有**跟随判断的唯一入口
+       （发射位置、导出、时间轴长度、画布 gizmo 全都走它），
+       在这一处拦掉就不必去改上面那一堆调用点 —— 少一处漏一处就是静默失效。
+       判断直接用「有没有任一力场是吸附」，和 updateParticles 里的 absorbMode 同一口径。 */
+    if (mods && mods.forcesOn && Array.isArray(mods.forces) &&
+        mods.forces.some(function (q) { return q && String(q.mode || 'attract') === 'absorb'; })) {
+      return null;
+    }
     var track = resolveTrack(f.trackId);
     if (!track || !track.nodes || track.nodes.length < 2) return null;
     return track;
@@ -14063,11 +14072,15 @@ window.addEventListener('unhandledrejection', function (event) {
                             'global'（统一时间，从动画第 0 帧算）
             absorbPath      路径形状：'straight'（两点连线，线性插值）/
                             'curve'（带弧度的二次贝塞尔）*/
-      absorbRadius: 20,
+      absorbRadius: 0,
       absorbDuration: 0.5,
-      absorbDelay: 0.1,
+      absorbDelay: 0,
       absorbDelayMode: 'particle',
-      absorbPath: 'curve'
+      absorbPath: 'curve',
+      /* 曲线弧度（2026-12-12 按用户要求「弧度我能控制吗，在界面中增加 UI」）。
+         含义见 updateParticles 里 CURVE_BULGE 处：控制点沿连线法线偏移的比例。
+         0.5 = 默认观感。 */
+      absorbBulge: 0.5
     };
   }
 
@@ -15753,13 +15766,32 @@ window.addEventListener('unhandledrejection', function (event) {
       forceList = Array.isArray(m.forces) ? m.forces
         : (m.force && typeof m.force === 'object' ? [m.force] : []);
     }
+    /* ★ 吸附模式会**独占**整颗粒子（2026-12-12 按用户要求改）。
+       用户原话：「当力场模式切换到吸附，（重力，风，阻力，噪波，漩涡，拖尾，碰撞，
+       发射器跟随）改为不可选区状态，不再生效」。
+       —— 之前用户要的是「其它力生效」，实测之后改主意了：
+       吸附是**时间插值**（位置直接写），别的力一叠加就把「必然到位」破坏掉，
+       观感也乱。所以这里统一关掉其它影响器：UI 那边同步置灰（见 offWhen 的
+       `<SEL>` 条件），模拟这边就是下面这几个 `*On` 全部为 false。
+       ⚠️ 用 `some` 而不是「只看选中那个」：只要有一个力场是吸附，整颗系统就按吸附走。
+          否则「选中力场 1 是吸力、力场 2 是吸附」时两个开关会打架。
+       ⚠️ 力场模块本身仍要走下面的力场循环 —— 其它力场（吸力/斥力）在吸附模式下
+          也不再生效（同一条理由：会破坏「必然到位」）。 */
+    var absorbMode = forceList.some(function (q) {
+      return q && String(q.mode || 'attract') === 'absorb';
+    });
+    /* 吸附模式下统一关掉的几个模块（同一个理由，见上）。集中成三个布尔量，
+       免得下面每一处判断都拖一串 `&& !absorbMode` —— 那种写法漏一处就静默失效。 */
+    var noiseOn = !!(m.noise && m.noise.enabled) && !absorbMode;
+    var swirlOn = !!(m.swirl && m.swirl.enabled) && !absorbMode;
+    var collidersOn = !!(s.modifiers && s.modifiers.collidersOn) && !absorbMode;
     /* 漩涡（2026-12-08 独立模块）：关着时下面整段跳过，零开销。 */
     var mSwirl = m.swirl || {};
     /* 拖尾（2026-12-08）：开启时每帧给粒子记一个历史点 —— 拖尾是回溯这些点画出来的。
        放在 modifiers 里（和重力/风/力场同一组），UI 也在影响器那一块。 */
     var mTrail = m.trail || {};
-    var trailOn = !!mTrail.enabled;
-    var gravOn = !!mGrav.enabled;
+    var trailOn = !!mTrail.enabled && !absorbMode;
+    var gravOn = !!mGrav.enabled && !absorbMode;
     var ga = rad(Number(mGrav.angle) || 0);
     var gcos = Math.cos(ga);
     var gsin = Math.sin(ga);
@@ -15771,10 +15803,10 @@ window.addEventListener('unhandledrejection', function (event) {
        以防有人拿一份老模型的深拷贝直接塞进来。 */
     var mDrag = m.drag || {};
     var mWind = m.wind || {};
-    var dragOn = !!mDrag.enabled;
+    var dragOn = !!mDrag.enabled && !absorbMode;
     /* 指数衰减系数每帧只算一次：e^(-k·dt) 只跟 dt 和 k 有关，粒子之间没有差别 */
     var dragF = dragOn ? Math.exp(-Math.max(0, Number(mDrag.strength) || 0) * dt) : 1;
-    var windOn = !!mWind.enabled;
+    var windOn = !!mWind.enabled && !absorbMode;
     var wa = rad(Number(mWind.angle) || 0);
     var wcos = Math.cos(wa);
     var wsin = Math.sin(wa);
@@ -15813,7 +15845,7 @@ window.addEventListener('unhandledrejection', function (event) {
         ay += wsin * ws;
       }
 
-      if (mNoise.enabled) {
+      if (noiseOn) {
         var ns = Math.max(1, Number(mNoise.scale) || 100);
         var nsp = Number(mNoise.speed) || 1;        /* 噪波强度（2026-11-14 第五十二轮）：固定 / 随机两种模式，
            和重力、风一致。随机权重沿用 p.gravRand，不额外抽随机数、
@@ -15851,7 +15883,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 力场挂在噪波模块里（UI 就在噪波下面），所以和噪波一起开关 ——
          关掉噪波时这一块整体隐藏，力场也不该继续施力，否则「看不见的力」
          会让人找不到原因。 */
-      if (mNoise.enabled && mNoise.fieldOn && mNoise.fieldUrl) {
+      if (noiseOn && mNoise.fieldOn && mNoise.fieldUrl) {
         var fld = grayFieldFor(mNoise.fieldUrl);
         if (fld) {
           var fs = Number(mNoise.fieldScale);
@@ -15961,7 +15993,7 @@ window.addEventListener('unhandledrejection', function (event) {
             /* 已经到达过：勾了「中心即死亡」的粒子在上面就 splice 掉了，
                走到这里说明没勾 → 钉在吸附点不动。 */
             var atx = fx, aty = fy;
-            if (mSwirl && mSwirl.enabled) {
+            if (swirlOn) {
               p.swOx = (Number(p.swOx) || 0) + (atx - p.x);
               p.swOy = (Number(p.swOy) || 0) + (aty - p.y);
             } else {
@@ -16028,7 +16060,11 @@ window.addEventListener('unhandledrejection', function (event) {
             var span = Math.sqrt(dxs * dxs + dys * dys);
             var midx = (aState.x0 + fx) / 2, midy = (aState.y0 + fy) / 2;
             /* 法线 = 连线方向逆时针转 90°，乘本颗粒子的 side（±1）决定朝哪侧鼓 */
-            var CURVE_BULGE = 0.5;
+            /* 弧度系数（2026-12-12 按用户要求做成可调 UI「弧度」）。
+               0 = 控制点落在连线上（退化成正对，等于直线）；0.5 = 默认；
+               越大越往外鼓。范围在 UI 上限制 0~2，这里再兜一次底。 */
+            var CURVE_BULGE = Number(mForce.absorbBulge);
+            if (!isFinite(CURVE_BULGE) || CURVE_BULGE < 0) CURVE_BULGE = 0.5;
             var side = (aState.side === -1) ? -1 : 1;
             var nrmx = 0, nrmy = 0;
             if (span > 1e-6) { nrmx = -dys / span; nrmy = dxs / span; }
@@ -16039,7 +16075,7 @@ window.addEventListener('unhandledrejection', function (event) {
             ny2 = iu * iu * aState.y0 + 2 * iu * u * cyp + u * u * fy;
           }
           /* 写入位置：漩涡开启时走偏移通道（位置由极坐标接管） */
-          if (mSwirl && mSwirl.enabled) {
+          if (swirlOn) {
             p.swOx = (Number(p.swOx) || 0) + (nx2 - p.x);
             p.swOy = (Number(p.swOy) || 0) + (ny2 - p.y);
           } else {
@@ -16213,7 +16249,7 @@ window.addEventListener('unhandledrejection', function (event) {
            **漩涡开启时不能直接写 p.x**（2026-12-08）：它的位置由极坐标决定、
            每帧都会被覆盖，直接写就白写了（实测「漩涡 + 力场吸引」半径仍恒为 200）。
            所以改累进 swOx/swOy，让它和重力 / 风 / 噪波一样叠在极坐标位置上。 */
-        if (mSwirl && mSwirl.enabled) {
+        if (swirlOn) {
           p.swOx = (Number(p.swOx) || 0) + fddx;
           p.swOy = (Number(p.swOy) || 0) + fddy;
         } else {
@@ -16245,7 +16281,7 @@ window.addEventListener('unhandledrejection', function (event) {
          ⚠️ 半径这一项 2026-12-08 按用户要求删掉：漩涡恒为**无限范围**。
          所以「线性」衰减已经没有半径可依 —— 统一按「恒定」处理（下面的 swMag = 1），
          只剩「反比」（1/d）还有意义：离中心越远转得越慢。 */
-      if (mSwirl && mSwirl.enabled) {
+      if (swirlOn) {
         var swx = Number(mSwirl.x) || 0;
         var swy = Number(mSwirl.y) || 0;
         /* 每颗粒子的极坐标：第一次进来时按「相对中心的当前位置」初始化 */
@@ -16422,7 +16458,7 @@ window.addEventListener('unhandledrejection', function (event) {
          坐标：碰撞体是**世界坐标**（场景里摆的），粒子是系统局部坐标，
          所以先转成世界坐标做判定，修正完再转回局部。
          `p.prevWX/prevWY` 供「开放路径」的射线穿越检测用（参考站也留了这一对）。 */
-      if (colliders.length && s.modifiers && s.modifiers.collidersOn) {
+      if (colliders.length && collidersOn) {
         var wpos = worldFromLocal(s, p.x, p.y, time);
         var wvx = p.vx, wvy = p.vy;
         var sref = Math.sqrt((Number(p.isx) || 0) * (Number(p.isx) || 0)
@@ -20616,6 +20652,16 @@ window.addEventListener('unhandledrejection', function (event) {
     return '<div class="pt-field pt-val-field' + (opts.half ? ' pt-half-field' : '') + '"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
       '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + label + '</span>' +
       '<span class="pt-inline"><input class="pt-num" type="number"' + attrs + '></span>' +
+      /* opts.reset（2026-12-12 按用户要求加）：行尾一颗复位按钮，点了把这一项
+         写回 `opts.reset` 给的值。用法和「位置」那颗 `data-force-reset` 同构，
+         但这里是**通用**的 —— 属性上直接带着要写回的值，点击处理只用一处
+         通用分支（见 onFieldInput 里的 [data-num-reset]），不必每加一排写一段。
+         ⚠️ 按钮要带 `data-reset-path` 指回路径，处理时才知道写哪个字段。 */
+      (opts.reset != null
+        ? '<button class="pt-pos-reset" type="button" data-num-reset="' + path +
+          '" data-reset-to="' + opts.reset + '" aria-label="' + (opts.ariaName || label) +
+          ' 重置为 ' + opts.reset + '"></button>'
+        : '') +
       (opts.extra || '') +
       '</div>';
   }
@@ -20793,7 +20839,7 @@ window.addEventListener('unhandledrejection', function (event) {
   function fTrailBlock() {
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
     var W = 'modifiers.trail.enabled=true';
-    return fCheck('拖尾', 'modifiers.trail.enabled', null, null, { head: true }) +
+    return fCheck('拖尾', 'modifiers.trail.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       /* 拖尾贴图整组放在**最上面**（2026-12-08 按用户要求）：
          它是「这条带子用什么图」的素材设定，比长度/宽度更靠前也更常调。
          ⚠️ 2026-12-11 按用户要求**删掉「拖尾贴图」那个开关**，默认始终打开
@@ -20804,8 +20850,8 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 关闭粒子渲染：勾上只画拖尾、不画粒子本体，用来单独看拖尾形状（只管预览）。
          不导出粒子：勾上导出的 Spine 里不再生成粒子槽位和贴图附件（只管导出）。
          两个开关互相独立，都放在「贴图旋转」下面（2026-12-08 按用户要求）。 */
-      fCheck('关闭粒子渲染', 'modifiers.trail.hideParticle', W) +
-      fCheck('不导出粒子', 'modifiers.trail.noExportParticle', W) +
+      fCheck('关闭粒子渲染', 'modifiers.trail.hideParticle', W, null, { gold: true }) +
+      fCheck('不导出粒子', 'modifiers.trail.noExportParticle', W, null, { gold: true }) +
       /* 形状曲线挪到「长度」**上面**（2026-12-08 按用户要求）：
          它控制「同一时刻带子从头到尾怎么变」，和长度/宽度是一组形状参数，
          摆在长度前面读起来更顺。 */
@@ -23585,7 +23631,7 @@ window.addEventListener('unhandledrejection', function (event) {
          留着可点只会让人以为它还在起作用。offWhen 存的是「什么时候能用」，
          这里写成「漩涡没开」—— 开了就整行 pt-off + 控件 disabled。
          值照常显示，方便关掉漩涡之后恢复原样。 */
-      fModeRow('速度', 'base.speedMode', 'base.speedMin', 'base.speedMax', { step: 1, offWhen: 'modifiers.swirl.enabled!=true' }) +
+      fModeRow('速度', 'base.speedMode', 'base.speedMin', 'base.speedMax', { step: 1, offWhen: 'modifiers.swirl.enabled!=true;modifiers.forcesOn!=true,modifiers.swirl.enabled!=true;modifiers.forces.<SEL>.mode!=absorb' }) +
       fModeRow('生命', 'base.lifeMode', 'base.lifeMin', 'base.lifeMax', { step: 0.1, min: 0.02, max: TIMELINE_MAX }) +
       /* 「大小」固定 / 随机各有各的默认值（1 / 0.5~1），固定值走单独的
          base.scale 字段，所以这里要把 fixedPath 指过去。
@@ -23647,7 +23693,7 @@ window.addEventListener('unhandledrejection', function (event) {
        两边都短，而且这一组默认收着，平时根本不占地方。
        顺序沿用原来的重力 → 风 → 阻力 → 噪波。 */
     var influence =
-      fCheck('重力', 'modifiers.gravity.enabled', null, null, { head: true }) +
+      fCheck('重力', 'modifiers.gravity.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       /* 重力强度和速度 / 生命 / 大小一样用「一个输入框 + ▾ 切固定随机」的形式，
          不再单独占一行模式选择。
          2026-11-05 用户要求把影响器里的标签统一缩短：「重力强度 / 风力 /
@@ -23660,7 +23706,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 风 / 阻力（2026-11-03 第二十四轮）：和重力并排摆，都是逐帧加在粒子上的力。
          风用和重力强度同一套「值 + ▾ 切固定随机」，阻力只有一个衰减系数，
          单值行就够（每颗粒子各用各的阻力，看不出区别，只是多一堆参数）。 */
-      fCheck('风', 'modifiers.wind.enabled', null, null, { head: true }) +
+      fCheck('风', 'modifiers.wind.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       fModeRow('强度', 'modifiers.wind.strengthMode', 'modifiers.wind.strengthMin', 'modifiers.wind.strengthMax', { step: 10, fixedPath: 'modifiers.wind.strength', when: 'modifiers.wind.enabled=true', ariaName: '风力' }) +
       /* 风向（2026-12-11 按用户要求）：改成「切换按钮 + 滑杆」——
          按钮按 0 → 90 → 180 → 270 → 0 循环，滑杆可填 0~360 任意角度。 */
@@ -23668,9 +23714,9 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 阻力和「基础属性 → 生命周期内速度」互斥（2026-11-05 用户要求），
          这里也配一条反向的置灰：速度曲线开着时，阻力这一行同样点不动。
          自动关掉另一半的逻辑在 enforceEmissionRules 里。 */
-      fCheck('阻力', 'modifiers.drag.enabled', null, 'life.speed.on=false', { head: true }) +
+      fCheck('阻力', 'modifiers.drag.enabled', null, 'life.speed.on=false;modifiers.forcesOn!=true,life.speed.on=false;modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       fSliderNum('强度', 'modifiers.drag.strength', { min: 0, max: 10, step: 0.1, when: 'modifiers.drag.enabled=true', ariaName: '阻力强度' }) +
-      fCheck('噪波', 'modifiers.noise.enabled', null, null, { head: true }) +
+      fCheck('噪波', 'modifiers.noise.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       /* 噪波强度（2026-11-14 第五十二轮，用户要求「噪波强度支持随机」）：
          改成和重力 / 风同一套「值 + ▾ 切固定随机」。 */
       fModeRow('强度', 'modifiers.noise.strengthMode', 'modifiers.noise.strengthMin', 'modifiers.noise.strengthMax', { step: 5, fixedPath: 'modifiers.noise.strength', when: 'modifiers.noise.enabled=true', ariaName: '噪波强度' }) +
@@ -23738,7 +23784,7 @@ window.addEventListener('unhandledrejection', function (event) {
       }) +
       fCycle('模式', 'modifiers.forces.<SEL>.mode',
         [['attract', '吸力'], ['repel', '斥力'], ['absorb', '吸附']],
-        'modifiers.forcesOn=true', true) +
+        'modifiers.forcesOn=true', true, null, true) +
       /* 「方向可视化 / 箭头间距」已于 2026-12-10 按用户要求**删除**（用户给的图 2 就是那两行）。
          画布上的受力箭头一起不再画（见 drawForceGizmo 里那句已去掉的 drawFieldArrows 调用），
          `showArrows` / `arrowDensity` 字段只为读老工程保留，不再生效。 */
@@ -23749,15 +23795,22 @@ window.addEventListener('unhandledrejection', function (event) {
       (function () {
         var A = 'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=absorb';
         return fNum('吸附半径', 'modifiers.forces.<SEL>.absorbRadius',
-            { step: 5, min: 0, when: A, ariaName: '吸附半径' }) +
+            { step: 5, min: 0, when: A, ariaName: '吸附半径', reset: 0 }) +
           fNum('吸附时长', 'modifiers.forces.<SEL>.absorbDuration',
-            { step: 0.1, min: 0, when: A, ariaName: '吸附时长（秒）' }) +
+            { step: 0.1, min: 0, when: A, ariaName: '吸附时长（秒）', reset: 0.5, gold: true }) +
           fNum('延迟时间', 'modifiers.forces.<SEL>.absorbDelay',
-            { step: 0.1, min: 0, when: A, ariaName: '吸附延迟（秒）' }) +
+            { step: 0.1, min: 0, when: A, ariaName: '吸附延迟（秒）', reset: 0 }) +
           fCycle('延迟方式', 'modifiers.forces.<SEL>.absorbDelayMode',
             [['particle', '单粒子生命'], ['global', '统一时间']], A, true) +
           fCycle('吸附方式', 'modifiers.forces.<SEL>.absorbPath',
-            [['straight', '直线'], ['curve', '曲线']], A, true);
+            [['straight', '直线'], ['curve', '曲线']], A, true) +
+          /* 弧度（2026-12-12 按用户要求「弧度我能控制吗，在界面中增加 UI」）。
+             只在「吸附方式 = 曲线」时显示 —— 直线没有弧度可言。
+             范围 0~2：0 = 退化成正对连线（等于直线）、0.5 = 默认、1 = 鼓得很夸张。
+             模型字段 absorbBulge 由模拟端读，见 updateParticles 里 CURVE_BULGE 处。 */
+          fNum('弧度', 'modifiers.forces.<SEL>.absorbBulge',
+            { step: 0.05, min: 0, max: 2, when: A + ',modifiers.forces.<SEL>.absorbPath=curve',
+              ariaName: '吸附曲线弧度', reset: 0.5 });
       })() +
       /* 「影响半径」按用户要求改叫「半径」，默认 **0**（= 无限范围，全局力场）。
          参考站那边也是 radius=0 表示无限。
@@ -23775,12 +23828,12 @@ window.addEventListener('unhandledrejection', function (event) {
          **吸附模式下也显示同一个开关**：勾上 = 到达即消失（对齐参考站2），
          不勾 = 到达后停在吸附点。 */
       fCheck('中心即死亡', 'modifiers.forces.<SEL>.dieAtCenter',
-        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract|absorb') +
+        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract|absorb', null, { gold: true }) +
       /* 漩涡（2026-12-08 按用户要求拆成**独立影响器**，不再挤在力场的「模式」里）：
          绕一个中心旋转位移，两种模式 —— 原地旋转 / 一边扩散一边旋转。
          参数和力场那组同构（强度 / 半径 / 衰减 / X / Y / 方向可视化），
          另外多两项：旋转方向、扩散速度（仅扩散模式）。 */
-      fCheck('漩涡', 'modifiers.swirl.enabled', null, null, { head: true }) +
+      fCheck('漩涡', 'modifiers.swirl.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       /* 漩涡中心 X / Y（2026-12-10 按用户要求）：
          · 位置在「漩涡模式」**上面**（中心是「在哪儿旋」的前置条件）；
          · 布局也改成「X Y 并排 + 一颗 ↺」，和力场 / 对象属性位置完全同款；
@@ -23827,7 +23880,7 @@ window.addEventListener('unhandledrejection', function (event) {
          勾上就改成触到中心立刻消失。只对「运动 + 负的扩散速度」有意义，
          所以放在「运动」模式下显示。 */
       fCheck('中心即死亡', 'modifiers.swirl.dieAtCenter',
-        'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread') +
+        'modifiers.swirl.enabled=true;modifiers.swirl.mode=spread', null, { gold: true }) +
       /* 漩涡的「方向可视化」2026-12-08 按用户要求删掉（连同下面的「箭头间距」）——
          那一套留在**力场**那边继续用，漩涡这边只保留中心标记。 */
       /* 拖尾（2026-12-08 按用户要求新增，照参考站实现）：
@@ -23842,14 +23895,14 @@ window.addEventListener('unhandledrejection', function (event) {
            关掉时下面的碰撞体选择 / 属性整块隐藏，和「力场」同一套做法；
          · 碰撞体本身是场景级对象（不属于某个系统），所以具体参数在下面的子面板里，
            由 renderColliderPanel() 单独渲染到 #pt-collider-fields。 */
-      fCheck('碰撞', 'modifiers.collidersOn', null, null, { head: true }) +
+      fCheck('碰撞', 'modifiers.collidersOn', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       '<div class="pt-collider-block" data-when="modifiers.collidersOn=true">' +
         '<div class="pt-fields" id="pt-collider-fields"></div>' +
       '</div>' +
       /* 发射器跟随（2026-12-05 用户要求「在影响器内加入一个新模块」，按参考图）：
          让发射器沿轨道移动。排在最后 —— 它不是「逐帧加在粒子上的力」，
          而是「粒子从哪儿生出来」，和上面四个不是一类，再接一段分隔标题。 */
-      fCheck('发射器跟随', 'modifiers.follow.enabled', null, null, { head: true }) +
+      fCheck('发射器跟随', 'modifiers.follow.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       fSeg('跟随模式', 'modifiers.follow.mode', [['track', '跟随轨道']], 'modifiers.follow.enabled=true') +
       fTrackSelect('跟随轨道', 'modifiers.follow.trackId', 'modifiers.follow.enabled=true') +
       /* 轨道的「新建 / 改名 / 删除 / 绘制」不在这里 —— 2026-12-05 按用户要求
@@ -24434,7 +24487,12 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 条件不满足时不禁用隐藏行，而是整行变灰、控件点不动 —— 用户能看到
        这些功能存在、只是现在还不能用，比直接消失更好懂。 */
     Array.prototype.forEach.call(dom.right.querySelectorAll('[data-off-when]'), function (el) {
-      var cond = el.getAttribute('data-off-when');
+      /* ⚠️ 2026-12-12：条件里的 `<SEL>` 要在这里**当场替换成当前选中的力场下标**。
+         为什么不在拼 HTML 时替换：`<SEL>` 的全局替换只作用于「影响器」那一块
+         （见 buildPanels 里的 influence.replace），而「基础属性」是另一块字符串，
+         它里面的 `<SEL>` 不会被换掉 —— 于是那条置灰条件永远读不到路径、恒为「能用」。
+         放在求值处替换，两块（以及以后任何一块）都自动正确。 */
+      var cond = String(el.getAttribute('data-off-when')).replace(/<SEL>/g, String(forceSelIdx(s)));
       /* 条件语法（2026-11-02 第十七轮扩的，为「发射方向」那条规则）：
            `;` 分开是 AND，`,` 分开是 OR；单个条件写 `路径=值` 或 `路径!=值`，
            值里再用 `|` 分开表示多选（命中任意一个即可）。
@@ -25354,11 +25412,12 @@ window.addEventListener('unhandledrejection', function (event) {
         if (q.snapToCenter === true && String(q.mode || 'attract') !== 'absorb') {
           q.mode = 'absorb';
         }
-        if (q.absorbRadius === undefined) q.absorbRadius = 20;
+        if (q.absorbRadius === undefined) q.absorbRadius = 0;
         if (q.absorbDuration === undefined) q.absorbDuration = 0.5;
-        if (q.absorbDelay === undefined) q.absorbDelay = 0.1;
+        if (q.absorbDelay === undefined) q.absorbDelay = 0;
         if (q.absorbDelayMode === undefined) q.absorbDelayMode = 'particle';
         if (q.absorbPath === undefined) q.absorbPath = 'curve';
+        if (q.absorbBulge === undefined) q.absorbBulge = 0.5;
         /* 老字段清掉，不再参与运行 */
         delete q.snapToCenter;
       });
@@ -30434,6 +30493,25 @@ window.addEventListener('unhandledrejection', function (event) {
         onPosReset();
         return;
       }
+      /* 通用「重置为默认值」按钮（2026-12-12 按用户要求，用于吸附的
+         吸附半径 / 吸附时长 / 延迟时间 / 弧度）。
+         属性上自带路径 (`data-num-reset`) 和目标值 (`data-reset-to`)，
+         所以这一处处理就够 —— 以后任何行要加复位按钮都走这里，不必再写一段。
+         ⚠️ 走 onFieldInput 同一条「写模型」的路子（而不是直接改对象），
+            这样联动、重算、撤销点都会照常触发。 */
+      var nres = event.target.closest('[data-num-reset]');
+      if (nres) {
+        var nPath = nres.getAttribute('data-num-reset');
+        var nTo = Number(nres.getAttribute('data-reset-to'));
+        if (nPath && isFinite(nTo)) {
+          pathSet(sys(), nPath, nTo);
+          syncPath(nPath);
+          scheduleResim();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        }
+        return;
+      }
       /* 力场中心的 X / Y 归零（2026-12-07 按用户要求加的两颗 ↺）：
          只清被点的那一轴，另一轴不动。
          （2026-12-10 多力场后只作用于**当前选中的那个力场**。） */
@@ -31379,7 +31457,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.73',
+    version: '2.74',
     enter: enter,
     leave: leave,
     getState: function () {
