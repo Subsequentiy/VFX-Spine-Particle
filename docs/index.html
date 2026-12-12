@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.65</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.66</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.65</span>
+          <span class="version">v2.66</span>
         </div>
       </div>
     </aside>
@@ -14347,22 +14347,22 @@ window.addEventListener('unhandledrejection', function (event) {
           spreadSpeedMin: 120,
           spreadSpeedMax: 240,
           /* 生命周期内旋转速度 / 生命周期内方向速度（2026-12-12 按用户要求加）。
-             两者都是**双曲线**（上下两条围成一条带子，每颗粒子出生时在带子里
-             抽一个固定位置，见 lifeSpin 的同一套做法），自变量 = 生命进度 0~1。
-             ⚠️ 2026-12-12 按用户要求改语义：旋转速度曲线是**倍率**，
-                范围 0~1，**1 = 等于「旋转速度」那个值**（默认恒 1 = 打开后
-                行为和固定旋转速度一样，再往上/下拖即可调节）。
-                方向速度曲线同理改成倍率 −1~1（−1 = 反向，即往内吸），
-                这样两条曲线的语义一致、也仍然能表达内吸。
-             默认曲线都贴 0 —— 打开开关立刻看到「不转 / 不扩」，用户自己往上拉。
-             `on: false` 时完全走原来的固定 / 随机逻辑，老工程行为一个字不变。 */
+             ⚠️ 2026-12-12 用户澄清：
+               · **旋转速度只该有一条曲线**（「我没让你给旋转速度的曲线加两条带子」）
+                 → `spinCurve` 是**单曲线**，纵轴 0~1 倍率、1 = 等于旋转速度；
+               · **方向速度要两条带子**（「我让你给方向速度加两条带子」）
+                 → `spreadSpeedCurve` 是**双曲线**，纵轴 −1~1 倍率
+                    （正 = 向外扩，负 = 向内吸）。
+               方向速度的上下两条默认**故意分开**（上 1 / 下 0），
+               照「生命周期内旋转」默认 +180/−180 的先例 ——
+               两条重合的话在画布上看着像只有一条（用户报过「只有一条带子」）。 */
           spinCurve: {
             on: false, min: 0, max: 1, interp: 'linear',
-            curve: [[0, 1], [1, 1]], curve2: [[0, 1], [1, 1]]
+            curve: [[0, 1], [1, 1]]
           },
           spreadSpeedCurve: {
             on: false, min: -1, max: 1, interp: 'linear',
-            curve: [[0, 1], [1, 1]], curve2: [[0, 1], [1, 1]]
+            curve: [[0, 1], [1, 1]], curve2: [[0, 0], [1, 0]]
           },
           x: 0,
           y: 0,
@@ -16007,15 +16007,15 @@ window.addEventListener('unhandledrejection', function (event) {
              随机模式每颗粒子一个系数，沿用 p.gravRand，**不额外抽随机数** ——
              和重力 / 风 / 噪波同一套做法，首尾循环预热与重放才逐帧一致。 */
           var swSpeed;
-          /* 生命周期内旋转速度（2026-12-12）：开着就**取它的倍率乘上旋转速度**。
-             曲线纵轴是倍率 0~1（1 = 等于「旋转速度」那个值），双曲线围成带子、
-             每颗粒子按出生时抽的 `p.spinRand` 在带子里取一个固定位置
-             （和「生命周期内旋转」同一套做法，用同一颗随机数，
-              不额外抽数、不扰动随机序列）。 */
+          /* 生命周期内旋转速度（2026-12-12）：**单曲线 + 倍率**。
+             曲线只有一条（用户澄清：「我没让你给旋转速度的曲线加两条带子」），
+             纵轴 0~1，实际转速 = 旋转速度 × 曲线值（1 = 等于旋转速度）。
+             单曲线直接按生命进度取值，没有「每颗粒子在带子里随机取」那一层 ——
+             所以同批粒子转速一致，只是随时间变。 */
           var swSpinCurve = mSwirl.spinCurve;
           if (swSpinCurve && swSpinCurve.on) {
-            var swSpinMul = lifeSpin(spinCfg(swSpinCurve),
-              clamp(p.age / Math.max(1e-6, p.life), 0, 1), p.spinRand);
+            var swSpinMul = lifeCurveAt(swSpinCurve, 'curve',
+              clamp(p.age / Math.max(1e-6, p.life), 0, 1));
             swSpeed = Math.abs(Number(mSwirl.spinSpeed) || 0) * Math.max(0, swSpinMul);
           } else if (String(mSwirl.spinSpeedMode || 'fixed') === 'random') {
             var swSMin = Number(mSwirl.spinSpeedMin);
@@ -20869,7 +20869,13 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function syncInterpButtons() {
-    ['speed', 'scale', 'spin', 'opacity', 'follow', 'count'].forEach(syncInterp);
+    /* ⚠️ 2026-12-12：这份列表原来是**硬编码**的，漏了新加的通道 →
+       漩涡那两条曲线的「线性 / 贝塞尔」两个按钮**没有任何选中态**
+       （用户报「他俩的曲线线性和贝塞尔默认没有选中状态」）。
+       改成**从 DOM 里扫**所有 `[data-interp]`，以后再加通道就不会漏。 */
+    Array.prototype.forEach.call(dom.right.querySelectorAll('[data-interp]'), function (seg) {
+      syncInterp(seg.getAttribute('data-interp'));
+    });
   }
 
   /* 选中曲线上的点之后出现的一行：可以直接手填时间和数值。
@@ -20888,9 +20894,11 @@ window.addEventListener('unhandledrejection', function (event) {
      跟别的单条、按 0~1 归一化的曲线不是一回事，所以它自带一组专用预设
      （见 spinPresetTable），不跟其它通道共用那四个通用预设。 */
   function lifePresetOptions(key) {
-    /* 双曲线通道（旋转 / 漩涡的旋转速度 / 方向速度）用同一组「对转」预设 ——
-       它们都是「上下两条线围成带子」，通用那几种单曲线形状在这里没有意义。 */
-    if (key === 'spin' || key === 'swirlSpin' || key === 'swirlMove') {
+    /* 双曲线通道（旋转 / 漩涡的方向速度）用「对转」预设 ——
+       它们是「上下两条线围成带子」，通用那几种单曲线形状在这里没有意义。
+       ⚠️ 漩涡的**旋转速度**是单曲线（2026-12-12 澄清），所以它用下面那组
+         普通形状预设，不在这里。 */
+    if (key === 'spin' || key === 'swirlMove') {
       return '<option value="custom">自定义</option>' +
         '<option value="spinDecay">对转衰减</option>' +
         '<option value="spinMax">对转恒速</option>';
@@ -20987,16 +20995,24 @@ window.addEventListener('unhandledrejection', function (event) {
       var sw = sys().modifiers && sys().modifiers.swirl;
       if (!sw) return null;
       var swKey = (key === 'swirlSpin') ? 'spinCurve' : 'spreadSpeedCurve';
+      var isSpinCh = (key === 'swirlSpin');
       var cfg = sw[swKey];
       if (!cfg || typeof cfg !== 'object') {
-        cfg = sw[swKey] = {
-          on: false, min: (key === 'swirlSpin') ? 0 : -1,
-          max: 1, interp: 'linear',
-          curve: [[0, 1], [1, 1]], curve2: [[0, 1], [1, 1]]
-        };
+        cfg = sw[swKey] = isSpinCh
+          /* 旋转速度：**单曲线** */
+          ? { on: false, min: 0, max: 1, interp: 'linear', curve: [[0, 1], [1, 1]] }
+          /* 方向速度：**双曲线**，上下默认分开（上 1 / 下 0）*/
+          : { on: false, min: -1, max: 1, interp: 'linear',
+              curve: [[0, 1], [1, 1]], curve2: [[0, 0], [1, 0]] };
       }
       if (!Array.isArray(cfg.curve) || cfg.curve.length < 2) cfg.curve = [[0, 1], [1, 1]];
-      if (!Array.isArray(cfg.curve2) || cfg.curve2.length < 2) cfg.curve2 = [[0, 1], [1, 1]];
+      if (!isSpinCh) {
+        if (!Array.isArray(cfg.curve2) || cfg.curve2.length < 2) cfg.curve2 = [[0, 0], [1, 0]];
+      } else {
+        /* 旋转速度是单曲线：老工程里若存着 curve2 也不再用，直接清掉，
+           免得画布那边按双曲线去画一条不存在的线。 */
+        if (cfg.curve2) delete cfg.curve2;
+      }
       return cfg;
     }
     /* 数量曲线（2026-12-05）：同样是把 emission.countCurve 包装成曲线认识的形状 */
@@ -21081,7 +21097,10 @@ window.addEventListener('unhandledrejection', function (event) {
 
     var curves = [];
     var band = null;
-    if (key === 'spin') {
+    /* 双曲线的 key 用 curveFields 判断，不再硬编码只认 'spin'
+       （2026-12-12：漩涡的「方向速度」也是双曲线；而「旋转速度」是单曲线，
+        所以它走 else 分支、只画一条绿线）。 */
+    if (curveFields(key).length > 1) {
       /* 双曲线：先在上曲线和下曲线之间铺一层带色（同参考图里那条红带子），
          再把两条线各自描出来。带子用半透明填充，叠在网格上也能看清
          「哪一段转速范围宽、哪一段窄」。 */
@@ -21399,10 +21418,12 @@ window.addEventListener('unhandledrejection', function (event) {
      color 那一支。 */
   function curveFields(key) {
     /* 双曲线（上下两条围成一条带子，见 lifeSpin）：
-         spin                  生命周期内旋转
-         swirlSpin             生命周期内旋转速度（2026-12-12）
-         swirlMove             生命周期内方向速度（2026-12-12）*/
-    if (key === 'spin' || key === 'swirlSpin' || key === 'swirlMove') return ['curve', 'curve2'];
+         spin       生命周期内旋转          —— 上下两条，围出「转速有快有慢」
+         swirlMove  生命周期内方向速度      —— 上下两条（2026-12-12 按用户要求）
+       ⚠️ swirlSpin（生命周期内旋转速度）是**单曲线**（2026-12-12 用户澄清：
+          「我没让你给旋转速度的曲线加两条带子，我让你给方向速度加两条带子」）。
+          单曲线 = 一条线，语义是「倍率随时间变」，不带「每颗粒子随机取」那层。 */
+    if (key === 'spin' || key === 'swirlMove') return ['curve', 'curve2'];
     return ['curve'];
   }
 
@@ -21606,8 +21627,9 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     var found = 'custom';
     /* 双曲线通道先认自己那两条（两条曲线各自独立比对）：
-       spin = 生命周期内旋转；swirlSpin / swirlMove = 漩涡的两条（2026-12-12）。 */
-    if (key === 'spin' || key === 'swirlSpin' || key === 'swirlMove') {
+       spin = 生命周期内旋转；swirlMove = 漩涡的方向速度。
+       swirlSpin 是单曲线，走下面通用的单曲线比对。 */
+    if (key === 'spin' || key === 'swirlMove') {
       var st = spinPresetTable(bounds[0], span);
       Object.keys(st).forEach(function (name) {
         if (found !== 'custom') return;
@@ -21634,9 +21656,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var span = bounds[1] - bounds[0];
     /* 生命周期内旋转走自己那张表：两条曲线各自独立取，不再由一条镜像出另一条。
        两条线是分别写好的，所以也不需要 mirrorCurve。
-       ⚠️ 2026-12-12：漩涡那两条曲线（swirlSpin / swirlMove）也是双曲线，
-          共用同一张表和同一套处理。 */
-    if (key === 'spin' || key === 'swirlSpin' || key === 'swirlMove') {
+       ⚠️ 2026-12-12：漩涡的**方向速度**（swirlMove）也是双曲线，共用这张表；
+          而**旋转速度**（swirlSpin）是单曲线，走下面的通用单曲线分支。 */
+    if (key === 'spin' || key === 'swirlMove') {
       var spin = spinPresetTable(bounds[0], span)[preset];
       if (!spin) return;
       spinCfg(cfg);
@@ -30950,7 +30972,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.65',
+    version: '2.66',
     enter: enter,
     leave: leave,
     getState: function () {
