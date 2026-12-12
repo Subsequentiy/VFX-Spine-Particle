@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.72</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.73</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.72</span>
+          <span class="version">v2.73</span>
         </div>
       </div>
     </aside>
@@ -15023,8 +15023,53 @@ window.addEventListener('unhandledrejection', function (event) {
       history: p.history ? p.history.map(function (h) { return { x: h.x, y: h.y, age: h.age }; }) : null,
       trailLength: p.trailLength,
       trailWidth: p.trailWidth,
-      img: p.img, baseSize: p.baseSize, aw: p.aw, ah: p.ah, gid: p.gid
+      img: p.img, baseSize: p.baseSize, aw: p.aw, ah: p.ah, gid: p.gid,
+      /* 出生时刻（2026-12-12 加，力场「吸附」的「统一时间」延迟方式要用）。
+         不克隆的话，缓存恢复出来的粒子 bornAt 是 undefined，统一时间模式
+         会把它当成「出生在第 0 秒」，延迟起算点就和实时跑的不一致。 */
+      bornAt: p.bornAt,
+      /* ★ 吸附状态（2026-12-12 修「吸附 + 首尾循环接缝跳」）：
+         力场「吸附」把每颗粒子的进度记在 `aStart<fi>` 上（fi = 第几个力场），
+         里面有 fired / done / side / x0 / y0 / t0 / gLast 这些**必须连续**的量。
+         这个克隆函数是**白名单式**的，我加吸附模式时漏了这一项 ——
+         于是 loopCache 里缓存的副本**丢掉了吸附进度**：恢复出来粒子以为
+         自己还没开始吸，从「当前点」重新起算路径，前几圈接缝处状态一直在变
+         （实测：第 1、2 圈和第 0 帧不一致，到第 3 圈才收敛）。
+         这里用**按前缀扫描**而不是写死 aStart0/aStart1/…：
+         力场最多 3 个（MAX_FORCES），但写死容易和 MAX_FORCES 脱节；
+         扫描一遍 own 属性、只挑 aStart 开头的最稳。
+         ⚠️ 必须**深拷一层**：aStart 是对象，直接引用会让缓存和实时粒子
+            共用同一个对象，改一个就影响另一个（缓存就失效了）。 */
+      __absorb: (function () {
+        var out = null;
+        for (var k in p) {
+          if (!Object.prototype.hasOwnProperty.call(p, k)) continue;
+          if (k.indexOf('aStart') !== 0) continue;
+          var st = p[k];
+          if (!out) out = {};
+          out[k] = st ? {
+            fired: !!st.fired, done: !!st.done, side: st.side,
+            x0: st.x0, y0: st.y0, t0: st.t0, gLast: st.gLast
+          } : st;
+        }
+        return out;
+      }())
     };
+  }
+  /* 把 cloneParticle 里打包在 `__absorb` 下的吸附状态**摊回**到粒子自身
+     （键名 aStart<fi>）。单独一个函数是因为「克隆」和「还原」必须成对出现，
+     散在两处容易漏掉一处 —— 见 applyCachedParts / 缓存命中的那两支调用点。 */
+  function restoreAbsorbState(dst, src) {
+    var packed = src && src.__absorb;
+    if (!packed) return;
+    for (var k in packed) {
+      if (!Object.prototype.hasOwnProperty.call(packed, k)) continue;
+      var v = packed[k];
+      dst[k] = v ? {
+        fired: !!v.fired, done: !!v.done, side: v.side,
+        x0: v.x0, y0: v.y0, t0: v.t0, gLast: v.gLast
+      } : v;
+    }
   }
 
   /* 预热结果的缓存：首尾循环时第 0 帧的粒子状态只跟参数有关，
@@ -15127,7 +15172,14 @@ window.addEventListener('unhandledrejection', function (event) {
     var id = sys().id;
     var cached = loopCache[id];
     if (cached && cached.sig === sig) {
-      for (var q = 0; q < cached.parts.length; q++) sim.particles.push(cloneParticle(cached.parts[q]));
+      for (var q = 0; q < cached.parts.length; q++) {
+        var restored = cloneParticle(cached.parts[q]);
+        /* 把打包在 __absorb 里的吸附状态摊回粒子自身（键名 aStart<fi>）。
+           漏这一步 = 缓存恢复的粒子吸附进度归零，首尾循环接缝会跳
+           （2026-12-12 修，见 cloneParticle 里 __absorb 的说明）。 */
+        restoreAbsorbState(restored, cached.parts[q]);
+        sim.particles.push(restored);
+      }
       sim.started = false;
       return;
     }
@@ -15880,14 +15932,29 @@ window.addEventListener('unhandledrejection', function (event) {
           if (!aState) {
             aState = p[aKey] = { armed: false, done: false, fired: false };
           }
-          var delayBase = (aMode === 'global') ? 0 : 0;   /* age 本身就是从出生算的 */
-          var elapsed = (Number(p.age) || 0) - delayBase;
-          /* 统一时间模式：用全局 time 减去粒子出生时刻，得到「这一帧在动画里的进度」
-             （粒子可能是在第 5 秒出生的，那它也要等到全局第 5+0.1 秒才开始吸）。 */
+          /* ★ 延迟起算点（2026-12-12 修 bug：原来两种方式算的是同一个值）。
+             两种方式的语义差别：
+               particle「单粒子生命」：每颗粒子**各自从自己出生**那一刻算延迟 ——
+                  谁先出生谁先开始吸（错峰）。
+               global「统一时间」：所有粒子都在**同一个动画时刻**（第 absorbDelay 秒）
+                  一起开始吸 —— 不管它是第几秒出生的。
+             ⚠️ 我第一版写成 time - p.bornAt，而这个值**恒等于 p.age**，
+                于是「统一时间」完全退化成「单粒子生命」
+                （实测两种方式结果一模一样，每个采样点的「已开始吸附」数量都相同）。
+             现在按定义直接比**全局时间**：time >= absorbDelay。
+             ⚠️ 用全局时间还有一处要注意：时间轴会循环回绕（time 归零），
+                这时上一轮已经 fired 的粒子必须**复位**，否则它会带着上一轮的起点
+                和 t0 继续算，位置会跳到奇怪的地方。复位时把 done 也一起清掉。 */
           if (aMode === 'global') {
-            elapsed = (Number(time) || 0) - (Number(p.bornAt) || 0);
-            if (!isFinite(elapsed)) elapsed = 0;
+            var gNow = Number(time) || 0;
+            if (gNow < (Number(aState.gLast) || 0) - 1e-6) {
+              aState.fired = false;
+              aState.done = false;
+              aState.t0 = 0;
+            }
+            aState.gLast = gNow;
           }
+          var elapsed = (aMode === 'global') ? (Number(time) || 0) : (Number(p.age) || 0);
           var past = (elapsed >= aDly - 1e-9);
 
           if (aState.done) {
@@ -19762,9 +19829,11 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     var fModeG = String(mf.mode || 'attract');
     var repel = fModeG === 'repel';
-    /* 吸力青色、斥力橙色；悬停 / 拖拽时提亮成黄色，反馈「抓住了」。
+    var isAbsorb = (fModeG === 'absorb');
+    /* 吸力青色、斥力橙色；**吸附粉红**（按下用户要求，2026-12-12 加吸附模式时定的）；
+       悬停 / 拖拽时提亮成黄色，反馈「抓住了」。
        未选中的力场统一用灰调，和「可编辑的那个」区分开。 */
-    var modeCol = isSel ? (repel ? '#fb923c' : '#22d3ee') : '#7a8290';
+    var modeCol = isSel ? (isAbsorb ? '#f472b6' : (repel ? '#fb923c' : '#22d3ee')) : '#7a8290';
     /* 高亮/拖拽十字要跟着**当前指向的那个**力场，不是「选中的那个」——
        用户可能 hover / 拖的是没选中的另一个（没重叠时允许），
        以前一律高亮选中的那个，看起来像「点了 A 却亮了 B」。 */
@@ -19775,8 +19844,32 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
+    /* 吸附半径圈（2026-12-12 按用户要求「吸附半径增加范围显示」加）。
+       ⚠️ 这是**吸附模式专属**的一圈，和上面那个「力场影响半径」不是一回事：
+          · 力场半径（`radius`）= 物理力的作用范围，吸附模式下**不参与**（那一行也隐藏了）
+          · 吸附半径（`absorbRadius`）= 「进入这个圈就算到达」的判定圈，
+            参考站2 把它画成一个红圈（它的「到达红色范围即死亡」就是这个圈）
+       所以这里按 absorbRadius 画，而且**不管力场半径是不是无限都要画** ——
+       吸附模式的力场半径通常是 0（无限），若沿用上面那个 `if (!infinite)` 就永远不画。
+       样式：实线圈 + 极淡底色（和力场圈同一个做法，一眼能看出「范围」）。 */
+    if (isAbsorb) {
+      var aR = Number(mf.absorbRadius);
+      if (!isFinite(aR) || aR < 0) aR = 20;
+      if (aR > 0) {
+        ctx.strokeStyle = modeCol;
+        ctx.globalAlpha = .75;
+        ctx.lineWidth = 1.4 * dpr;
+        ctx.beginPath();
+        ctx.arc(sx, sy, aR * zoom, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = .10;
+        ctx.fillStyle = modeCol;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
     /* 影响半径圈 */
-    if (!infinite && radius > 0) {
+    if (!isAbsorb && !infinite && radius > 0) {
       ctx.strokeStyle = modeCol;
       ctx.globalAlpha = .55;
       ctx.lineWidth = 1.2 * dpr;
@@ -31286,7 +31379,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.72',
+    version: '2.73',
     enter: enter,
     leave: leave,
     getState: function () {
