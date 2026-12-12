@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.70</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.71</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.70</span>
+          <span class="version">v2.71</span>
         </div>
       </div>
     </aside>
@@ -15907,26 +15907,11 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 还没到延迟点：什么都不做（粒子按原来的方式飞，其它力照常生效） */
           if (!past) continue;
 
-          /* 延迟刚过 → 记录起点、起点时刻、以及「曲线」用的切线方向（一次性） */
+          /* 延迟刚过 → 记录起点与起点时刻（一次性） */
           if (!aState.fired) {
             aState.fired = true;
-            var sVx = (Number(p.fvx) || 0) + (Number(p.vx) || 0);
-            var sVy = (Number(p.fvy) || 0) + (Number(p.vy) || 0);
-            var sV = Math.sqrt(sVx * sVx + sVy * sVy);
             aState.x0 = p.x; aState.y0 = p.y;
             aState.t0 = (aMode === 'global') ? (Number(time) || 0) : (Number(p.age) || 0);
-            /* 曲线模式的切线：用粒子当时的运动方向；速度为 0 时退回「背离吸附点」方向，
-               这样它还是会画出一条弧，而不是退化成直线。 */
-            var tanx = sVx, tany = sVy;
-            if (!(sV > 1e-6)) {
-              tanx = p.x - fx; tany = p.y - fy;
-              var tl = Math.sqrt(tanx * tanx + tany * tany);
-              if (!(tl > 1e-6)) { tanx = 1; tany = 0; tl = 1; }
-              tanx /= tl; tany /= tl;
-            } else {
-              tanx /= sV; tany /= sV;
-            }
-            aState.tx = tanx; aState.ty = tany;
           }
 
           /* 进入吸附半径 = 到达 */
@@ -15949,14 +15934,24 @@ window.addEventListener('unhandledrejection', function (event) {
             ny2 = aState.y0 + (fy - aState.y0) * u;
           } else {
             /* 曲线：二次贝塞尔 —— 起点 P0、终点 P2、控制点 P1。
-               P1 沿「粒子当时的运动方向」外推一段（外推量 = 起终点距离的 0.5），
-               于是粒子先顺着原方向冲出去、再弧线拐向吸附点。
-               这就是用户确认的「直线 = 两点连线 / 曲线 = 带弧度的路径」。 */
+               ⚠️ 2026-12-12 改成**参考站2 的做法**：控制点不再沿「粒子当时的运动方向」
+                  外推，而是取**起终点连线的中点，沿其法线方向偏移**。
+                  依据：参考站2 的粒子状态里有个 `attractionCurveSide`（默认 1）——
+                  那是「曲线往哪一侧鼓」的开关，说明它的弧是**几何上固定朝一侧**的，
+                  和粒子原本往哪飞无关。
+                  实测录屏也印证：曲线模式下所有粒子沿**同一条弧**排开（形状一致），
+                  而不是各自沿自己的弧 —— 正是这里的差别。
+                  偏移量 = 连线长度的 0.5 倍（`CURVE_BULGE`）。 */
             var dxs = fx - aState.x0, dys = fy - aState.y0;
             var span = Math.sqrt(dxs * dxs + dys * dys);
-            var ctrl = Math.max(1, span * 0.5);
-            var cxp = aState.x0 + aState.tx * ctrl;
-            var cyp = aState.y0 + aState.ty * ctrl;
+            var midx = (aState.x0 + fx) / 2, midy = (aState.y0 + fy) / 2;
+            /* 法线 = 连线方向逆时针转 90°（乘 CURVE_SIDE 决定朝哪一侧鼓） */
+            var CURVE_BULGE = 0.5;
+            var CURVE_SIDE = 1;
+            var nrmx = 0, nrmy = 0;
+            if (span > 1e-6) { nrmx = -dys / span; nrmy = dxs / span; }
+            var cxp = midx + nrmx * span * CURVE_BULGE * CURVE_SIDE;
+            var cyp = midy + nrmy * span * CURVE_BULGE * CURVE_SIDE;
             var iu = 1 - u;
             nx2 = iu * iu * aState.x0 + 2 * iu * u * cxp + u * u * fx;
             ny2 = iu * iu * aState.y0 + 2 * iu * u * cyp + u * u * fy;
@@ -31256,7 +31251,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.70',
+    version: '2.71',
     enter: enter,
     leave: leave,
     getState: function () {
