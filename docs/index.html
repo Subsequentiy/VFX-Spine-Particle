@@ -604,22 +604,20 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; marg
   color: var(--warn, #f0b862); font-size: 10px; line-height: 1.5;
   padding: 0 0 2px 2px;
 }
-/* 角度行（2026-12-12）：在「滑杆 + 数字框」那一行（.pt-slider-row）的**右边**
-   多出第三列放那颗「90°」按钮 —— 也就是「输入框后面」。
-   第三列给 30px（别的行是 18px 的复位按钮，「90°」两个字塞不进 18px），
-   并从第二列里把这 12px 让出来，保证数字框右边缘和别行仍然对齐：
-   原式 `(100% - 82px - 12px - 18px - 5px)/2` → 把 18px 换成 30px。 */
-#pt-right .pt-field.pt-angle-row { grid-template-columns: minmax(0, 1fr) calc((100% - 82px - 12px - 30px - 5px) / 2) 30px; }
+/* 角度行（2026-12-12）：结构和「滑杆 + 数字框」那行一样（`.pt-slider-row`：
+   第一列 标签+滑杆，第二列 数字框），**第三列**放那颗倒三角按钮。
+   ⚠️ 第三列用 18px —— 和别的行（循环行的 ▾ / 复位按钮）**完全一样**，
+      这样数字框右边缘、箭头位置全都对齐；按钮本身直接复用 `.pt-cycle-arrow`
+      的样式（18×25、透明底、悬停微亮），外观和别的切换图标一模一样。 */
+#pt-right .pt-field.pt-angle-row { grid-template-columns: minmax(0, 1fr) calc((100% - 82px - 12px - 18px - 5px) / 2) 18px; }
 #pt-right .pt-field.pt-angle-row > .pt-num { grid-column: 2; }
-#pt-right .pt-angle-step {
-  grid-column: 3; justify-self: end;
-  width: 30px; height: 20px; padding: 0;
-  font-size: 10px; line-height: 1; cursor: pointer;
-  border-radius: 4px; border: 1px solid rgba(255,255,255,.18);
-  background: rgba(255,255,255,.07); color: inherit;
+#pt-right .pt-field.pt-angle-row > .pt-angle-step { grid-column: 3; justify-self: end; }
+/* 碰撞「轨道」选择行（2026-12-12 按用户要求）：去掉下拉框的原生小箭头，
+   让行尾那颗 ▾ 成为唯一的切换按钮 —— 和别的循环行外观一致。 */
+#pt-right .pt-field.pt-track-sel-row > .pt-inline > .pt-select {
+  appearance: none; -webkit-appearance: none; -moz-appearance: none;
+  padding-right: 4px; background-image: none;
 }
-#pt-right .pt-angle-step:hover { background: rgba(255,255,255,.14); }
-#pt-right .pt-angle-step:active { background: rgba(255,255,255,.22); }
 input[type="range"] {
   appearance: none;
   -webkit-appearance: none;
@@ -3158,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.64</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.65</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3286,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.64</span>
+          <span class="version">v2.65</span>
         </div>
       </div>
     </aside>
@@ -13846,7 +13844,14 @@ window.addEventListener('unhandledrejection', function (event) {
      `p` 用**世界坐标**（wx/wy）与速度（wvx/wvy）传进来，返回修正后的
      { wx, wy, wvx, wvy, vanished }；`s` 只用于标签匹配。
      形状判定与响应全部照参考站，一处不改。 */
-  function resolveCollisions(s, wx, wy, wvx, wvy, speedRef, p) {
+  /* `dt`（2026-12-12 补参数）：**开放路径**那一支要用它反推「上一帧位置」
+     （`p.prevWX` 还没有时用 `当前 − 速度×dt`）。
+     ⚠️ 这个参数原来漏了 —— 函数体里直接引用外层的 `dt`，而外层根本没有，
+     于是粒子**第一次**碰到开放路径时抛 `dt is not defined`、
+     「连续渲染失败、播放已停止」（用户图 1 报的就是这个）。
+     闭合形状不走那一支，所以以前一直没暴露。 */
+  function resolveCollisions(s, wx, wy, wvx, wvy, speedRef, p, dt) {
+    if (!(Number(dt) > 0)) dt = 1 / 120;      /* 兜底：极小帧长，猜错也只是反推位置略偏 */
     var collided = false, vanished = false;
     var list = (typeof colliders !== 'undefined' && colliders) ? colliders : [];
     for (var ci = 0; ci < list.length; ci++) {
@@ -14344,18 +14349,20 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 生命周期内旋转速度 / 生命周期内方向速度（2026-12-12 按用户要求加）。
              两者都是**双曲线**（上下两条围成一条带子，每颗粒子出生时在带子里
              抽一个固定位置，见 lifeSpin 的同一套做法），自变量 = 生命进度 0~1。
-               · 旋转速度曲线：这条开着时**取代**上面那个固定的 `spinSpeed`
-                 （和「生命周期内旋转」取代「旋转速度」是同一个设计）；
-               · 方向速度曲线：同理取代 `spreadSpeed`。
+             ⚠️ 2026-12-12 按用户要求改语义：旋转速度曲线是**倍率**，
+                范围 0~1，**1 = 等于「旋转速度」那个值**（默认恒 1 = 打开后
+                行为和固定旋转速度一样，再往上/下拖即可调节）。
+                方向速度曲线同理改成倍率 −1~1（−1 = 反向，即往内吸），
+                这样两条曲线的语义一致、也仍然能表达内吸。
              默认曲线都贴 0 —— 打开开关立刻看到「不转 / 不扩」，用户自己往上拉。
              `on: false` 时完全走原来的固定 / 随机逻辑，老工程行为一个字不变。 */
           spinCurve: {
-            on: false, min: 0, max: 600, interp: 'linear',
-            curve: [[0, 0], [1, 0]], curve2: [[0, 0], [1, 0]]
+            on: false, min: 0, max: 1, interp: 'linear',
+            curve: [[0, 1], [1, 1]], curve2: [[0, 1], [1, 1]]
           },
           spreadSpeedCurve: {
-            on: false, min: -400, max: 400, interp: 'linear',
-            curve: [[0, 0], [1, 0]], curve2: [[0, 0], [1, 0]]
+            on: false, min: -1, max: 1, interp: 'linear',
+            curve: [[0, 1], [1, 1]], curve2: [[0, 1], [1, 1]]
           },
           x: 0,
           y: 0,
@@ -16000,13 +16007,16 @@ window.addEventListener('unhandledrejection', function (event) {
              随机模式每颗粒子一个系数，沿用 p.gravRand，**不额外抽随机数** ——
              和重力 / 风 / 噪波同一套做法，首尾循环预热与重放才逐帧一致。 */
           var swSpeed;
-          /* 生命周期内旋转速度（2026-12-12）：开着就**取代**固定 / 随机的旋转速度。
-             双曲线围成带子，每颗粒子按出生时抽的 `p.spinRand` 在带子里取一个
-             固定位置（和「生命周期内旋转」同一套做法，用同一颗随机数，
-             不额外抽数、不扰动随机序列）。 */
+          /* 生命周期内旋转速度（2026-12-12）：开着就**取它的倍率乘上旋转速度**。
+             曲线纵轴是倍率 0~1（1 = 等于「旋转速度」那个值），双曲线围成带子、
+             每颗粒子按出生时抽的 `p.spinRand` 在带子里取一个固定位置
+             （和「生命周期内旋转」同一套做法，用同一颗随机数，
+              不额外抽数、不扰动随机序列）。 */
           var swSpinCurve = mSwirl.spinCurve;
           if (swSpinCurve && swSpinCurve.on) {
-            swSpeed = lifeSpin(spinCfg(swSpinCurve), clamp(p.age / Math.max(1e-6, p.life), 0, 1), p.spinRand);
+            var swSpinMul = lifeSpin(spinCfg(swSpinCurve),
+              clamp(p.age / Math.max(1e-6, p.life), 0, 1), p.spinRand);
+            swSpeed = Math.abs(Number(mSwirl.spinSpeed) || 0) * Math.max(0, swSpinMul);
           } else if (String(mSwirl.spinSpeedMode || 'fixed') === 'random') {
             var swSMin = Number(mSwirl.spinSpeedMin);
             var swSMax = Number(mSwirl.spinSpeedMax);
@@ -16048,12 +16058,14 @@ window.addEventListener('unhandledrejection', function (event) {
                **区间允许负数**（内吸），所以这里不能套 Math.max(0, …) 的夹法 ——
                夹的是结果半径（swR >= 0），不是速度本身。 */
             var swSpread;
-            /* 生命周期内方向速度（2026-12-12）：开着就取代固定 / 随机的方向速度。
-               同样是双曲线带子、同样沿用 p.spinRand。**允许负值**（内吸），
-               所以这里不夹正负 —— 夹的是下面的结果半径 swR。 */
+            /* 生命周期内方向速度（2026-12-12）：同样是**倍率**乘上「方向速度」。
+               倍率范围 −1~1：正值向外扩、负值向内吸（和方向速度本身的符号一致）。
+               双曲线带子、沿用 p.spinRand，不额外抽随机数。 */
             var swMoveCurve = mSwirl.spreadSpeedCurve;
             if (swMoveCurve && swMoveCurve.on) {
-              swSpread = lifeSpin(spinCfg(swMoveCurve), clamp(p.age / Math.max(1e-6, p.life), 0, 1), p.spinRand);
+              var swMoveMul = lifeSpin(spinCfg(swMoveCurve),
+                clamp(p.age / Math.max(1e-6, p.life), 0, 1), p.spinRand);
+              swSpread = (Number(mSwirl.spreadSpeed) || 0) * swMoveMul;
             } else if (String(mSwirl.spreadSpeedMode || 'fixed') === 'random') {
               var swPMin = Number(mSwirl.spreadSpeedMin);
               var swPMax = Number(mSwirl.spreadSpeedMax);
@@ -16174,7 +16186,7 @@ window.addEventListener('unhandledrejection', function (event) {
         var sref = Math.sqrt((Number(p.isx) || 0) * (Number(p.isx) || 0)
                            + (Number(p.isy) || 0) * (Number(p.isy) || 0));
         if (!(sref > 1e-6)) sref = 100;      /* 没有初速度时用参考站的默认 100 */
-        var res = resolveCollisions(s, wpos[0], wpos[1], wvx, wvy, sref, p);
+        var res = resolveCollisions(s, wpos[0], wpos[1], wvx, wvy, sref, p, dt);
         if (res.vanished) {
           /* 消失模式：当场结束这颗粒子（参考站是 age=lifetime，效果等价，
              这里直接移除更干净，拖尾也不会在碰撞体里留一截） */
@@ -17075,8 +17087,13 @@ window.addEventListener('unhandledrejection', function (event) {
       (type === 'custom'
         ? /* 形状来源：**直接用轨道**（2026-12-11 按用户要求）。
              轨道的钢笔绘制 / 贝塞尔手柄 / 颜色 / 闭合都在「轨道」模块里现成，
-             这里只挑一条。没有轨道时给一句提示指向新建入口。 */
-          '<div class="pt-field pt-val-field" data-when="' + vis + '">' +
+             这里只挑一条。
+             ⚠️ 2026-12-12 按用户要求「切换按钮放到输入框后（现在在输入框内）」：
+                下拉框**去掉原生的小箭头**（`appearance: none`，见 CSS），
+                行尾补一颗和别的循环行**完全一样**的倒三角 ▾，
+                点它打开下拉列表（`showPicker()`，不支持的浏览器退回 focus）。
+                这样这一行的外观（值格 + 行尾 ▾）和「形状 / 响应模式」那些行一致。 */
+          '<div class="pt-field pt-val-field pt-track-sel-row" data-when="' + vis + '">' +
             '<span class="pt-label">轨道</span>' +
             '<span class="pt-inline">' +
               '<select class="pt-select" data-col-track="1" aria-label="碰撞形状使用的轨道">' +
@@ -17090,6 +17107,8 @@ window.addEventListener('unhandledrejection', function (event) {
                   : '<option value="">（没有轨道）</option>') +
               '</select>' +
             '</span>' +
+            '<button class="pt-cycle-arrow" type="button" data-col-track-open="1"' +
+              ' aria-label="选择轨道"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
           '</div>' +
           /* ⚠️ 2026-12-12 按用户要求删掉原来那句提示
              （「先在『轨道』里用钢笔画一条，再回来选它」/「当前 N 个锚点…」），
@@ -20359,8 +20378,12 @@ window.addEventListener('unhandledrejection', function (event) {
         '<input class="pt-range" type="range"' + attrs + ' aria-label="' + aria + '（滑杆）">' +
       '</span>' +
       '<input class="pt-num" type="number"' + attrs + ' aria-label="' + aria + '">' +
-      '<button class="pt-angle-step" type="button" data-angle-step="' + path + '"' +
-        ' aria-label="' + aria + ' 按 90 度切换" title="按 90° 切换（0 → 90 → 180 → 270 → 0）">90°</button>' +
+      /* 按钮外观与别的「切换」完全一致（2026-12-12 按用户要求）：
+         就是行尾那颗**倒三角**（`.pt-mode-arrow`，和循环行 / 固定随机那颗同款），
+         不再写「90°」两个字。点一下仍按 0→90→180→270→0 循环。 */
+      '<button class="pt-cycle-arrow pt-angle-step" type="button" data-angle-step="' + path + '"' +
+        ' aria-label="' + aria + ' 按 90 度切换" title="按 90° 切换（0 → 90 → 180 → 270 → 0）">' +
+        '<span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
       '</div>';
   }
 
@@ -20571,7 +20594,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 「网格列 / 网格行 / 骨骼」标签用金色（2026-12-11 按用户要求，参照工具里
          那条「长度超出生命上限」提示的金色），因为它们直接决定导出网格的精度。 */
       fNum('网格列', 'modifiers.trail.cols', { step: 1, min: 1, max: 64, when: W, gold: true, ariaName: '拖尾网格列数' }) +
-      fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, gold: true, ariaName: '拖尾网格行数' }) +
+      fNum('网格行', 'modifiers.trail.rows', { step: 1, min: 1, max: 16, when: W, ariaName: '拖尾网格行数' }) +
       /* 骨骼（2026-12-11 按用户要求**改回自动**）：
          自动模式下「骨骼数 = 网格列数 + 1」—— 每列正好对应一根骨骼，
          顶点只绑一根、权重 1、局部 x = 0，形状完全靠骨骼 setup 铺开。
@@ -20967,13 +20990,13 @@ window.addEventListener('unhandledrejection', function (event) {
       var cfg = sw[swKey];
       if (!cfg || typeof cfg !== 'object') {
         cfg = sw[swKey] = {
-          on: false, min: (key === 'swirlSpin') ? 0 : -400,
-          max: (key === 'swirlSpin') ? 600 : 400, interp: 'linear',
-          curve: [[0, 0], [1, 0]], curve2: [[0, 0], [1, 0]]
+          on: false, min: (key === 'swirlSpin') ? 0 : -1,
+          max: 1, interp: 'linear',
+          curve: [[0, 1], [1, 1]], curve2: [[0, 1], [1, 1]]
         };
       }
-      if (!Array.isArray(cfg.curve) || cfg.curve.length < 2) cfg.curve = [[0, 0], [1, 0]];
-      if (!Array.isArray(cfg.curve2) || cfg.curve2.length < 2) cfg.curve2 = [[0, 0], [1, 0]];
+      if (!Array.isArray(cfg.curve) || cfg.curve.length < 2) cfg.curve = [[0, 1], [1, 1]];
+      if (!Array.isArray(cfg.curve2) || cfg.curve2.length < 2) cfg.curve2 = [[0, 1], [1, 1]];
       return cfg;
     }
     /* 数量曲线（2026-12-05）：同样是把 emission.countCurve 包装成曲线认识的形状 */
@@ -23461,7 +23484,7 @@ window.addEventListener('unhandledrejection', function (event) {
         pathBase: 'modifiers.swirl.spinCurve',
         when: 'modifiers.swirl.enabled=true'
       }) +
-      fCycle('旋转方向', 'modifiers.swirl.spinDir', [['1', '逆时针'], ['-1', '顺时针']], 'modifiers.swirl.enabled=true', true, null, true) +
+      fCycle('旋转方向', 'modifiers.swirl.spinDir', [['1', '逆时针'], ['-1', '顺时针']], 'modifiers.swirl.enabled=true', true) +
       /* 方向速度（2026-12-11 按用户要求：原「扩散速度」改名「方向速度」，标签用金色）。
          它描述的是「沿半径方向的速度」：正 = 向外扩散、负 = 向内吸，
          所以叫「方向速度」比「扩散速度」更贴切（负值时并没在扩散）。
@@ -23933,6 +23956,12 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function updateVisibility() {
     var s = sys();
+    /* ⚠️ 记一笔「这一轮有没有元素从隐藏变成可见」（2026-12-12）：
+       曲线画布在**隐藏状态下宽度是 0**，`lifeCanvasSize` 会返回 null 直接不画。
+       而「从隐藏变可见」之后原来没有人补画 —— 于是打开「漩涡」开关后，
+       那两条漩涡曲线是一块**黑框**，非得点一下才画出网格与曲线（用户图 2 / 图 3）。
+       其它生命曲线默认就可见，所以一直没暴露这个问题。 */
+    var revealed = false;
     Array.prototype.forEach.call(dom.right.querySelectorAll('[data-when]'), function (el) {
       var cond = el.getAttribute('data-when');
       /* 条件语法（2026-11-02 第十七轮扩的，为「发射方向」那条规则）：
@@ -23950,7 +23979,9 @@ window.addEventListener('unhandledrejection', function (event) {
           return neg ? !hit : hit;
         });
       });
+      var wasHidden = el.classList.contains('pt-hidden');
       el.classList.toggle('pt-hidden', !ok);
+      if (wasHidden && ok && el.querySelector('canvas[data-curve]')) revealed = true;
     });
     /* ⚠️ 特例：「轨道」卡片也要在**碰撞体形状选「自定义」**时出现
        （2026-12-12 按用户要求「当碰撞体形状选择自定义时，打开轨道得UI」）。
@@ -23962,7 +23993,15 @@ window.addEventListener('unhandledrejection', function (event) {
     var trackCardEl = document.getElementById('pt-track-card');
     if (trackCardEl) {
       var selCol = selCollider();
-      var wantByCollider = !!(selCol && String(selCol.type) === 'custom');
+      /* ⚠️ 必须同时看「碰撞模块总开关」`collidersOn`（2026-12-12 按用户要求
+         「当我碰撞形状选择自定义此时关闭碰撞开关，轨道的UI也应该隐藏」）：
+         第一版只判了「形状是不是自定义」，于是关掉碰撞开关后轨道卡片
+         还被我们强行留着 —— 那是**我们**摘掉的 pt-hidden，通用分支不会再加回来。
+         加上 colOn 之后：关掉开关时这里不再强行显示，
+         通用分支按它自己的 `data-when`（发射器用轨道 / 开启跟随）决定，
+         不满足就是隐藏 —— 正是要的效果，所以 else 什么都不用做。 */
+      var colOn = !!(s.modifiers && s.modifiers.collidersOn);
+      var wantByCollider = !!(colOn && selCol && String(selCol.type) === 'custom');
       if (wantByCollider) {
         trackCardEl.classList.remove('pt-hidden');
         var det = trackCardEl.querySelector('details');
@@ -24006,6 +24045,12 @@ window.addEventListener('unhandledrejection', function (event) {
         ctl.disabled = !ok;
       });
     });
+    /* 有曲线画布刚刚从隐藏变可见 → 补画一次（见函数开头 `revealed` 的说明）。
+       放在**末尾**是因为要等所有 pt-hidden 都摘掉、布局有宽度之后才能画。 */
+    if (revealed) {
+      if (typeof drawLifeCanvases === 'function') drawLifeCanvases();
+      if (typeof drawTrailCanvases === 'function') drawTrailCanvases();
+    }
   }
 
   function onFieldInput(event) {
@@ -29789,6 +29834,22 @@ window.addEventListener('unhandledrejection', function (event) {
         }
         return;
       }
+      /* 行尾那颗 ▾：打开同一行的下拉列表（2026-12-12）。
+         `showPicker()` 需要用户手势，点击正好满足；不支持的浏览器退回 focus —— 
+         至少能用键盘上下键选，不会点了没反应。 */
+      var trackOpen = event.target.closest ? event.target.closest('[data-col-track-open]') : null;
+      if (trackOpen) {
+        var rowEl = trackOpen.closest('.pt-field');
+        var selEl = rowEl ? rowEl.querySelector('[data-col-track]') : null;
+        if (selEl) {
+          if (typeof selEl.showPicker === 'function') {
+            try { selEl.showPicker(); } catch (e) { selEl.focus(); }
+          } else {
+            selEl.focus();
+          }
+        }
+        return;
+      }
       /* 拖尾曲线预设下拉（2026-12-08）：它在 change 上，不是 input */
       if (onTrailCurvePresetChange(event)) return;
       onFieldInput(event);
@@ -30889,7 +30950,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.64',
+    version: '2.65',
     enter: enter,
     leave: leave,
     getState: function () {
