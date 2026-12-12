@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.75</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.76</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.75</span>
+          <span class="version">v2.76</span>
         </div>
       </div>
     </aside>
@@ -21085,7 +21085,12 @@ window.addEventListener('unhandledrejection', function (event) {
     return '<div class="pt-field' + (opts.head ? ' pt-mod-head' : '') + '"' +
       (when ? ' data-when="' + when + '"' : '') +
       (offWhen ? ' data-off-when="' + offWhen + '"' : '') + '>' +
-      '<span class="pt-label">' + label + '</span>' +
+      /* ⚠️ `opts.gold`（2026-12-12 补）：这一行原来把标签硬写成
+         `<span class="pt-label">`，**根本没读 opts.gold** ——
+         于是「中心即死亡」那两处传了 gold 也没变色
+         （用户报「漩涡和力场的中心即死亡你上轮没改颜色」就是这个）。
+         其它行（fNum / fModeRow / fCycle / fSliderNum）都支持 gold，只漏了这里。 */
+      '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + label + '</span>' +
       '<label class="pt-switch"><input type="checkbox" data-path="' + path + '" data-kind="check"><i></i></label>' +
       '</div>';
   }
@@ -31476,7 +31481,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.75',
+    version: '2.76',
     enter: enter,
     leave: leave,
     getState: function () {
