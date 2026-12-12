@@ -3162,7 +3162,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.77</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.78</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3290,7 +3290,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.77</span>
+          <span class="version">v2.78</span>
         </div>
       </div>
     </aside>
@@ -21129,13 +21129,15 @@ window.addEventListener('unhandledrejection', function (event) {
        注意**不要**带 pt-half-field：那是「混合模式」那种半宽行（78px）用的。
 
        `opts.gold`（2026-12-12 按用户要求加，用于「发射方式」的爆发/持续）：
-       给**标签**和**两个按钮的文字**都上金色 —— 段控件的按钮默认色是
-       `var(--muted)`（见 CSS `.pt-seg button`），只给标签染金的话，
-       用户真正盯着的「爆发 / 持续」两个字还是灰的，看起来就是没改。
+       只给**段控件里的两个按钮文字**上金色 —— 默认色是 `var(--muted)`
+       （见 CSS `.pt-seg button`），只给标签染金的话，用户真正盯着的
+       「爆发 / 持续」两个字还是灰的，看起来就是没改。
+       ⚠️ **标签本身不上金色**（2026-12-12 用户明确「（发射方式）这四个字的颜色别改」）——
+          所以这里的 gold 只加到 `.pt-seg` 上，不加到 `.pt-label`。
        按钮上的金色用 `.pt-seg.pt-gold button`，未选中项同样偏金、
-       选中项（`.active`）保持白字以便区分「当前是哪个」。 */
+       选中项（`.active`）靠背景块区分「当前是哪个」。 */
     return '<div class="pt-field pt-mode-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
-      '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + label + '</span>' +
+      '<span class="pt-label">' + label + '</span>' +
       '<span class="pt-seg' + (opts.gold ? ' pt-gold' : '') + '" data-seg="' + path + '">' + btns + '</span>' +
       '</div>';
   }
@@ -31496,7 +31498,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.77',
+    version: '2.78',
     enter: enter,
     leave: leave,
     getState: function () {
