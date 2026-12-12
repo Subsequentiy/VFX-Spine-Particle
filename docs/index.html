@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.69</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.70</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.69</span>
+          <span class="version">v2.70</span>
         </div>
       </div>
     </aside>
@@ -14038,14 +14038,36 @@ window.addEventListener('unhandledrejection', function (event) {
       strengthMin: 600,
       strengthMax: 1400,
       falloff: 'linear',
-      /* 「吸附到中心」（2026-12-10 按用户要求加，只在吸力模式显示）：
-         打开后粒子不会带着满速冲过中心再被拉回，而是**平滑收拢并停在中心**。
-         实现见 updateParticles 里力场段的吸附分支。 */
-      snapToCenter: false,
-      /* 「中心即死亡」（2026-12-10 按用户要求加，只在吸力模式显示）：
-         粒子被吸到中心（距离 ≤ snapDist）时**立即结束生命**，
-         像被黑洞吃掉一样消失，而不是停在中心等寿命结束。 */
-      dieAtCenter: false
+      /* 「吸附到中心」—— **2026-12-12 按用户要求删除**：字段本身不再输出，
+         能力由 `mode='absorb'`（吸附模式）承担。
+         老工程里若还写着 snapToCenter，applyProject 的迁移会把它转成
+         `mode='absorb'` 并把字段删掉。 */
+      /* 「中心即死亡」（2026-12-10 加，2026-12-12 扩到吸附模式）：
+         粒子被吸到中心（或进入吸附半径）时**立即结束生命**，
+         像黑洞吃掉一样消失，而不是停在中心等寿命结束。
+         在 absorb（吸附）模式下它是主开关：勾上 = 到达即消失（对齐参考站2），
+         不勾 = 到达后停在吸附点不动。 */
+      dieAtCenter: false,
+
+      /* ===== 吸附模式（2026-12-12 按用户要求新增第三个模式，参照参考站2）=====
+         和 attract/repel 那种「加一个物理力」完全不同 —— 它是**时间插值**：
+         延迟结束后，用 `absorbDuration` 秒把粒子从「延迟结束时的位置」
+         沿一条路径送到吸附点，**时间一到必然到位**。
+         所以不会再出现「力量不够 / 寿命太短 → 吸不彻底、停在半路」的问题
+         （那正是用户反馈的毛病）。
+            absorbRadius    吸附半径：进入这个圈就算「到达」（默认 20；
+                            参考站2 的「到达红色范围即死亡」就是这个圈）
+            absorbDuration  吸附时长（秒）：走完这条路径用多久
+            absorbDelay     延迟（秒）：多久之后才开始吸
+            absorbDelayMode 延迟从哪算：'particle'（单粒子生命，从出生算）/
+                            'global'（统一时间，从动画第 0 帧算）
+            absorbPath      路径形状：'straight'（两点连线，线性插值）/
+                            'curve'（带弧度的二次贝塞尔）*/
+      absorbRadius: 20,
+      absorbDuration: 0.5,
+      absorbDelay: 0.1,
+      absorbDelayMode: 'particle',
+      absorbPath: 'curve'
     };
   }
 
@@ -15487,6 +15509,10 @@ window.addEventListener('unhandledrejection', function (event) {
       vx: Math.cos(a) * speed,
       vy: Math.sin(a) * speed,
       age: 0,
+      /* 出生时刻（动画时间，秒）—— 2026-12-12 加，给力场「吸附」模式的
+         「统一时间」延迟方式用（延迟从动画第 0 帧算，而不是从粒子出生算）。
+         其它地方不读它，加了也不影响任何既有行为。 */
+      bornAt: Number(time) || 0,
       life: life,
       scale: scale,
       sy: scaleY,
@@ -15826,6 +15852,129 @@ window.addEventListener('unhandledrejection', function (event) {
       if (mForce) {
         var fx = Number(mForce.x) || 0;
         var fy = Number(mForce.y) || 0;
+        /* ===== 吸附模式（2026-12-12 按用户要求新增，参照参考站2）=====
+           它是**时间插值**，和下面 attract/repel 那套「加物理力」互斥：
+           延迟结束后，把粒子从「那一刻的位置」沿路径送到吸附点，时间一到必然到位。
+           ⚠️ 用 `continue` 短路掉本力场后面的物理力逻辑（重力 / 风 / 漩涡 /
+              其它力场照常在别处叠加，用户明确要求「其它力生效」）。
+           ⚠️ 吸附路径**只算一次**（记在粒子上的 absorbFrom*），
+              否则每帧都以「当前位置」为起点重算，粒子会永远追不上。
+           ⚠️ 吸附期间**不衰减 p.vx/p.vy** —— 因为位置由插值直接写，
+              速度只用来给「曲线」模式算初始切线方向。 */
+        if (String(mForce.mode || 'attract') === 'absorb') {
+          var aRad = Number(mForce.absorbRadius);
+          if (!isFinite(aRad) || aRad < 0) aRad = 20;
+          var aDur = Number(mForce.absorbDuration);
+          if (!isFinite(aDur) || aDur <= 1e-6) aDur = 0.5;
+          var aDly = Number(mForce.absorbDelay);
+          if (!isFinite(aDly) || aDly < 0) aDly = 0;
+          var aMode = (String(mForce.absorbDelayMode) === 'global') ? 'global' : 'particle';
+          var aPath = (String(mForce.absorbPath) === 'straight') ? 'straight' : 'curve';
+          /* 判定用的「已到」距离：吸附半径 + 一点点余量，
+             让粒子在自己的圈边缘就算到达（参考站2 的「到达红色范围即死亡」）。 */
+          var aHitR = Math.max(1, aRad) + 0.5;
+
+          var aKey = 'aStart' + fi;
+          var aState = p[aKey];
+          /* 延迟的起算点：单粒子生命 → 出生时刻；统一时间 → 动画 0 帧 */
+          if (!aState) {
+            aState = p[aKey] = { armed: false, done: false, fired: false };
+          }
+          var delayBase = (aMode === 'global') ? 0 : 0;   /* age 本身就是从出生算的 */
+          var elapsed = (Number(p.age) || 0) - delayBase;
+          /* 统一时间模式：用全局 time 减去粒子出生时刻，得到「这一帧在动画里的进度」
+             （粒子可能是在第 5 秒出生的，那它也要等到全局第 5+0.1 秒才开始吸）。 */
+          if (aMode === 'global') {
+            elapsed = (Number(time) || 0) - (Number(p.bornAt) || 0);
+            if (!isFinite(elapsed)) elapsed = 0;
+          }
+          var past = (elapsed >= aDly - 1e-9);
+
+          if (aState.done) {
+            /* 已经到达过：勾了「中心即死亡」的粒子在上面就 splice 掉了，
+               走到这里说明没勾 → 钉在吸附点不动。 */
+            var atx = fx, aty = fy;
+            if (mSwirl && mSwirl.enabled) {
+              p.swOx = (Number(p.swOx) || 0) + (atx - p.x);
+              p.swOy = (Number(p.swOy) || 0) + (aty - p.y);
+            } else {
+              p.x = atx; p.y = aty;
+            }
+            p.vx = 0; p.vy = 0; p.fvx = 0; p.fvy = 0; p.swR = 0;
+            continue;
+          }
+
+          /* 还没到延迟点：什么都不做（粒子按原来的方式飞，其它力照常生效） */
+          if (!past) continue;
+
+          /* 延迟刚过 → 记录起点、起点时刻、以及「曲线」用的切线方向（一次性） */
+          if (!aState.fired) {
+            aState.fired = true;
+            var sVx = (Number(p.fvx) || 0) + (Number(p.vx) || 0);
+            var sVy = (Number(p.fvy) || 0) + (Number(p.vy) || 0);
+            var sV = Math.sqrt(sVx * sVx + sVy * sVy);
+            aState.x0 = p.x; aState.y0 = p.y;
+            aState.t0 = (aMode === 'global') ? (Number(time) || 0) : (Number(p.age) || 0);
+            /* 曲线模式的切线：用粒子当时的运动方向；速度为 0 时退回「背离吸附点」方向，
+               这样它还是会画出一条弧，而不是退化成直线。 */
+            var tanx = sVx, tany = sVy;
+            if (!(sV > 1e-6)) {
+              tanx = p.x - fx; tany = p.y - fy;
+              var tl = Math.sqrt(tanx * tanx + tany * tany);
+              if (!(tl > 1e-6)) { tanx = 1; tany = 0; tl = 1; }
+              tanx /= tl; tany /= tl;
+            } else {
+              tanx /= sV; tany /= sV;
+            }
+            aState.tx = tanx; aState.ty = tany;
+          }
+
+          /* 进入吸附半径 = 到达 */
+          var aDist = Math.sqrt((p.x - fx) * (p.x - fx) + (p.y - fy) * (p.y - fy));
+          if (aDist <= aHitR) {
+            aState.done = true;
+            if (mForce.dieAtCenter) { parts.splice(i, 1); continue; }
+          }
+
+          /* 进度 u：0 → 1，按时间走，**与力场强度无关** */
+          var aNow = (aMode === 'global') ? (Number(time) || 0) : (Number(p.age) || 0);
+          var u = (aNow - aState.t0) / aDur;
+          if (!isFinite(u)) u = 0;
+          if (u < 0) u = 0;
+          if (u > 1) u = 1;
+          var nx2, ny2;
+          if (aPath === 'straight') {
+            /* 直线：两点线性插值 */
+            nx2 = aState.x0 + (fx - aState.x0) * u;
+            ny2 = aState.y0 + (fy - aState.y0) * u;
+          } else {
+            /* 曲线：二次贝塞尔 —— 起点 P0、终点 P2、控制点 P1。
+               P1 沿「粒子当时的运动方向」外推一段（外推量 = 起终点距离的 0.5），
+               于是粒子先顺着原方向冲出去、再弧线拐向吸附点。
+               这就是用户确认的「直线 = 两点连线 / 曲线 = 带弧度的路径」。 */
+            var dxs = fx - aState.x0, dys = fy - aState.y0;
+            var span = Math.sqrt(dxs * dxs + dys * dys);
+            var ctrl = Math.max(1, span * 0.5);
+            var cxp = aState.x0 + aState.tx * ctrl;
+            var cyp = aState.y0 + aState.ty * ctrl;
+            var iu = 1 - u;
+            nx2 = iu * iu * aState.x0 + 2 * iu * u * cxp + u * u * fx;
+            ny2 = iu * iu * aState.y0 + 2 * iu * u * cyp + u * u * fy;
+          }
+          /* 写入位置：漩涡开启时走偏移通道（位置由极坐标接管） */
+          if (mSwirl && mSwirl.enabled) {
+            p.swOx = (Number(p.swOx) || 0) + (nx2 - p.x);
+            p.swOy = (Number(p.swOy) || 0) + (ny2 - p.y);
+          } else {
+            p.x = nx2; p.y = ny2;
+          }
+          p.fvx = 0; p.fvy = 0; p.swR = 0;
+          if (u >= 1) {
+            aState.done = true;
+            if (mForce.dieAtCenter) { parts.splice(i, 1); continue; }
+          }
+          continue;
+        }
         var rawR = (mForce.radius === undefined) ? 300 : Number(mForce.radius);
         var infiniteField = !isFinite(rawR) || rawR <= 0;
         var fRadius = infiniteField ? Infinity : Math.max(1, rawR);
@@ -15889,27 +16038,23 @@ window.addEventListener('unhandledrejection', function (event) {
              · 从远处飞向中心   → fdist 在**减小** → 门槛立即失效，该吸就吸。 */
         var approaching = (prevD != null && fdist < prevD - 1e-9);
         var maySnap = (p.age > FORCE_SNAP_DELAY) || approaching;
-        /* ⚠️⚠️ 2026-12-12 **吸附开启时让初速度快速衰减**（修用户报的「吸附不彻底」）。
-           根因（实测数据）：力场速度 `p.fvx` 是**逐帧累加**的（每帧 += 强度×dt），
-           要从 0 涨到上限「强度」需要**整整 1 秒**；而粒子自身的初速度 `p.vx`
-           是**恒定不衰减**的，位移又是两者叠加（见下面 `p.x += p.vx*dt` +
-           `p.x += p.fvx*dt` 两处）。于是力场要很久才占主导 ——
-           实测：距离 427、初速 150~300、强度 1000 时，全部吸到中心要 **1.2~1.5 秒**。
-           而用户那个工程的寿命只有 **1 秒** → 粒子刚被力场抓住就死了，
-           看起来就是「吸不进去 / 停在中心附近」。
-           这里让初速度按 `e^(-6t)` 衰减（约 0.5 秒后基本归零），力场迅速接管。
-           代价明确：粒子不再保留自己的初速度方向 —— 观感从「带着惯性被拽回来」
-           变成「很快被吸过去」。但「吸附到中心」的语义本来就是要它到中心，
-           而且**只在 `snapToCenter` 勾上时才生效**，不勾时行为一个字不变。 */
-        if (wantSnap && mForce.snapToCenter) {
-          /* 衰减速度取 12（约 0.25 秒衰减到 5%）：
-             实测取 6 时，寿命 1 秒的粒子到 0.82 秒时离中心还有 114 —— 吸不进去。
-             现在前 0.25 秒就基本丢掉初速度，力场立刻占主导。 */
+        /* 「到达中心」的判定（只服务「中心即死亡」开关）。
+           ⚠️ 2026-12-12：原本这里还有一段「吸附到中心时衰减初速度」的加速代码，
+              随 `snapToCenter` 开关一起删除了 —— 那条「吸力 + 吸附到中心」路径
+              已被新的 `mode=absorb`（吸附模式，时间插值、必然到位）取代。 */
+        /* ⚠️⚠️ 2026-12-12 **「中心即死亡」也要把初速度快速衰减**（和 v2.69 给
+           「吸附到中心」做的是同一件事，只是换了绑定的开关）。
+           原因：力场速度 `p.fvx` 逐帧累加（每帧 += 强度×dt），从 0 涨到上限
+           要整整 1 秒；而粒子初速度恒定不衰减、位移是两者叠加。
+           实测（距离 427、初速 150~300、强度 1000）：不衰减时粒子 2.5 秒后
+           还离中心 380 多，**永远到不了中心、也就永远不触发死亡**。
+           衰减后约 0.25 秒丢掉初速度，力场迅速接管。 */
+        if (wantSnap && mForce.dieAtCenter) {
           var snapDamp = Math.exp(-12 * dt);
           p.vx = (Number(p.vx) || 0) * snapDamp;
           p.vy = (Number(p.vy) || 0) * snapDamp;
         }
-        if (wantSnap && (mForce.snapToCenter || mForce.dieAtCenter)) {
+        if (wantSnap && mForce.dieAtCenter) {
           /* 「到中心了」的**动态阈值**（2026-12-10 第三版，用户反馈「没有全部聚到中心」）：
              只靠 `crossed`（越过中心）是不够的 —— 粒子被吸到中心附近后速度降到很低，
              每帧位移小于距离时**永远不越过**，于是停在旁边不吸附，
@@ -15954,25 +16099,6 @@ window.addEventListener('unhandledrejection', function (event) {
               parts.splice(i, 1);
               continue;
             }
-            if (mForce.snapToCenter) {
-              /* 吸附到中心：贴到中心 + 速度全部归零。
-                 ⚠️ 光靠这一下是不够的 —— 后面漩涡 / 重力 / 风 / 其它力场还会推它，
-                 所以这里打一个**锁标记** `p.fSnapLock<fi>`，
-                 循环末尾每帧都会把位置重新钉回中心（见那里的说明）。
-                 ⚠️ 漩涡开启时不能直接写 p.x（位置由极坐标接管），改累加 swOx / swOy。 */
-              if (mSwirl && mSwirl.enabled) {
-                p.swOx = (Number(p.swOx) || 0) + (fx - p.x);
-                p.swOy = (Number(p.swOy) || 0) + (fy - p.y);
-              } else {
-                p.x = fx; p.y = fy;
-              }
-              p.fvx = 0; p.fvy = 0;
-              p.vx = 0; p.vy = 0;
-              p.swR = 0;
-              p[snapKey] = 0;
-              p['fSnapLock' + fi] = true;
-              continue;
-            }
           }
         }
         if (fdist > 0.5 && fdist < fRadius) {
@@ -15986,19 +16112,13 @@ window.addEventListener('unhandledrejection', function (event) {
           else mag = fStr * (1 - fdist / fRadius);
           /* 漩涡已拆成独立模块（modifiers.swirl），这里只管 吸力 / 斥力 */
           var sign = (String(mForce.mode || 'attract') === 'repel') ? -1 : 1;
-          /* ⚠️⚠️ 2026-12-12 「吸附到中心」时把**加速度放大 5 倍**。
-             为什么必须这样：力场速度 `p.fvx` 是逐帧累加的，每帧只涨 `强度×dt`
-             （强度 1000 / 60fps ≈ 16.7），要从 0 涨到上限 1000 需要**整整 1 秒**。
-             于是粒子从几百单位外被吸过来，全程平均速度只有 500 左右，
-             实测 427 距离要 **1.2~1.5 秒**才到中心 ——
-             而很多效果（比如用户那个工程）寿命只有 1 秒，
-             粒子刚被力场抓住就死了，看起来就是「吸不进去 / 停在中心附近」。
-             放大加速度后约 **0.2 秒**就到速度上限，之后全程 1000/秒冲向中心，
-             427 距离约 **0.55 秒**到达，1 秒寿命完全够。
-             ⚠️ 上限仍是 `fStr`（上面的归一化没动）—— 只改「多快冲到上限」，
-                不改变粒子最终能有多快，所以不会出现「吸得比别处猛」的怪现象。
-             ⚠️ 只在 `snapToCenter` 勾上时生效，普通吸附/斥力一个字不变。 */
-          var snapBoost = (wantSnap && mForce.snapToCenter) ? 5 : 1;
+          /* ⚠️ 「中心即死亡」时把**加速度放大 5 倍**（2026-12-12，和 v2.69 给
+             「吸附到中心」做的是同一件事，只是换了绑定的开关）。
+             力场速度逐帧累加，每帧只涨 强度×dt；不放大要约 1 秒才到上限，
+             而很多效果寿命只有 1 秒 —— 粒子还没到中心就死了，永远不触发死亡。
+             放大后约 0.2 秒到上限，之后全程满速冲向中心。
+             ⚠️ 上限仍是 `fStr`（下面的归一化没动）：只改「多快冲到上限」。 */
+          var snapBoost = (wantSnap && mForce.dieAtCenter) ? 5 : 1;
           p.fvx += sign * mag * fux * dt * snapBoost;
           p.fvy += sign * mag * fuy * dt * snapBoost;
           /* 速度上限 = 当前强度（和参考站一致） */
@@ -16218,34 +16338,6 @@ window.addEventListener('unhandledrejection', function (event) {
          只在该系统开了拖尾时才记，关着时零开销。
          上限保护：每颗粒子最多留 TRAIL_HIST_MAX 个点，
          拖尾长度能覆盖的时间窗远小于它，多出来的点纯属占内存。 */
-      /* ⚠️ 「吸附到中心」的**最终落点**（2026-12-10 第三次修正，用户要求「完全吸到中心点」）。
-         为什么不能只靠上面力场段那一次性吸附：粒子被拉到中心附近后，
-         **漩涡 / 重力 / 风 / 其它力场**的位移还会继续作用（尤其漩涡在扩散时
-         每帧都按极坐标重算位置），于是粒子被来回推、停在**中心附近**而不是中心点上。
-         所以吸附一旦成立就在这里打一个**锁标记**（`p.fSnapLock<fi>`）：
-         之后每帧（不论别的力怎么推）都把位置直接钉在该力场的中心，
-         直到吸附开关被关掉 / 力场被删掉 / 粒子死亡。
-         顺序：**先锁定、后记录历史** —— 历史点记的是钉住之后的位置，
-         拖尾末端才不会因为「锁前锁后两个位置」而抖出一条折线。 */
-      if (forceList.length) {
-        for (var fl = 0; fl < forceList.length; fl++) {
-          var mfLock = forceList[fl];
-          if (!mfLock || String(mfLock.mode || 'attract') !== 'attract') continue;
-          var lkKey = 'fSnapLock' + fl;
-          if (!mfLock.snapToCenter) {
-            /* 吸附被关掉 / 改成斥力 → 释放锁定，让粒子恢复自由运动（否则会永远钉着不走） */
-            if (p[lkKey]) delete p[lkKey];
-            continue;
-          }
-          if (p[lkKey]) {
-            /* 已锁定：每帧把位置钉回该力场**当前**的中心（中心可以拖着走 / 随时间变） */
-            var lfx = Number(mfLock.x) || 0, lfy = Number(mfLock.y) || 0;
-            p.x = lfx; p.y = lfy;
-            p.vx = 0; p.vy = 0; p.fvx = 0; p.fvy = 0;
-            p.swR = 0; p.swOx = 0; p.swOy = 0;
-          }
-        }
-      }
       /* ⚠️ 碰撞检测（2026-12-10 按用户要求「参考参考站完美复刻」）。
          位置放在**所有位移都算完之后、记录拖尾历史之前** —— 这样：
            · 碰撞修正的是这一帧的最终位置，不会被后面的力再推开；
@@ -23539,27 +23631,48 @@ window.addEventListener('unhandledrejection', function (event) {
         { step: 10, when: 'modifiers.forcesOn=true', ariaName: '力场中心' }) +
       fModeRow('强度', 'modifiers.forces.<SEL>.strengthMode', 'modifiers.forces.<SEL>.strengthMin', 'modifiers.forces.<SEL>.strengthMax', {
         step: 50, fixedPath: 'modifiers.forces.<SEL>.strength',
-        when: 'modifiers.forcesOn=true', ariaName: '力场强度'
+        when: 'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode!=absorb', ariaName: '力场强度'
       }) +
-      fCycle('模式', 'modifiers.forces.<SEL>.mode', [['attract', '吸力'], ['repel', '斥力']], 'modifiers.forcesOn=true', true) +
+      fCycle('模式', 'modifiers.forces.<SEL>.mode',
+        [['attract', '吸力'], ['repel', '斥力'], ['absorb', '吸附']],
+        'modifiers.forcesOn=true', true) +
       /* 「方向可视化 / 箭头间距」已于 2026-12-10 按用户要求**删除**（用户给的图 2 就是那两行）。
          画布上的受力箭头一起不再画（见 drawForceGizmo 里那句已去掉的 drawFieldArrows 调用），
          `showArrows` / `arrowDensity` 字段只为读老工程保留，不再生效。 */
+      /* ===== 吸附模式专属参数（2026-12-12 按用户要求加，参照参考站2）=====
+         只在 mode=absorb 时显示。这些行**取代**了吸力模式那套
+         「半径 / 衰减 / 强度」—— 因为吸附是时间插值，不是物理力，
+         强度、衰减、力场半径这三个概念对它都没有意义。 */
+      (function () {
+        var A = 'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=absorb';
+        return fNum('吸附半径', 'modifiers.forces.<SEL>.absorbRadius',
+            { step: 5, min: 0, when: A, ariaName: '吸附半径' }) +
+          fNum('吸附时长', 'modifiers.forces.<SEL>.absorbDuration',
+            { step: 0.1, min: 0, when: A, ariaName: '吸附时长（秒）' }) +
+          fNum('延迟时间', 'modifiers.forces.<SEL>.absorbDelay',
+            { step: 0.1, min: 0, when: A, ariaName: '吸附延迟（秒）' }) +
+          fCycle('延迟方式', 'modifiers.forces.<SEL>.absorbDelayMode',
+            [['particle', '单粒子生命'], ['global', '统一时间']], A, true) +
+          fCycle('吸附方式', 'modifiers.forces.<SEL>.absorbPath',
+            [['straight', '直线'], ['curve', '曲线']], A, true);
+      })() +
       /* 「影响半径」按用户要求改叫「半径」，默认 **0**（= 无限范围，全局力场）。
-         参考站那边也是 radius=0 表示无限。 */
-      fNum('半径', 'modifiers.forces.<SEL>.radius', { step: 10, min: 0, when: 'modifiers.forcesOn=true', ariaName: '力场半径' }) +
-      fCycle('衰减', 'modifiers.forces.<SEL>.falloff', [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']], 'modifiers.forcesOn=true', true) +
-      /* 吸力的两个开关（2026-12-10 按用户要求加，**只在吸力模式显示**）：
-         · 吸附到中心：粒子最终都落到力场中心这一点上（贴住 + 速度归零），
-           不再满速冲过中心来回振荡；
-         · 中心即死亡：粒子到达中心就当场消失（像被黑洞吃掉）。
-         两者可以同时勾 —— 死亡优先（到了就直接消失，不会再停在中心）。
-         位置按用户要求放在**衰减下面**（2026-12-10 调整），
-         命名也统一成「中心」（力场中心是 x/y 指定的那一点，不一定是系统原点）。 */
-      fCheck('吸附到中心', 'modifiers.forces.<SEL>.snapToCenter',
-        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract') +
+         参考站那边也是 radius=0 表示无限。
+         ⚠️ 吸附模式不用它，所以那一模式下这一行隐藏。 */
+      fNum('半径', 'modifiers.forces.<SEL>.radius',
+        { step: 10, min: 0, when: 'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode!=absorb', ariaName: '力场半径' }) +
+      fCycle('衰减', 'modifiers.forces.<SEL>.falloff',
+        [['linear', '线性'], ['constant', '恒定'], ['inverse', '反比']],
+        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode!=absorb', true) +
+      /* 强度对吸附模式也没意义（吸附速度由「吸附时长」决定），所以也隐藏。 */
+      /* 「吸附到中心」开关 **2026-12-12 按用户要求删除** ——
+         它那套「吸到点并锁住」已经被 mode=absorb 完全取代，
+         而且它正是「吸不彻底」的根源（靠物理力，力量/寿命不够就到不了）。
+         现在只在吸力模式下保留「中心即死亡」一个开关；
+         **吸附模式下也显示同一个开关**：勾上 = 到达即消失（对齐参考站2），
+         不勾 = 到达后停在吸附点。 */
       fCheck('中心即死亡', 'modifiers.forces.<SEL>.dieAtCenter',
-        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract') +
+        'modifiers.forcesOn=true;modifiers.forces.<SEL>.mode=attract|absorb') +
       /* 漩涡（2026-12-08 按用户要求拆成**独立影响器**，不再挤在力场的「模式」里）：
          绕一个中心旋转位移，两种模式 —— 原地旋转 / 一边扩散一边旋转。
          参数和力场那组同构（强度 / 半径 / 衰减 / X / Y / 方向可视化），
@@ -25109,6 +25222,23 @@ window.addEventListener('unhandledrejection', function (event) {
         .filter(function (q) { return q && typeof q === 'object'; })
         .slice(0, MAX_FORCES);
       if (!restored.modifiers.forces.length) restored.modifiers.forces = [newForceField()];
+      /* 老工程迁移（2026-12-12）：「吸附到中心」开关已删除，改由 `mode='absorb'` 承担。
+         老工程里 `snapToCenter: true` 的语义就是「要吸附」，迁到新模式上；
+         其它字段（吸附半径/时长/延迟/路径）用 newForceField 的默认值补齐。
+         `provided*` 标记用来判断「这个字段老工程里有没有」，没有就补默认。 */
+      restored.modifiers.forces.forEach(function (q) {
+        if (!q || typeof q !== 'object') return;
+        if (q.snapToCenter === true && String(q.mode || 'attract') !== 'absorb') {
+          q.mode = 'absorb';
+        }
+        if (q.absorbRadius === undefined) q.absorbRadius = 20;
+        if (q.absorbDuration === undefined) q.absorbDuration = 0.5;
+        if (q.absorbDelay === undefined) q.absorbDelay = 0.1;
+        if (q.absorbDelayMode === undefined) q.absorbDelayMode = 'particle';
+        if (q.absorbPath === undefined) q.absorbPath = 'curve';
+        /* 老字段清掉，不再参与运行 */
+        delete q.snapToCenter;
+      });
       var fsSel = Number(restored.modifiers.forceSel);
       restored.modifiers.forceSel = (isFinite(fsSel) && fsSel >= 0 && fsSel < restored.modifiers.forces.length)
         ? Math.floor(fsSel) : 0;
@@ -31126,7 +31256,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.69',
+    version: '2.70',
     enter: enter,
     leave: leave,
     getState: function () {
