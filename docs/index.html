@@ -3156,7 +3156,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.74</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.75</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3284,7 +3284,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.74</span>
+          <span class="version">v2.75</span>
         </div>
       </div>
     </aside>
@@ -20660,7 +20660,11 @@ window.addEventListener('unhandledrejection', function (event) {
       (opts.reset != null
         ? '<button class="pt-pos-reset" type="button" data-num-reset="' + path +
           '" data-reset-to="' + opts.reset + '" aria-label="' + (opts.ariaName || label) +
-          ' 重置为 ' + opts.reset + '"></button>'
+          ' 重置为 ' + opts.reset + '">' +
+          /* ⚠️ 图标 span 不能省（2026-12-12 修）：只写空 <button> 的话，
+             按钮框在、里面什么都没有 —— 用户看到的就是一排「空紫框」。
+             现有的「位置」复位按钮也是这个结构（.pt-pos-reset-icon + ↺）。 */
+          '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>'
         : '') +
       (opts.extra || '') +
       '</div>';
@@ -20722,10 +20726,20 @@ window.addEventListener('unhandledrejection', function (event) {
     var aria = opts.ariaName || label;
     return '<div class="pt-field pt-val-field pt-slider-row"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
       '<span class="pt-slider-lead">' +
-        '<span class="pt-label">' + label + '</span>' +
+        '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + label + '</span>' +
         '<input class="pt-range" type="range"' + attrs + ' aria-label="' + aria + '（滑杆）">' +
       '</span>' +
       '<input class="pt-num" type="number"' + attrs + ' aria-label="' + aria + '">' +
+      /* opts.reset（2026-12-12 按用户要求加）：行尾一颗复位按钮，和 fNum 那颗同一套
+         `data-num-reset` / `data-reset-to` 协议，点击处理共用一处通用分支。
+         ⚠️ 这一行的行尾列同样是 18px（`.pt-slider-row` 复用 `.pt-val-field` 的三列网格），
+            所以按钮塞进来就和别处对齐，不用另写样式。 */
+      (opts.reset != null
+        ? '<button class="pt-pos-reset" type="button" data-num-reset="' + path +
+          '" data-reset-to="' + opts.reset + '" aria-label="' + aria +
+          ' 重置为 ' + opts.reset + '">' +
+          '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>'
+        : '') +
       '</div>';
   }
 
@@ -23715,7 +23729,7 @@ window.addEventListener('unhandledrejection', function (event) {
          这里也配一条反向的置灰：速度曲线开着时，阻力这一行同样点不动。
          自动关掉另一半的逻辑在 enforceEmissionRules 里。 */
       fCheck('阻力', 'modifiers.drag.enabled', null, 'life.speed.on=false;modifiers.forcesOn!=true,life.speed.on=false;modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
-      fSliderNum('强度', 'modifiers.drag.strength', { min: 0, max: 10, step: 0.1, when: 'modifiers.drag.enabled=true', ariaName: '阻力强度' }) +
+      fSliderNum('强度', 'modifiers.drag.strength', { min: 0, max: 10, step: 0.1, when: 'modifiers.drag.enabled=true', ariaName: '阻力强度', reset: 2 }) +
       fCheck('噪波', 'modifiers.noise.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       /* 噪波强度（2026-11-14 第五十二轮，用户要求「噪波强度支持随机」）：
          改成和重力 / 风同一套「值 + ▾ 切固定随机」。 */
@@ -23804,12 +23818,17 @@ window.addEventListener('unhandledrejection', function (event) {
             [['particle', '单粒子生命'], ['global', '统一时间']], A, true) +
           fCycle('吸附方式', 'modifiers.forces.<SEL>.absorbPath',
             [['straight', '直线'], ['curve', '曲线']], A, true) +
-          /* 弧度（2026-12-12 按用户要求「弧度我能控制吗，在界面中增加 UI」）。
+          /* 弧度（2026-12-12 按用户要求「弧度我能控制吗，在界面中增加 UI」，
+             随后又要求「做成跟阻力一样的：增加滑杆，最大值 2」）。
              只在「吸附方式 = 曲线」时显示 —— 直线没有弧度可言。
              范围 0~2：0 = 退化成正对连线（等于直线）、0.5 = 默认、1 = 鼓得很夸张。
-             模型字段 absorbBulge 由模拟端读，见 updateParticles 里 CURVE_BULGE 处。 */
-          fNum('弧度', 'modifiers.forces.<SEL>.absorbBulge',
-            { step: 0.05, min: 0, max: 2, when: A + ',modifiers.forces.<SEL>.absorbPath=curve',
+             ⚠️ 条件必须用 `;`（AND）串起来，**不能是 `,`（OR）**：
+                我第一版写成 `A + ',…path=curve'`，于是「吸附方式=曲线」单独成立时
+                这一行就显示 —— 而 curve 是默认值，结果**力场关着它也照样在**
+                （用户报的「关闭力场弧度还在」就是这个）。 */
+          fSliderNum('弧度', 'modifiers.forces.<SEL>.absorbBulge',
+            { min: 0, max: 2, step: 0.05,
+              when: A + ';modifiers.forces.<SEL>.absorbPath=curve',
               ariaName: '吸附曲线弧度', reset: 0.5 });
       })() +
       /* 「影响半径」按用户要求改叫「半径」，默认 **0**（= 无限范围，全局力场）。
@@ -31457,7 +31476,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.74',
+    version: '2.75',
     enter: enter,
     leave: leave,
     getState: function () {
