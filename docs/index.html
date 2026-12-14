@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.94</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.95</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3378,7 +3378,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.94</span>
+          <span class="version">v2.95</span>
         </div>
       </div>
     </aside>
@@ -14193,6 +14193,11 @@ window.addEventListener('unhandledrejection', function (event) {
          导出时写到父骨骼 _GEN 的 scaleX / scaleY 上，粒子骨骼仍只带局部数据。 */
       scaleX: 1,
       scaleY: 1,
+      /* 「粒子大小是否跟随缩放」（2026-12-14 按用户要求加）：
+         true（默认）= 粒子位置和大小都跟着系统缩放一起放大 / 缩小；
+         false = **只缩放位置**（粒子分布范围跟着变），粒子自身大小不变。
+         缺省 true —— 因为不加这个开关时本来就是「跟随」，默认值保持一致。 */
+      scaleSizeFollow: true,
       emission: {
         mode: 'burst',
         /* 延迟发射（2026-12-05 按用户要求开放）：
@@ -16743,6 +16748,10 @@ window.addEventListener('unhandledrejection', function (event) {
      方向问题已经由 worldFromLocal 里的带符号缩放处理过了 ——
      这里只是宽度 / 高度，负号没有意义。 */
   function sysScaleAbs(s) {
+    /* 开关关掉时返回 [1, 1] —— 粒子大小不跟随缩放，位置仍由 worldFromLocal 缩放。
+       ⚠️ 导出侧必须**做同样的补偿**（把 _GEN 的缩放乘回去），否则会出现
+          「预览里粒子大小没变、导进 Spine 里却变大了」。见 exportSpine 里的说明。 */
+    if (s && s.scaleSizeFollow === false) return [1, 1];
     return [Math.abs(systemScaleX(s)), Math.abs(systemScaleY(s))];
   }
 
@@ -18096,8 +18105,11 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 还没选轨道：在发射器位置上画个「轨道」提示，别让它看起来像没生效 */
         var wpo = worldFromLocal(s, Number(e.x) || 0, Number(e.y) || 0, time);
         var scx = cx + wpo[0] * zoom, scy = cy - wpo[1] * zoom;
+        /* 「还没选轨道」的提示圆圈画在发射点上，同样要跟随系统缩放
+           （它代表的就是发射器那一小块区域）。轨道本身不缩放 —— 那是场景对象。 */
+        var tgx = Math.abs(systemScaleX(s)), tgy = Math.abs(systemScaleY(s));
         ctx.beginPath();
-        ctx.arc(scx, scy, 14 * zoom, 0, Math.PI * 2);
+        ctx.ellipse(scx, scy, 14 * zoom * tgx, 14 * zoom * tgy, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.beginPath();
         ctx.moveTo(scx - 7 * zoom, scy + 7 * zoom); ctx.lineTo(scx + 7 * zoom, scy - 7 * zoom);
@@ -18120,7 +18132,16 @@ window.addEventListener('unhandledrejection', function (event) {
     var wp = worldFromLocal(s, lx, ly, time);
     var sx = cx + wp[0] * zoom;
     var sy = cy - wp[1] * zoom;
-    var k = zoom;
+    /* ⚠️ 系统缩放要跟着形状一起变（2026-12-14 用户反馈
+       「发射器形状不会跟随对象属性缩放变化」）：
+       以前 `k = zoom` 只含视图缩放，于是把系统放大 2 倍后**粒子散开了、
+       红色形状框却还是原来那么大** —— 框就框不住实际的发射范围了。
+       现在 `k` 再乘系统缩放：圆的半径 / 矩形的宽高 / 锥形的半径都翻倍。
+       两个轴不等时不能用 ctx.scale（会把描边拉成椭圆粗细），
+       所以在**每个形状的尺寸上**分别乘 X / Y —— 描边始终是均匀的细线。 */
+    var gsx = Math.abs(systemScaleX(s));
+    var gsy = Math.abs(systemScaleY(s));
+    var k = zoom;          /* 视图缩放：没有系统缩放时和以前完全一样 */
     ctx.save();
     ctx.translate(sx, sy);
     /* 系统旋转：整个图标（圆环 / 矩形框 / 锥形）跟着转，和粒子实际位置一致。
@@ -18138,27 +18159,30 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 实线：四段虚线在半径很小的时候只剩一两个点，看不出画的是什么形状。 */
     ctx.setLineDash([]);
     if (e.type === 'circle') {
+      /* 圆 / 圆环：两个轴缩放不等时会变成椭圆 —— 用 ctx.ellipse 按 X / Y 分别给半径，
+         这样框住的就是真实的（椭圆）发射范围。两轴相等时 ellipse 与 arc 等价。 */
       var r = Math.max(0, Number(e.radius) || 0) * k;
-      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(0, 0, r * gsx, r * gsy, 0, 0, Math.PI * 2); ctx.stroke();
       var ir = Math.max(0, Number(e.innerRadius) || 0) * k;
-      if (ir > 0) { ctx.beginPath(); ctx.arc(0, 0, ir, 0, Math.PI * 2); ctx.stroke(); }
+      if (ir > 0) { ctx.beginPath(); ctx.ellipse(0, 0, ir * gsx, ir * gsy, 0, 0, Math.PI * 2); ctx.stroke(); }
     } else if (e.type === 'rect') {
-      var w = Math.max(0, Number(e.width) || 0) * k;
-      var h = Math.max(0, Number(e.height) || 0) * k;
+      var w = Math.max(0, Number(e.width) || 0) * k * gsx;
+      var h = Math.max(0, Number(e.height) || 0) * k * gsy;
       ctx.strokeRect(-w / 2, -h / 2, w, h);
       /* 内宽 / 内高：中间那个空心洞的轮廓（和圆的内半径同一种画法，
          两个都为 0 时不画 —— 就是实心矩形）。 */
-      var iw2 = Math.min(Math.max(0, Number(e.innerWidth) || 0), Math.max(0, Number(e.width) || 0)) * k;
-      var ih2 = Math.min(Math.max(0, Number(e.innerHeight) || 0), Math.max(0, Number(e.height) || 0)) * k;
+      var iw2 = Math.min(Math.max(0, Number(e.innerWidth) || 0), Math.max(0, Number(e.width) || 0)) * k * gsx;
+      var ih2 = Math.min(Math.max(0, Number(e.innerHeight) || 0), Math.max(0, Number(e.height) || 0)) * k * gsy;
       if (iw2 > 0 && ih2 > 0) ctx.strokeRect(-iw2 / 2, -ih2 / 2, iw2, ih2);
     } else if (e.type === 'cone') {
       ctx.rotate(-rad(Number(e.rotation) || 0));
       var cr = Math.max(0, Number(e.coneRadius) || 0) * k;
+      var crx = cr * gsx, cry = cr * gsy;   /* 锥形半径也按 X / Y 分开（同上） */
       var half = rad(Math.max(0, Number(e.coneAngle) || 0)) / 2;
-      ctx.beginPath(); ctx.arc(0, 0, cr, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(half) * cr, -Math.sin(half) * cr); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(-half) * cr, -Math.sin(-half) * cr); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, cr, -half, half); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(0, 0, crx, cry, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(half) * crx, -Math.sin(half) * cry); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(-half) * crx, -Math.sin(-half) * cry); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(0, 0, crx, cry, 0, -half, half); ctx.stroke();
     } else {
       ctx.setLineDash([]);
       ctx.beginPath();
@@ -23712,6 +23736,10 @@ window.addEventListener('unhandledrejection', function (event) {
       ' aria-label="缩放复位（X / Y 都回到 1）">' +
       '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>' +
+      /* 「大小跟随缩放」开关（2026-12-14 按用户要求加在缩放行下面）：
+         开 = 粒子位置和自身大小都跟着缩放；关 = 只缩放位置（分布范围变），
+         粒子个头不变。 */
+      fCheck('大小跟随缩放', 'scaleSizeFollow', null, null, {}) +
       '';
     /* 「位置复位」2026-11-03 第二十五轮按用户要求搬到标题栏、放在「载入背景」
        左边；第三十轮又按用户要求搬回这里（图1 红框），文字删掉只留 ↺。
@@ -28552,6 +28580,19 @@ window.addEventListener('unhandledrejection', function (event) {
          是同一个效果。值为 1 时**不写字段**，老工程的 json 逐字节不变。 */
       var genSX = systemScaleX(s);
       var genSY = systemScaleY(s);
+      /* 「大小跟随缩放」关掉时的**补偿因子**（2026-12-14）。
+         ⚠️ 必须在这里（`simplifyAn` 定义之前）算好：动画里的缩放轨也要用它，
+            而 `simplifyAn` 是在下面被调用的；写在后面的话 `var` 提升拿到的是
+            undefined，`o.v[0] * undefined` 会直接产出 NaN 关键帧。
+         _GEN 那层的 scale 会顺着骨骼树传下来（Spine 里父骨骼 scale 自动带动
+         子骨骼大小），不抵消的话就会「预览里粒子没变大、导进 Spine 却变大了」。
+         位置仍被 _GEN 缩放（那正是开关关掉后该有的行为），只还原大小。
+         genScale 为 0 时不补偿（除以 0 会炸；那个轴本来就被压成一条线）。 */
+      var cmpX = 1, cmpY = 1;
+      if (s.scaleSizeFollow === false) {
+        cmpX = (Math.abs(genSX) > 1e-9) ? (1 / genSX) : 1;
+        cmpY = (Math.abs(genSY) > 1e-9) ? (1 / genSY) : 1;
+      }
       var genBone = { name: genName, parent: 'root' };
       if (Math.abs(genX) > 1e-6) genBone.x = spineR4(genX);
       if (Math.abs(genY) > 1e-6) genBone.y = spineR4(genY);
@@ -28661,7 +28702,12 @@ window.addEventListener('unhandledrejection', function (event) {
               time: k.t,
               pv: [k.x, k.y],
               rv: [rotU[ki]],
-              sv: [k.sc, k.sc2 == null ? k.sc : k.sc2],
+              /* 「大小跟随缩放」关掉时的补偿因子乘在**这里**（数据源头），
+                 而不是乘在拟合结果上 —— 因为 `p.sx`（静止姿态）是从同一条
+                 拟合结果里取的，两处各乘一次就变成「双重补偿」
+                 （实测 gen 2× + 不跟随时粒子骨骼算出 0.25 = 0.5×0.5）。
+                 只在这一处乘，轨道关键帧和静止姿态自动一致。 */
+              sv: [k.sc * cmpX, (k.sc2 == null ? k.sc : k.sc2) * cmpY],
               cv: spineRgbaParts(k.c, k.a),
               close: !!k.close
             };
@@ -28688,6 +28734,8 @@ window.addEventListener('unhandledrejection', function (event) {
           var trans = posFit.keys.map(function (o) { return { time: o.time, x: o.v[0], y: o.v[1] }; });
           var rot = rotFit.keys.map(function (o) { return { time: o.time, v: o.v[0] }; });
           var rotOut = rot.map(function (o) { var r = { time: o.time }; r[ver.rotKey] = o.v; return r; });
+          /* 缩放轨不再在这里乘补偿因子 —— 补偿已经在 dense 构造时做过了
+             （见那里的说明），这里再乘一次会双重补偿。 */
           var scale = sclFit.keys.map(function (o) { return { time: o.time, x: o.v[0], y: o.v[1] }; });
           /* 槽位颜色轨名按版本走：3.8 只认 color，4.x 只认 rgba，两个名字互斥。 */
           var color = colFit.keys.map(function (o) { return { time: o.time, color: spineHex(o.v) }; });
@@ -28755,7 +28803,15 @@ window.addEventListener('unhandledrejection', function (event) {
            会让「分离 XY 且 X=1、Y=2」这种配置的 Y 缩放整份丢失 ——
            动画侧因为轨道只有一个关键帧、且值正好等于静止姿态而跳过缩放轨道，
            静止姿态又没写 scaleY，Spine 里就回落到默认 1，粒子从竖长变回正方，
-           全程没有任何提示。 */
+           全程没有任何提示。
+           ⚠️ 2026-12-14：「大小跟随缩放」**关掉**时，`_GEN` 那层的缩放会顺着
+              骨骼树传下来（Spine 里父骨骼 scale 自动带动子骨骼大小），
+              于是预览里「粒子大小没变、导进 Spine 却变大了」。
+              所以这里**乘一个补偿因子** 1/genScale 把它抵消掉 ——
+              位置仍被 _GEN 缩放（那正是开关关掉后该有的行为），只是大小还原。
+              genScale 为 0 时不补偿（除以 0 会炸；那个轴本来就被压成一条线）。 */
+        /* 静止姿态直接用 p.sx / p.sy —— 它们已经从 dense 里带了补偿因子
+           （见 dense 构造处的说明），这里不能再乘一次。 */
         if (Math.abs(p.sx - 1) > 1e-6 || Math.abs(p.sy - 1) > 1e-6) {
           boneDef.scaleX = spineR4(p.sx);
           boneDef.scaleY = spineR4(p.sy);
@@ -32103,7 +32159,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.94',
+    version: '2.95',
     enter: enter,
     leave: leave,
     getState: function () {
