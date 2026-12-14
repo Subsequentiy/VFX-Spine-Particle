@@ -3162,7 +3162,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.82</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.83</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3290,7 +3290,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.82</span>
+          <span class="version">v2.83</span>
         </div>
       </div>
     </aside>
@@ -14257,7 +14257,11 @@ window.addEventListener('unhandledrejection', function (event) {
           strength: 500,
           strengthMin: 250,
           strengthMax: 500,
-          angle: -90
+          angle: -90,
+          /* 生命周期内重力（2026-12-14 按用户要求加）：曲线是**倍率**，乘在强度基准上。
+             放在模型默认值里，老工程读进来由 `newSystem` 骨架自动补齐（deepAssign 只盖
+             文件里有的字段），工程往返也因此稳定。语义见 updateParticles 里那段注释。 */
+          strengthCurve: { on: false, min: 0, max: 1, interp: 'linear', curve: [[0, 1], [1, 1]] }
         },
         /* 阻力（2026-11-03 第二十四轮，用户要求「增加阻力功能」）：
            速度按指数衰减 v *= e^(-k·dt)，k 就是这里的「强度」（1/秒）。
@@ -14282,7 +14286,9 @@ window.addEventListener('unhandledrejection', function (event) {
           strength: 300,
           strengthMin: 150,
           strengthMax: 300,
-          angle: 0
+          angle: 0,
+          /* 生命周期内风（2026-12-14 按用户要求加）：同重力，曲线当倍率。 */
+          strengthCurve: { on: false, min: 0, max: 1, interp: 'linear', curve: [[0, 1], [1, 1]] }
         },
         /* 噪波（2026-11-14 第五十二轮，用户要求「噪波强度支持随机」）：
            和重力 / 风一样加一个随机强度的区间。随机权重同样沿用
@@ -15821,6 +15827,15 @@ window.addEventListener('unhandledrejection', function (event) {
     var wFixed = Number(mWind.strength) || 0;
     var wMin = Number(mWind.strengthMin) || 0;
     var wMax = Number(mWind.strengthMax) || 0;
+    /* 「生命周期内重力 / 风」的曲线（2026-12-14 按用户要求加）。
+       在**粒子循环外**取一次引用和开关状态：
+         · 开关状态每帧只判一次，粒子循环里就只剩 `if (xxxCurveOn)`；
+         · 曲线对象本身是模型里的引用，用户拖点会直接改到它 ——
+           所以这里不能把它拷出来，必须每次读同一个对象。 */
+    var gravCurveCfg = mGrav.strengthCurve;
+    var gravityCurveOn = !!(gravCurveCfg && gravCurveCfg.on);
+    var windCurveCfg = mWind.strengthCurve;
+    var windCurveOn = !!(windCurveCfg && windCurveCfg.on);
     var faceMotionOn = !!s.base.faceMotion;
     /* 面向偏移：贴图本身不是朝右（+X）画的时候，用它把朝向掰回来。
        只在「面向运动」开着时才读（关着时这一行在面板上也是隐藏的）。 */
@@ -15839,6 +15854,14 @@ window.addEventListener('unhandledrejection', function (event) {
         var gs = gMode === 'random'
           ? lerp(gMin, gMax, p.gravRand == null ? 0.5 : p.gravRand)
           : gFixed;
+        /* 生命周期内重力（2026-12-14 按用户要求加）：曲线是**倍率**，乘在上面那个基准上。
+           ⚠️ 和漩涡那两条同一个语义（用户定下的规矩：先抽基准、再乘倍率），
+              所以「随机 250~500 + 曲线」是「每颗先抽一个 250~500 的基准，再乘曲线倍率」。
+           ⚠️ 只在 `on` 时求值 —— 关着时不进 curveAt，省掉每颗粒子每步一次采样
+              （这一段每秒要跑几十万次）。 */
+        if (gravityCurveOn) {
+          gs *= lifeCurveAt(gravCurveCfg, 'curve', clamp(p.age / p.life, 0, 1));
+        }
         ax += gcos * gs;
         ay += gsin * gs;
       }
@@ -15848,6 +15871,10 @@ window.addEventListener('unhandledrejection', function (event) {
         var ws = wMode === 'random'
           ? lerp(wMin, wMax, p.gravRand == null ? 0.5 : p.gravRand)
           : wFixed;
+        /* 生命周期内风：同上，曲线当倍率 */
+        if (windCurveOn) {
+          ws *= lifeCurveAt(windCurveCfg, 'curve', clamp(p.age / p.life, 0, 1));
+        }
         ax += wcos * ws;
         ay += wsin * ws;
       }
@@ -20899,7 +20926,10 @@ window.addEventListener('unhandledrejection', function (event) {
   function fTrailBlock() {
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
     var W = 'modifiers.trail.enabled=true';
-    return fCheck('拖尾', 'modifiers.trail.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
+    /* 标题带「（实验性）」（2026-12-14 按用户要求「拖尾后面增加（实验性）」）：
+       拖尾这条链路（历史点 → 网格带子 → 骨骼绑定 → 导出附件）比其它影响器复杂得多，
+       边界情况（极短生命、急弯、首尾循环接缝）都出过问题，标一下让用户心里有数。 */
+    return fCheck('拖尾（实验性）', 'modifiers.trail.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       /* 拖尾贴图整组放在**最上面**（2026-12-08 按用户要求）：
          它是「这条带子用什么图」的素材设定，比长度/宽度更靠前也更常调。
          ⚠️ 2026-12-11 按用户要求**删掉「拖尾贴图」那个开关**，默认始终打开
@@ -21408,6 +21438,21 @@ window.addEventListener('unhandledrejection', function (event) {
         if (cfg.curve2) delete cfg.curve2;
       }
       return cfg;
+    }
+    /* 「生命周期内重力 / 风」（2026-12-14 按用户要求加）：
+       和漩涡那两条一样，把 `modifiers.gravity.strengthCurve` /
+       `modifiers.wind.strengthCurve` 包装成曲线认识的形状。
+       ⚠️ 返回的**就是模型对象的引用**，所以画布拖点直接改到模型上。 */
+    if (key === 'gravityCurve' || key === 'windCurve') {
+      var mkey = (key === 'gravityCurve') ? 'gravity' : 'wind';
+      var mm = sys().modifiers && sys().modifiers[mkey];
+      if (!mm) return null;
+      var gc = mm.strengthCurve;
+      if (!gc || typeof gc !== 'object') {
+        gc = mm.strengthCurve = { on: false, min: 0, max: 1, interp: 'linear', curve: [[0, 1], [1, 1]] };
+      }
+      if (!Array.isArray(gc.curve) || gc.curve.length < 2) gc.curve = [[0, 1], [1, 1]];
+      return gc;
     }
     /* 数量曲线（2026-12-05）：同样是把 emission.countCurve 包装成曲线认识的形状 */
     if (key === 'count') {
@@ -23779,6 +23824,13 @@ window.addEventListener('unhandledrejection', function (event) {
          显示短了、读屏还是要能分清，所以每一行都补了 ariaName 保留全名。 */
       fModeRow('强度', 'modifiers.gravity.strengthMode', 'modifiers.gravity.strengthMin', 'modifiers.gravity.strengthMax', { step: 10, fixedPath: 'modifiers.gravity.strength', when: 'modifiers.gravity.enabled=true', ariaName: '重力强度' }) +
       fNum('方向', 'modifiers.gravity.angle', { step: 1, when: 'modifiers.gravity.enabled=true', ariaName: '重力方向' }) +
+      /* 生命周期内重力（2026-12-14 按用户要求加）：曲线是**倍率**，乘在「强度」那个
+         基准上（随机模式就是每颗粒子先抽的基准）。语义和「生命周期内速度」一致。
+         关掉重力时整行隐藏（when 条件跟着重力开关走）。 */
+      fLifeCurve('gravityCurve', '生命周期内重力', 10, {
+        pathBase: 'modifiers.gravity.strengthCurve',
+        when: 'modifiers.gravity.enabled=true'
+      }) +
       /* 风 / 阻力（2026-11-03 第二十四轮）：和重力并排摆，都是逐帧加在粒子上的力。
          风用和重力强度同一套「值 + ▾ 切固定随机」，阻力只有一个衰减系数，
          单值行就够（每颗粒子各用各的阻力，看不出区别，只是多一堆参数）。 */
@@ -23787,6 +23839,12 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 风向（2026-12-11 按用户要求）：改成「切换按钮 + 滑杆」——
          按钮按 0 → 90 → 180 → 270 → 0 循环，滑杆可填 0~360 任意角度。 */
       fAngleRow('方向', 'modifiers.wind.angle', { when: 'modifiers.wind.enabled=true', ariaName: '风向' }) +
+      /* 生命周期内风（2026-12-14 按用户要求加）：同上，曲线当倍率。
+         风向那一行是「按钮 + 滑杆 + 数字框」，这里另起一行放曲线编辑块。 */
+      fLifeCurve('windCurve', '生命周期内风', 10, {
+        pathBase: 'modifiers.wind.strengthCurve',
+        when: 'modifiers.wind.enabled=true'
+      }) +
       /* 阻力和「基础属性 → 生命周期内速度」互斥（2026-11-05 用户要求），
          这里也配一条反向的置灰：速度曲线开着时，阻力这一行同样点不动。
          自动关掉另一半的逻辑在 enforceEmissionRules 里。 */
@@ -31582,7 +31640,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.82',
+    version: '2.83',
     enter: enter,
     leave: leave,
     getState: function () {
