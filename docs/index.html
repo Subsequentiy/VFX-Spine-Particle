@@ -3215,8 +3215,9 @@ body.particle-active .sidebar { display: none !important; }
   transition: transform .15s ease;
 }
 .pt-imgs-head.is-collapsed .pt-imgs-caret { transform: rotate(-90deg); }
-/* 「（N 张）」那段已按用户要求删除（2026-12-07），对应样式一并清掉。 */
-.pt-imgs-head .pt-imgs-sum { color: var(--muted); font-size: 10px; margin-left: auto; }
+/* 「（N 张）」那段按用户要求删（2026-12-07）；「占比 100%」那段也删（2026-12-14）——
+   后者连 `<span id="pt-imgs-sum">` 带 `.pt-imgs-sum` 这条样式一起清掉了，
+   不留空元素 / 空规则。开关位置不受影响：`.pt-imgs-toggles` 自己有 margin-left:auto。 */
 /* 收起状态：列表与「添加贴图」按钮都隐藏，只剩标题行 */
 .pt-imgs.is-collapsed { display: none; }
 .pt-add-img.is-collapsed { display: none; }
@@ -3250,7 +3251,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.90</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.91</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3378,7 +3379,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.90</span>
+          <span class="version">v2.91</span>
         </div>
       </div>
     </aside>
@@ -23885,13 +23886,13 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 外观与资源并进「基础属性」：贴图和混合模式只影响粒子画出来长什么样，
          和上面那些数值是同一类东西，单独占一个折叠组只多一次展开。 */
       /* 贴图区加一行可点的折叠标题（2026-12-05）：贴图一多，整片卡片把右栏
-         顶得很长，找下面的参数要一直往下滚。收起之后只剩这一行，
-         标题上写明有几张、以及占比合计（合计正常恒为 100%，显示出来是给
-         「是不是漏了一张 / 权重被改乱了」一个即时反馈）。 */
+         顶得很长，找下面的参数要一直往下滚。收起之后只剩这一行。
+         （2026-12-14 按用户要求删掉标题行里那段「占比 100%」文字 ——
+           连同它的容器 `#pt-imgs-sum` 一起删：那个 span 的唯一作用就是显示这段话，
+           留着就是个永远空着、永远 display:none 的死元素。） */
       '<div class="pt-imgs-head" id="pt-imgs-head" role="button" tabindex="0" aria-expanded="true">' +
         '<span class="pt-imgs-caret">▾</span>' +
         '<span>粒子贴图</span>' +
-        '<span class="pt-imgs-sum" id="pt-imgs-sum"></span>' +
         /* 两颗开关（2026-12-07 按用户要求把原来那颗二合一拆开）：
              · 轴心：显示 / 隐藏每张贴图的「轴心 X / Y」两行
              · 占比：显示 / 隐藏「占比」那一行
@@ -26139,17 +26140,11 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!head) return;
     var imgs = sys().appearance.images;
     var n = imgs.length;
-    var sum = document.getElementById('pt-imgs-sum');
     var addBtn = document.getElementById('pt-add-img');
 
-    /* 「（N 张）」那一段按用户要求删掉了（2026-12-07）：标题行本来就只有
-       「粒子贴图」四个字加两颗开关，再加个张数显得挤；要看张数看列表就行。 */
-    if (sum) {
-      /* 「占比 100%」只在**占比开关打开**时才有意义 —— 关着的时候它反而会
-         让人以为「占比在别处」。 */
-      sum.textContent = (imagesPctShown && n > 0) ? '占比 100%' : '';
-      sum.style.display = (imagesPctShown && n > 0) ? '' : 'none';
-    }
+    /* 标题行右半边（那颗「占比 100%」文字 + 「（N 张）」）已按用户要求全部删掉
+       （2026-12-07 删「（N 张）」、2026-12-14 删「占比 100%」）：
+       标题行现在只有「▾ + 粒子贴图 + 两颗开关」，干净。 */
 
     var collapsed = imagesCollapsed && n > 0;
     /* 2026-12-05 按用户要求：一张贴图都没有时，这个标题行是**不可选状态**
@@ -32046,7 +32041,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.90',
+    version: '2.91',
     enter: enter,
     leave: leave,
     getState: function () {
