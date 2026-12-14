@@ -3010,16 +3010,32 @@ body.particle-active .sidebar { display: none !important; }
   background: #14171d; border: 1px solid var(--line-soft); color: var(--text);
   cursor: pointer; white-space: nowrap;
 }
-.pt-img-side .pt-img-row .pt-mode-arrow {
+/* 行尾 ▾ 用面板同款的 `.pt-cycle-arrow`（18×25 那个）。
+   卡片行只有 18px 高，所以压成 18×18；里面的三角由 `.pt-mode-arrow` 自己画。
+   ⚠️ 2026-12-14 的教训：我第一版把 `.pt-mode-arrow` 这个类直接写在 `<button>` 上，
+      那是**三角内部 span** 的样式（width/height = 0、pointer-events:none），
+      按钮等于 0×0 且点不动 —— 用户看到的就是「没有切换按钮」。 */
+.pt-img-side .pt-img-row .pt-cycle-arrow {
   width: 18px; height: 18px; padding: 0; flex: none;
   display: grid; place-items: center;
   border: 1px solid var(--line-soft); border-radius: 4px;
   background: #14171d; cursor: pointer;
 }
+.pt-img-side .pt-img-row .pt-cycle-arrow:hover { background: #1b2029; }
 .pt-img-side .pt-img-row .pt-color {
   width: 26px; height: 18px; padding: 0; flex: none;
   border: 1px solid var(--line-soft); border-radius: 4px; background: #14171d;
 }
+/* 颜色行的 ↺ 和透明度框（2026-12-14） */
+.pt-img-side .pt-img-row .pt-img-reset {
+  width: 18px; height: 18px; flex: none;
+  border: 1px solid var(--line-soft); border-radius: 4px;
+  background: #14171d; color: var(--muted); cursor: pointer;
+  font-size: 11px; line-height: 1; padding: 0;
+}
+.pt-img-side .pt-img-row .pt-img-reset:hover { background: #1b2029; color: var(--text); }
+.pt-img-side .pt-img-row .pt-img-alpha-num { width: 34px; }
+.pt-img-side .pt-img-row .pt-img-unit { flex: none; color: var(--muted); font-size: 9.5px; }
 .pt-img-side .pt-num {
   height: 18px; padding: 0 2px; font-size: 9.5px; text-align: right;
   border-radius: 4px; flex: none;
@@ -3191,7 +3207,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.85</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.86</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3319,7 +3335,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.85</span>
+          <span class="version">v2.86</span>
         </div>
       </div>
     </aside>
@@ -17024,6 +17040,15 @@ window.addEventListener('unhandledrejection', function (event) {
       return clamp(Math.round(a[i] * b[i] / 255), 0, 255);
     }));
   }
+  /* 每张贴图的整体透明度（2026-12-14 按用户要求加）。0~1，缺省 1 = 不透明。
+     预览（2D / WebGL）和导出三处都乘这一份，口径必须一致，
+     否则「画布看着半透明、导进 Spine 是全不透明」。 */
+  function imgAlphaOf(img) {
+    if (!img || img.colorAlpha == null) return 1;
+    var a = Number(img.colorAlpha);
+    if (!isFinite(a)) return 1;
+    return Math.max(0, Math.min(1, a));
+  }
   /* 导出侧专用的同款乘法：输入输出都是 '#rrggbb'（和 lifeColor 的返回一致），
      内部直接复用 imgColor —— 预览和导出必须同一个公式，否则「画布看着是A色、
      导进 Spine 是B色」。 */
@@ -19015,7 +19040,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 色标自带的不透明度乘进来（2026-11-03 第二十七轮）：默认全是 1，
          所以没动过这个参数的粒子，画出来和以前一模一样。 */
       var cs = lifeColorSample(life.color, u);
-      var alpha = clamp(lifeValue(life.opacity, u), 0, 1) * cs.a * ramp;
+      var alpha = clamp(lifeValue(life.opacity, u), 0, 1) * cs.a * ramp * imgAlphaOf(p.img >= 0 ? s.appearance.images[p.img] : null);
       /* 拖尾要不要画，和粒子本体透不透明是**两件事**（2026-12-08 修）：
          用户把粒子透明度调到 0 时，拖尾也跟着一起消失 —— 因为这里一句
          `if (alpha <= 0.002) continue;` 把整颗（含拖尾）都跳过了。
@@ -19517,7 +19542,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var p = parts[i];
       var u = clamp(p.age / p.life, 0, 1);
       var cs = lifeColorSample(life.color, u);
-      var alpha = clamp(lifeValue(life.opacity, u), 0, 1) * cs.a * ramp;
+      var alpha = clamp(lifeValue(life.opacity, u), 0, 1) * cs.a * ramp * imgAlphaOf(p.img >= 0 ? s.appearance.images[p.img] : null);
       var sf = lifeScale(life.scale, u);
       var trailVisible = false;
       if (trailCfg.enabled) {
@@ -24242,6 +24267,12 @@ window.addEventListener('unhandledrejection', function (event) {
           el.type !== 'range' && el.type !== 'checkbox') {
         return;
       }
+      /* 按百分比显示的框（data-unit="pct"，2026-12-14）：模型里存 0~1，界面显示 0~100。
+         取整 —— 百分比填整数就够，显示 55.0000001 没意义。 */
+      if (el.getAttribute('data-unit') === 'pct') {
+        el.value = (v == null || !isFinite(Number(v))) ? '100' : String(Math.round(Number(v) * 100));
+        return;
+      }
       /* 按帧显示的框（data-unit="frames"）：模型里是秒，这里乘 FPS 给帧数。
          取整 —— 帧是整数，显示 55.0000001 这种数没有意义。 */
       if (el.getAttribute('data-unit') === 'frames') {
@@ -24795,6 +24826,8 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 按帧填的框（data-unit="frames"）：界面帧 → 模型秒。
          和 syncControls 那边的「秒 → 帧」互为一对。 */
       if (el.getAttribute('data-unit') === 'frames') val = val / SPINE_FPS;
+      /* 按百分比填的框（data-unit="pct"）：模型里存 0~1，界面填 0~100 */
+      else if (el.getAttribute('data-unit') === 'pct') val = val / 100;
     } else if (kind === 'numstr') {
       /* 值存在 data-cycle-opts 里是字符串（如方向 "1" / "-1"），
          但模型里要的是数字 —— 类别开关用它。 */
@@ -25714,6 +25747,9 @@ window.addEventListener('unhandledrejection', function (event) {
           blend: (im && (im.blend === 'normal' || im.blend === 'add')) ? im.blend
             : ((restored.appearance && restored.appearance.blend === 'add') ? 'add' : 'normal'),
           color: (im && typeof im.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(im.color)) ? im.color : '#ffffff',
+          /* 贴图整体透明度（2026-12-14）：老工程没有这个字段 → 按 1（不透明）补 */
+          colorAlpha: (im && im.colorAlpha != null && isFinite(Number(im.colorAlpha)))
+            ? Math.max(0, Math.min(1, Number(im.colorAlpha))) : 1,
           url: '',          /* 空 = 还没认领到像素，渲染时走默认白块 */
           img: null
         };
@@ -25929,26 +25965,41 @@ window.addEventListener('unhandledrejection', function (event) {
              挪进来之后侧栏自己变成多行 flex 列，卡片高度跟着长，三样都露出来。 */
           ((imagesPctShown || imagesPivotShown) ? '' :
             '<span class="pt-img-fname">' + escapeHtml(im.name) + '</span>') +
-          /* 每张贴图自己的**混合模式 + 染色**（2026-12-14 按用户要求加）：
-             常驻显示（不再挂在占比 / 轴心那两颗开关下面）—— 它是「这张图怎么画」，
-             和占比 / 轴心一样属于贴图本身。
-             混合用 `data-cycle-val` + 行尾 ▾，和面板里其它「值 + 箭头」行同一套机制，
-             点值格或点箭头都能切；颜色用 `input[type=color]`，和拖尾固定色同款。
-             ⚠️ 这一行的容器同时带 `pt-field` 类（`.pt-img-row.pt-field`）：
-                箭头的点击处理是用 `closest('.pt-field')` 找同行值格的，
-                不带这个类就找不到、点了没反应。
-                CSS 那边配了一条 `display:flex` 覆盖，免得被 `.pt-field` 的网格接管。 */
+          /* 每张贴图自己的**混合模式 + 颜色 + 透明度**（2026-12-14 按用户要求加）。
+             行序按用户指定：**混合 → 颜色 → 占比 → 轴心**（前两行常驻，
+             后两行仍跟各自的视图开关走）。
+             ⚠️ 箭头按钮的类名必须是 `pt-cycle-arrow`（和面板里其它「值 + ▾」行一致）。
+                我第一版写成了 `pt-mode-arrow` —— 那是**三角内部 span** 的样式类
+                （`width:0;height:0` + **`pointer-events:none`**），
+                套到按钮上等于把它变成一个点不到也看不见的 0×0 三角，
+                用户看到的就是「没有切换按钮、只能点文字」（第 2 条反馈）。
+             ⚠️ 行的容器同时带 `pt-field` 类（`.pt-img-row.pt-field`）：
+                箭头的点击处理用 `closest('.pt-field')` 找同行值格，
+                不带这个类就找不到；CSS 那边配了 `display:flex` 覆盖免得被网格接管。 */
           '<span class="pt-img-row pt-field">' +
             '<span class="pt-img-cap" title="这张贴图的混合方式：正常 = 直接覆盖，相加 = 叠加提亮（和导出到 Spine 的槽位混合模式一致）">混合</span>' +
             '<span class="pt-cycle-val" data-cycle-val="appearance.images.' + i + '.blend"' +
               ' data-cycle-opts="normal:正常,add:相加">' +
               ((im.blend === 'add') ? '相加' : '正常') + '</span>' +
-            '<button class="pt-mode-arrow" type="button" data-cycle-arrow="appearance.images.' + i + '.blend"' +
-              ' aria-label="贴图混合模式：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
+            '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="appearance.images.' + i + '.blend"' +
+              ' aria-label="贴图混合模式：切换到下一个"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
+          '</span>' +
+          /* 颜色那一行：取色器 + ↺（重置为纯白）+ 透明度（按 % 填，模型里存 0~1）。
+             透明度用 `data-unit="pct"`：写模型前 ÷100、回填时 ×100，
+             和「延迟发射」按帧填是同一套双向换算（见 syncPath / onFieldInput）。 */
+          '<span class="pt-img-row pt-field">' +
             '<span class="pt-img-cap" title="这张贴图的固定染色：会和生命期颜色相乘。默认纯白 = 不染色">颜色</span>' +
             '<input class="pt-color" type="color" data-path="appearance.images.' + i + '.color"' +
               ' value="' + escapeHtml(/^#[0-9a-fA-F]{6}$/.test(String(im.color || '')) ? im.color : '#ffffff') + '"' +
               ' aria-label="贴图颜色">' +
+            '<button class="pt-img-reset" type="button" data-img-color-reset="' + i + '"' +
+              ' aria-label="贴图颜色重置为纯白" title="把这张贴图的颜色重置为纯白（= 不染色）">↺</button>' +
+            '<span class="pt-img-cap" title="这张贴图的整体透明度：和生命期透明度相乘。100% = 不透明">透明</span>' +
+            '<input class="pt-num pt-img-alpha-num" type="number" min="0" max="100" step="1"' +
+              ' data-path="appearance.images.' + i + '.colorAlpha" data-kind="num" data-unit="pct"' +
+              ' value="' + (isFinite(Number(im.colorAlpha)) && im.colorAlpha != null ? Math.round(Number(im.colorAlpha) * 100) : 100) + '"' +
+              ' aria-label="贴图透明度（%）">' +
+            '<span class="pt-img-unit">%</span>' +
           '</span>' +
           (imagesPctShown ? '<span class="pt-img-row">' +
             '<span class="pt-img-cap">占比</span>' +
@@ -26523,6 +26574,7 @@ window.addEventListener('unhandledrejection', function (event) {
                     但界面是空的、点上去也看不出变化。） */
             blend: 'normal',
             color: '#ffffff',
+            colorAlpha: 1,
             url: url,
             img: img
           });
@@ -27874,7 +27926,7 @@ window.addEventListener('unhandledrejection', function (event) {
           rot: spineR4(Number(p.rot) || 0),
           sc: scx,
           sc2: scy,
-          a: spineR4(clamp(lifeValue(life.opacity, u), 0, 1) * lifeColorAlpha(life.color, u)),
+          a: spineR4(clamp(lifeValue(life.opacity, u), 0, 1) * lifeColorAlpha(life.color, u) * imgAlphaOf(p.img >= 0 ? s.appearance.images[p.img] : null)),
           c: exportTintOf(s, p, lifeColor(life.color, u)),
           /* 拖尾（2026-12-08）：这一帧的带子几何（中心线 + 每列一半宽度）。
              只在这颗粒子开了拖尾时才有值；导出侧按它生成骨骼链的关键帧。
@@ -27940,7 +27992,7 @@ window.addEventListener('unhandledrejection', function (event) {
             rot: spineR4(Number(p.rot) || 0),
             sc: scxEnd,
             sc2: scyEnd,
-            a: spineR4(clamp(lifeValue(life.opacity, 1), 0, 1) * lifeColorAlpha(life.color, 1)),
+            a: spineR4(clamp(lifeValue(life.opacity, 1), 0, 1) * lifeColorAlpha(life.color, 1) * imgAlphaOf(p.img >= 0 ? s.appearance.images[p.img] : null)),
             c: exportTintOf(s, p, lifeColor(life.color, 1)),
             close: true
           });
@@ -30837,6 +30889,25 @@ window.addEventListener('unhandledrejection', function (event) {
         onPosReset();
         return;
       }
+      /* 贴图「颜色」行尾的 ↺（2026-12-14 按用户要求加）：把这张贴图的颜色重置为纯白
+         （= 不染色）。单开一支是因为通用的 `data-num-reset` 只认数字目标值，
+         而这里要写的是颜色字符串（#ffffff）。 */
+      var icr = event.target.closest('[data-img-color-reset]');
+      if (icr) {
+        var icrI = Number(icr.getAttribute('data-img-color-reset'));
+        var icrS = sys();
+        if (icrS && icrS.appearance && icrS.appearance.images && icrS.appearance.images[icrI]) {
+          icrS.appearance.images[icrI].color = '#ffffff';
+          var icrPath = 'appearance.images.' + icrI + '.color';
+          syncPath(icrPath);
+          spriteCacheReset();          /* 贴图缓存按颜色存，颜色变了必须清 */
+          scheduleResim();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+          status('贴图颜色已重置为纯白', 1600);
+        }
+        return;
+      }
       /* 通用「重置为默认值」按钮（2026-12-12 按用户要求，用于吸附的
          吸附半径 / 吸附时长 / 延迟时间 / 弧度）。
          属性上自带路径 (`data-num-reset`) 和目标值 (`data-reset-to`)，
@@ -31810,7 +31881,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.85',
+    version: '2.86',
     enter: enter,
     leave: leave,
     getState: function () {
