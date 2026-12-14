@@ -3162,7 +3162,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.78</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.79</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3290,7 +3290,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.78</span>
+          <span class="version">v2.79</span>
         </div>
       </div>
     </aside>
@@ -14086,7 +14086,11 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 曲线弧度（2026-12-12 按用户要求「弧度我能控制吗，在界面中增加 UI」）。
          含义见 updateParticles 里 CURVE_BULGE 处：控制点沿连线法线偏移的比例。
          0.5 = 默认观感。 */
-      absorbBulge: 0.5
+      absorbBulge: 0.5,
+      /* 曲线侧向（2026-12-14 按用户要求做成三模式 UI）：
+         'up' 全部朝上 / 'down' 全部朝下 / 'both' 随机分两股（= 原来的行为，保留为默认）。
+         只在「吸附方式 = 曲线」时有意义。 */
+      absorbSide: 'both'
     };
   }
 
@@ -15067,7 +15071,7 @@ window.addEventListener('unhandledrejection', function (event) {
           var st = p[k];
           if (!out) out = {};
           out[k] = st ? {
-            fired: !!st.fired, done: !!st.done, side: st.side,
+            fired: !!st.fired, done: !!st.done, side: st.side, sideFixed: st.sideFixed,
             x0: st.x0, y0: st.y0, t0: st.t0, gLast: st.gLast
           } : st;
         }
@@ -15085,7 +15089,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!Object.prototype.hasOwnProperty.call(packed, k)) continue;
       var v = packed[k];
       dst[k] = v ? {
-        fired: !!v.fired, done: !!v.done, side: v.side,
+        fired: !!v.fired, done: !!v.done, side: v.side, sideFixed: v.sideFixed,
         x0: v.x0, y0: v.y0, t0: v.t0, gLast: v.gLast
       } : v;
     }
@@ -16017,18 +16021,32 @@ window.addEventListener('unhandledrejection', function (event) {
             aState.fired = true;
             aState.x0 = p.x; aState.y0 = p.y;
             aState.t0 = (aMode === 'global') ? (Number(time) || 0) : (Number(p.age) || 0);
-            /* ★ 曲线侧向（2026-12-12 按用户要求「粒子随机分两侧飞」）：
+            /* ★ 曲线侧向（2026-12-12 加，2026-12-14 按用户要求改成可控三模式）。
                二次贝塞尔的控制点可以在连线的**两侧**，参考站2 的粒子状态里
                就有一个 `attractionCurveSide`（默认 1），说明它是**每颗粒子**的一份。
-               这里让每颗粒子出生时随机取 ±1，于是同一批粒子会分成**两股**，
-               一股向上鼓、一股向下鼓 —— 用户图里那「两条弧」就是这个效果。
-               ⚠️ 只在**曲线**模式用；直线模式没有侧向可言，抽不抽都不影响结果。
-               ⚠️ 用**已有的** `p.gravRand`（每颗粒子出生时抽好的那个 0~1 随机数），
+               最早这里是「每颗粒子随机取 ±1」→ 自动分成两股；
+               用户随后要求「改为我控制，三种模式：上一股 / 下一股 / 上下两股」，
+               于是改成读 `mForce.absorbSide`：
+                 'up'   → 全部走**朝上**那股弧（世界坐标 +Y 侧）
+                 'down' → 全部走**朝下**那股弧（−Y 侧）
+                 'both' → 每颗粒子随机取一侧（就是原来那套，保留下来当默认）
+               ⚠️ 只在**曲线**模式用；直线模式没有侧向可言，取了也不影响结果。
+               ⚠️ 'both' 用**已有的** `p.gravRand`（每颗粒子出生时抽好的那个 0~1 随机数），
                   不额外调 rng() —— 和力场强度随机 / 噪波那几处同一个做法，
                   避免在「发射」和「更新」两条随机流之间插队（会让预热与重放的
-                  序列对不上、首尾循环接缝抖）。 */
-            var sideRnd = (p.gravRand == null) ? 0.5 : p.gravRand;
-            aState.side = (sideRnd < 0.5) ? -1 : 1;
+                  序列对不上、首尾循环接缝抖）。
+               ⚠️ up / down 的**符号在世界里算**（见下面是 side 的地方）：
+                  法线方向跟着「起点→吸附点」的走向变，所以不能在这里写死 ±1，
+                  否则同样叫「上一股」，方向不同的一段连线会鼓到下面去。 */
+            var sideMode = String(mForce.absorbSide || 'both');
+            if (sideMode === 'both') {
+              var sideRnd = (p.gravRand == null) ? 0.5 : p.gravRand;
+              aState.side = (sideRnd < 0.5) ? -1 : 1;
+              aState.sideFixed = false;
+            } else {
+              aState.side = (sideMode === 'down') ? -1 : 1;
+              aState.sideFixed = true;      /* 固定侧：符号留到下面按世界方向校正 */
+            }
           }
 
           /* 进入吸附半径 = 到达 */
@@ -16055,17 +16073,18 @@ window.addEventListener('unhandledrejection', function (event) {
                ① 控制点取**起终点连线的中点、沿其法线方向偏移**，
                   不再沿「粒子当时的运动方向」外推 —— 依据参考站2 粒子状态里的
                   `attractionCurveSide`（一个「曲线往哪一侧鼓」的字段）。
-               ② 侧向**每颗粒子随机取 ±1**（见上面 fired 分支里的 aState.side），
-                  于是同一批粒子分成**两股**、形成上下两条弧。
-                  这就是用户图里那「两条弧」——一股向上鼓、一股向下鼓。
-               `CURVE_BULGE` = 偏移量占连线长度的比例（0.5，估值）。
-               ⚠️ 注意：**同一起点的粒子不再重合**了 —— 它们会按各自的 side
-                  分成两股走。这是刻意的行为改变（用户明确要求「随机分两侧飞」）。
+               ② 侧向由 `absorbSide` 控制（2026-12-14 按用户要求改成三模式）：
+                    'up' 全部朝上鼓 / 'down' 全部朝下鼓 / 'both' 随机分两股。
+               `CURVE_BULGE` = 偏移量占连线长度的比例，由「弧度」滑杆控制。
+               ⚠️ **「上 / 下」必须按世界坐标判，不能写死法线的 ±1**：
+                  法线是「连线逆时针转 90°」，它朝上是朝下取决于连线的走向 ——
+                  起点在左、吸附点在右时法线朝上；反过来法线就朝下。
+                  若直接乘固定符号，同一句「上一股」在方向不同的连线上会鼓到下面去。
+                  所以这里先算出法线，再按它的 **y 分量为正/负** 去对齐「上 / 下」。
                ⚠️ 直线模式没有侧向可言，那一条路径**不受影响**。 */
             var dxs = fx - aState.x0, dys = fy - aState.y0;
             var span = Math.sqrt(dxs * dxs + dys * dys);
             var midx = (aState.x0 + fx) / 2, midy = (aState.y0 + fy) / 2;
-            /* 法线 = 连线方向逆时针转 90°，乘本颗粒子的 side（±1）决定朝哪侧鼓 */
             /* 弧度系数（2026-12-12 按用户要求做成可调 UI「弧度」）。
                0 = 控制点落在连线上（退化成正对，等于直线）；0.5 = 默认；
                越大越往外鼓。范围在 UI 上限制 0~2，这里再兜一次底。 */
@@ -16074,6 +16093,9 @@ window.addEventListener('unhandledrejection', function (event) {
             var side = (aState.side === -1) ? -1 : 1;
             var nrmx = 0, nrmy = 0;
             if (span > 1e-6) { nrmx = -dys / span; nrmy = dxs / span; }
+            /* 固定侧（up / down）时，用世界坐标把符号校正成「法线朝上为正」：
+               法线朝下（nrmy < 0）就把符号翻过来，这样 up 永远是屏幕上方那股。 */
+            if (aState.sideFixed && nrmy < 0) side = -side;
             var cxp = midx + nrmx * span * CURVE_BULGE * side;
             var cyp = midy + nrmy * span * CURVE_BULGE * side;
             var iu = 1 - u;
@@ -23848,6 +23870,18 @@ window.addEventListener('unhandledrejection', function (event) {
                 我第一版写成 `A + ',…path=curve'`，于是「吸附方式=曲线」单独成立时
                 这一行就显示 —— 而 curve 是默认值，结果**力场关着它也照样在**
                 （用户报的「关闭力场弧度还在」就是这个）。 */
+          /* 曲线侧向（2026-12-14 按用户要求「改为我控制，增加 UI，三种模式：
+             上一股 / 下一股 / 上下两股」）。
+             原来这里是「每颗粒子随机分两侧」写死的，现在做成可选项：
+               up   全部走朝上那股弧
+               down 全部走朝下那股弧
+               both 每颗粒子随机取一侧（= 原来那套行为，保留为默认）
+             「上 / 下」在世界坐标里判（见 updateParticles 里 sideFixed 的说明）——
+             不能写死法线符号，否则连线方向一反，「上一股」就鼓到下面去了。
+             和「弧度」一样只在曲线模式显示（直线没有侧向）。 */
+          fCycle('曲线侧向', 'modifiers.forces.<SEL>.absorbSide',
+            [['up', '上一股'], ['down', '下一股'], ['both', '上下两股']],
+            A + ';modifiers.forces.<SEL>.absorbPath=curve', true) +
           fSliderNum('弧度', 'modifiers.forces.<SEL>.absorbBulge',
             { min: 0, max: 2, step: 0.05,
               when: A + ';modifiers.forces.<SEL>.absorbPath=curve',
@@ -25459,6 +25493,7 @@ window.addEventListener('unhandledrejection', function (event) {
         if (q.absorbDelayMode === undefined) q.absorbDelayMode = 'particle';
         if (q.absorbPath === undefined) q.absorbPath = 'curve';
         if (q.absorbBulge === undefined) q.absorbBulge = 0.5;
+        if (q.absorbSide === undefined) q.absorbSide = 'both';
         /* 老字段清掉，不再参与运行 */
         delete q.snapToCenter;
       });
@@ -31498,7 +31533,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.78',
+    version: '2.79',
     enter: enter,
     leave: leave,
     getState: function () {
