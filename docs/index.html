@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.97</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.98</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3378,7 +3378,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.97</span>
+          <span class="version">v2.98</span>
         </div>
       </div>
     </aside>
@@ -23985,10 +23985,14 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>' +
       '<div class="pt-imgs" id="pt-images"></div>' +
       '<button class="pt-add-img" id="pt-add-img" type="button">＋ 添加粒子贴图（可多选）</button>' +
-      /* 混合模式只有「正常 / 相加」两个值，2026-10-31 第三轮从下拉换成
-         和「速度」一样的「值 + ▾」开关行：点一下直接换，不用先展开。
-         2026-11-02 第十三轮：行末那颗 ▾ 按用户要求去掉，只剩值那一格。 */
-      fCycle('混合模式', 'appearance.blend', [['normal', '正常'], ['add', '相加']], '', true) +
+      /* 混合模式：**系统级那一行已删除**（2026-12-14 按用户要求，
+         用户原话「删除红框内的，保留每张贴图独立混合模式」）。
+         现在混合模式只存在于**每张贴图上**（贴图卡片的「混合模式」行）。
+         `appearance.blend` 这个字段**仍然保留**，角色变成「老工程的回落值」：
+           · imgBlend(img, s) 里，贴图自己没写 blend 时回落到系统这一档
+             —— 老工程（那时还没有每贴图混合）导入后的观感因此保持不变；
+           · 渲染分遍扫描（needAdd / needNormal）在没有贴图时也用它。
+         所以它**不是**死字段，别顺手删掉。 */
       /* 速度行在「漩涡」开启时置灰、不可选（2026-12-08 按用户要求）：
          漩涡的位置由极坐标直接决定（半径 + 角度），粒子的初始速度不参与移动，
          留着可点只会让人以为它还在起作用。offWhen 存的是「什么时候能用」，
@@ -31682,8 +31686,12 @@ window.addEventListener('unhandledrejection', function (event) {
         base: s.base, life: s.life, modifiers: s.modifiers,
         timeline: s.timeline, blend: s.appearance.blend,
         images: s.appearance.images.map(function (im) {
-          /* weight / 轴心都是「会被用户拨、要能撤销」的值，必须进指纹 */
-          return [im.id, im.name, im.weight, im.scale, im.pivotX, im.pivotY, im.url];
+          /* weight / 轴心都是「会被用户拨、要能撤销」的值，必须进指纹。
+             ⚠️ 2026-12-14 补：每张贴图的 blend / color / colorAlpha 也是
+                 用户可以改的，而且**不带动 url**（改颜色不会换图），
+                 漏出指纹就会「改了颜色但撤销栈不记」—— 类型进去就退不回去了。 */
+          return [im.id, im.name, im.weight, im.scale, im.pivotX, im.pivotY, im.url,
+            im.blend, im.color, im.colorAlpha];
         })
       };
     })) +
@@ -32182,7 +32190,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.97',
+    version: '2.98',
     enter: enter,
     leave: leave,
     getState: function () {
