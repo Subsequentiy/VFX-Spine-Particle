@@ -3162,7 +3162,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.79</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.80</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3290,7 +3290,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.79</span>
+          <span class="version">v2.80</span>
         </div>
       </div>
     </aside>
@@ -23880,7 +23880,7 @@ window.addEventListener('unhandledrejection', function (event) {
              不能写死法线符号，否则连线方向一反，「上一股」就鼓到下面去了。
              和「弧度」一样只在曲线模式显示（直线没有侧向）。 */
           fCycle('曲线侧向', 'modifiers.forces.<SEL>.absorbSide',
-            [['up', '上一股'], ['down', '下一股'], ['both', '上下两股']],
+            [['up', '上'], ['down', '下'], ['both', '上下']],
             A + ';modifiers.forces.<SEL>.absorbPath=curve', true) +
           fSliderNum('弧度', 'modifiers.forces.<SEL>.absorbBulge',
             { min: 0, max: 2, step: 0.05,
@@ -31533,7 +31533,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.79',
+    version: '2.80',
     enter: enter,
     leave: leave,
     getState: function () {
