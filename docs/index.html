@@ -3153,7 +3153,13 @@ body.particle-active .sidebar { display: none !important; }
      · 后缀：`%` 和 `X` / `Y` 徽标各占同样宽度，且在框内居中
    这样「[70] %」「[-60] X」「[40] Y」的方框严丝合缝地对齐。 */
 .pt-img-side .pt-img-cap {
-  font: 9.5px var(--sans); color: var(--text-2);
+  /* 颜色 = 金色（2026-12-14 按用户要求「这些改颜色，之前让你改过，一模一样的金色」）。
+     用的是和「生命周期内速度 / 力场 / 拖尾网格列」那些标签**完全同一条**：
+     `var(--warn, #f0b862)`（`--warn` 未定义 → 落到 #f0b862 = rgb(240,184,98)）。
+     直接写在这里而不是加 `.pt-gold` 类：这些标签**全部**要金色，
+     而 `.pt-gold` 单类会被更靠后的 `.pt-label` 规则盖掉（见 CSS 顶部那条注释），
+     直接改本规则省掉那层优先级坑。 */
+  font: 9.5px var(--sans); color: var(--warn, #f0b862);
   /* ⚠️ 宽度 2026-12-14 改成 100%（原来写死 22px）：那时行是 flex，
      22px 是「占比 / 轴心」这种两个字的宽度；现在行是**五列网格**，
      标签占第 1 列（44px），写死 22px 会让「混合模式」溢出被截成「混...」。
@@ -3244,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.89</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.90</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3372,7 +3378,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.89</span>
+          <span class="version">v2.90</span>
         </div>
       </div>
     </aside>
@@ -32040,7 +32046,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.89',
+    version: '2.90',
     enter: enter,
     leave: leave,
     getState: function () {
