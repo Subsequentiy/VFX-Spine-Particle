@@ -2999,9 +2999,13 @@ body.particle-active .sidebar { display: none !important; }
   display: flex; padding: 0; border: 0; background: none;
   grid-template-columns: none;
 }
-/* 这一行里的值格 + 箭头：比面板里的小一号，和缩略图卡片的行高对齐 */
+/* 这一行里的值格 + 箭头：比面板里的小一号，和缩略图卡片的行高对齐。
+   ⚠️ 必须把 `width` 也覆盖成 auto：`.pt-cycle-val` 自己带着 `width:100%`
+      （它平时是独占一整格的值格），在 flex 行里 `flex:0 0 auto` 挡不住它 ——
+     基准宽度仍是容器的 100%，于是这一格吃掉整行、「颜色」和取色器被挤到行外
+     （实测值格 201px、取色器 x=1910 已经在卡片右边缘外面）。 */
 .pt-img-side .pt-img-row .pt-cycle-val {
-  height: 18px; line-height: 18px; padding: 0 4px; font-size: 9.5px;
+  width: auto; height: 18px; line-height: 18px; padding: 0 4px; font-size: 9.5px;
   border-radius: 4px; flex: 0 0 auto; min-width: 0;
   background: #14171d; border: 1px solid var(--line-soft); color: var(--text);
   cursor: pointer; white-space: nowrap;
@@ -3187,7 +3191,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.84</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.85</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3315,7 +3319,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.84</span>
+          <span class="version">v2.85</span>
         </div>
       </div>
     </aside>
@@ -24295,7 +24299,13 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 「混合模式」那种循环开关：值那格显示当前选项的中文名，
        选项表就存在按钮的 data-cycle-opts 上，不另开一张映射表。 */
     Array.prototype.forEach.call(document.querySelectorAll('#particle-view [data-cycle-val]'), function (btn) {
-      btn.textContent = cycleLabel(btn, pathGet(s, btn.getAttribute('data-cycle-val')));
+      /* ⚠️ 兜底（2026-12-14）：`appearance.images.N.blend` 在**老工程**里没有这个字段，
+         取到 undefined 会让值格渲染成空白（看着像「没有混合模式」）。
+         这里按「缺省 = normal」显示，和 imgBlend() 的回落规则保持一致。 */
+      var cvPath = btn.getAttribute('data-cycle-val') || '';
+      var cvVal = pathGet(s, cvPath);
+      if (cvVal === undefined && /^appearance\.images\.\d+\.blend$/.test(cvPath)) cvVal = 'normal';
+      btn.textContent = cycleLabel(btn, cvVal);
     });
     updateVisibility();
     renderImages();
@@ -25911,6 +25921,14 @@ window.addEventListener('unhandledrejection', function (event) {
            两颗都关着时卡片改显示**文件名**（下面 nameLine 那一支），
            否则只剩一个缩略图、分不清哪张是哪张。 */
         ('<span class="pt-img-side">' +
+          /* 文件名（2026-12-07 加）—— 2026-12-14 从「侧栏的**兄弟**」挪到**侧栏内部**：
+             侧栏以前是「占比/轴心开着才渲染」，和文件名互斥，两者都占
+             `grid-column:2; grid-row:1` 也不会撞车；现在侧栏是常驻的（混合/颜色要一直在），
+             两个网格项落进同一个格子会**重叠**，实测卡片只有 26px 高、
+             只看得见文件名，混合/颜色那一整行被压在下面看不见。
+             挪进来之后侧栏自己变成多行 flex 列，卡片高度跟着长，三样都露出来。 */
+          ((imagesPctShown || imagesPivotShown) ? '' :
+            '<span class="pt-img-fname">' + escapeHtml(im.name) + '</span>') +
           /* 每张贴图自己的**混合模式 + 染色**（2026-12-14 按用户要求加）：
              常驻显示（不再挂在占比 / 轴心那两颗开关下面）—— 它是「这张图怎么画」，
              和占比 / 轴心一样属于贴图本身。
@@ -25971,13 +25989,9 @@ window.addEventListener('unhandledrejection', function (event) {
               ' aria-label="重置轴心 Y" title="把轴心 Y 重置为 0（= 贴图垂直正中）">↺</button>' +
           '</span>' : '') +
         '</span>') +
-        /* 两颗**视图开关**都关着时显示文件名（2026-12-07 按用户要求）。
-           ⚠️ 2026-12-14 起侧栏块是**常驻**的（因为混合 / 颜色要一直在），
-              所以这里判的仍然是「占比 / 轴心」那两颗开关，不是侧栏块有没有。
-           只要有一颗开关开着（占比 / 轴心任一行出现了），就不再显示名字 ——
-           那时卡片已经够高，再挤一行反而更乱。 */
-        ((imagesPctShown || imagesPivotShown) ? '' :
-          '<span class="pt-img-fname">' + escapeHtml(im.name) + '</span>') +
+        /* 文件名已经在**侧栏内部**生成了（见上面 pt-img-side 开头那段说明）。
+           这里不再重复渲染 —— 以前它是侧栏的兄弟节点，两者互斥（三元），
+           侧栏改成常驻之后两个网格项会落进同一格、互相遮挡。 */
         '</div>';
     });
     dom.images.innerHTML = html;
@@ -26500,6 +26514,15 @@ window.addEventListener('unhandledrejection', function (event) {
             scale: 1,
             pivotX: 0,      /* 轴心默认居中（0,0 = 贴图正中），和以前画法一致 */
             pivotY: 0,
+            /* 每张贴图的混合模式 + 染色（2026-12-14）：**新上传的贴图也要带上这两个默认值**。
+               ⚠️ 一开始只在 applyProject（读工程）那条路上补了默认值，漏了上传这条 ——
+                  于是新加的贴图 `im.blend === undefined`，而值格的显示是
+                  `cycleLabel(btn, pathGet(...))`，拿到 undefined 会渲染成**空白**：
+                  界面看着像「混合模式没有」，用户报的「没法修改、颜色也没有」有一半是这个。
+                  （功能上 imgBlend() 会回落到系统级，所以渲染/导出其实是对的，
+                    但界面是空的、点上去也看不出变化。） */
+            blend: 'normal',
+            color: '#ffffff',
             url: url,
             img: img
           });
@@ -30952,6 +30975,15 @@ window.addEventListener('unhandledrejection', function (event) {
          以前这一支是「点值格 = 切下一个」，容易误触（想选文字就切了值）。 */
       var cycle = event.target.closest('[data-cycle-val]');
       if (cycle) {
+        /* ⚠️ 2026-12-14 局部例外：贴图卡片里的「混合」值格**可以点**。
+           用户 2026-12-07 要求过「值格纯显示、只走行尾 ▾」（怕误触），
+           那条规则在右栏的独立行里是对的；但贴图卡片里这一格只有 29px 宽、
+           旁边的 ▾ 又小，用户第一反应就是点文字（实测「贴图混合模式没法修改」
+           就是点了值格没反应）。所以只对 `appearance.images.*` 这一组放开，
+           其它行保持原样。 */
+        if (/^appearance\.images\./.test(cycle.getAttribute('data-cycle-val') || '')) {
+          onCycleToggle(cycle);
+        }
         return;
       }
       /* 轨道选择行的行尾 ▾（2026-12-08 按用户要求新增）：
@@ -31778,7 +31810,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.84',
+    version: '2.85',
     enter: enter,
     leave: leave,
     getState: function () {
