@@ -3244,7 +3244,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.88</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.89</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3372,7 +3372,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.88</span>
+          <span class="version">v2.89</span>
         </div>
       </div>
     </aside>
@@ -26162,20 +26162,20 @@ window.addEventListener('unhandledrejection', function (event) {
     if (dom.images) dom.images.classList.toggle('is-collapsed', collapsed);
     if (addBtn) addBtn.classList.toggle('is-collapsed', collapsed);
     /* 两颗开关（轴心 / 占比）：勾选状态跟着变量走（重建面板后也要对）。
-       ⚠️ 两张的置灰条件**不一样**（2026-12-14 按用户要求「只有一张粒子贴图时
-          轴心开关不可选，两张或两张以上才能打开」）：
-            · 一张贴图都没有 → 两颗都置灰（没有贴图就没有「占比 / 轴心」可显示）
-            · **只有一张** → 只剩「轴心」置灰。占比恒为 100% 但**仍可打开**
-              （用户 2026-12-07 明确要过「单张时也显示、但置灰只读」的占比行），
-              而轴心在多张贴图轮换时才有实际意义 —— 单张时调它是无意义操作。
-          置灰的同时把已打开的状态关掉，否则面板上会留着「开关灰着、内容却在显示」。 */
+       「只有一张贴图时置灰」的是**占比**，不是轴心（2026-12-14 用户更正：
+       「这个我说错了，应该是占比」—— 上一条我按「轴心」实现，方向反了）。
+         · 一张贴图都没有 → 两颗都置灰（没有贴图就没有「占比 / 轴心」可显示）
+         · **只有一张** → 只有「占比」置灰。占比是「多张之间按权重分」，单张恒为 100%，
+           拨它没有任何意义；而**轴心**是「贴图上哪个点对齐粒子坐标」，
+           单张时照样要调（粒子从贴图哪个位置贴到坐标上），所以必须可选。
+       置灰的同时把已打开的状态关掉，否则面板上会留着「开关灰着、内容却在显示」。 */
     var soleOne = (n === 1);
-    if (empty || soleOne) imagesPivotShown = false;
-    if (empty) imagesPctShown = false;
+    if (empty || soleOne) imagesPctShown = false;
+    if (empty) imagesPivotShown = false;
     var pivotCb = head.querySelector('[data-imgs-pivot]');
     var pctCb = head.querySelector('[data-imgs-pct]');
-    if (pivotCb) { pivotCb.checked = !!imagesPivotShown; pivotCb.disabled = (empty || soleOne); }
-    if (pctCb) { pctCb.checked = !!imagesPctShown; pctCb.disabled = empty; }
+    if (pivotCb) { pivotCb.checked = !!imagesPivotShown; pivotCb.disabled = empty; }
+    if (pctCb) { pctCb.checked = !!imagesPctShown; pctCb.disabled = (empty || soleOne); }
   }
 
   function setImagesCollapsed(on) {
@@ -30906,7 +30906,11 @@ window.addEventListener('unhandledrejection', function (event) {
       if ((tgPivot || tgPct) && !(tgPivot || tgPct).disabled && !sys().appearance.images.length) {
         return;                       /* 空列表：开关不可选，点了也不动 */
       }
+      /* 单张时「占比」是 disabled（2026-12-14 用户更正：置灰的是占比不是轴心），
+         所以点它时 `tgPct.disabled` 为真、直接不响应 —— 这里不用再判。
+         轴心单张时仍可选（轴心是「贴图上哪个点对齐坐标」，单张照样要调）。 */
       if (tgPivot || tgPct) {
+        if (tgPct && tgPct.disabled) return;
         if (tgPivot) imagesPivotShown = !imagesPivotShown;
         else imagesPctShown = !imagesPctShown;
         imagesSig = null;             /* 签名作废，逼列表按新状态重建 */
@@ -32036,7 +32040,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.88',
+    version: '2.89',
     enter: enter,
     leave: leave,
     getState: function () {
