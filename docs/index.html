@@ -2942,11 +2942,11 @@ body.particle-active .sidebar { display: none !important; }
    空白里，并按上下排。缩略图和文件名都竖向居中，和右侧两行对齐。 */
 .pt-img {
   display: grid;
-  /* 三列（2026-12-05 按用户要求去掉文件名后重排）：
-     缩略图 / 控件块（吃掉剩余空间）/ ✕。
-     控件块里现在每条参数都是「标签 + 滑块 + 数字框」，滑块需要横向空间，
-     所以把它设成 1fr 让它尽量宽。 */
-  grid-template-columns: 26px minmax(0, 1fr) 16px;
+  /* 两列（2026-12-14 按用户要求）：缩略图 / 控件块。
+     原来还有第三列 16px 放右上角的 ✕ —— 现在 ✕ 搬进了首行第 5 列
+     （见 .pt-img-x），那一列就空出来了：去掉之后控件块能**整体右移**约 23px，
+     正是用户要的「把红框部分右移」。 */
+  grid-template-columns: 26px minmax(0, 1fr);
   grid-template-rows: auto;
   gap: 3px 7px;
   align-items: center;
@@ -2973,14 +2973,17 @@ body.particle-active .sidebar { display: none !important; }
 }
 /* 文件名不再显示（2026-12-05 按用户要求）：缩略图已经够认图，
    一排小字只是挤。文件名挪到缩略图的 title 上，鼠标停上去还能看到。 */
+/* 移除按钮（✕）—— 2026-12-14 按用户要求**从卡片右上角搬进首行第 5 列**
+   （和其余各行的 ↺ 同一列、同一尺寸），颜色改成**红色**。
+   这样「每行末尾一颗按钮」在整张卡片里排成一竖列，卡片右侧也不再空出 16px。 */
 .pt-img-x {
-  grid-column: 3; grid-row: 1;
-  align-self: start;
-  width: 16px; height: 16px; padding: 0;
-  border: 0; border-radius: 4px; background: transparent;
-  color: var(--dim); font-size: 11px; cursor: pointer;
+  grid-column: 5; justify-self: end;
+  width: 18px; height: 18px; padding: 0;
+  border: 1px solid color-mix(in srgb, rgba(242, 139, 130, .45) calc(var(--ui-accent-inv) * 100%), rgba(0, 0, 0, .45));
+  border-radius: 4px; background: transparent;
+  color: #f28b82; font-size: 11px; line-height: 1; cursor: pointer;
 }
-.pt-img-x:hover { background: rgba(242, 139, 130, .16); color:color-mix(in srgb, #ffb4ae calc(var(--ui-accent-inv) * 100%), #000); }
+.pt-img-x:hover { background: rgba(242, 139, 130, .18); color: color-mix(in srgb, #ffb4ae calc(var(--ui-accent-inv) * 100%), #000); }
 /* 右侧控件块：占比 / 轴心 X / 轴心 Y 三行（2026-12-05 加滑块后 X、Y 分成两行）。
    每行 = 标签 + 滑块 + 数字框 + 徽标。 */
 .pt-img-side {
@@ -2999,7 +3002,13 @@ body.particle-active .sidebar { display: none !important; }
    行宽总共 201px，五列下来刚好放得下。 */
 .pt-img-side .pt-img-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 34px 18px 18px;
+  /* ⚠️ 第 1 列**必须写固定宽**（44px），不能写 `auto`：
+     `auto` 的 max 是 max-content，但 `minmax(0,1fr)` 那条会把**全部剩余空间**吃掉，
+     `auto` 列就只剩 min-content（`overflow:hidden` 又把它压到 0），
+     实测列宽落到 22px —— 而「混合模式」需要 38px，于是被截断成「混...」。
+     固定 44px 之后：44 + 1fr + 34 + 18 + 18 + 间距 12 = 126 + 1fr，
+     侧栏 224px 时滑杆那一列还有 98px，够用。 */
+  grid-template-columns: 44px minmax(0, 1fr) 34px 18px 18px;
   column-gap: 3px; align-items: center;
   white-space: nowrap; min-width: 0;
 }
@@ -3106,9 +3115,11 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-img-side .pt-img-reset:disabled { opacity: .4; cursor: not-allowed; background: #14171d; }
 .pt-img-side .pt-img-reset.is-ghost { visibility: hidden; }
-/* 占比 / 轴心都隐藏时（2026-12-07 默认状态）：卡片只剩「缩略图 + 文件名 + ✕」，
-   列宽收成「缩略图 + 1fr + ✕」，文件名吃掉中间剩余宽度。 */
-.pt-img:not(:has(.pt-img-side)) { grid-template-columns: 26px minmax(0, 1fr) 16px; }
+/* 死规则清理（2026-12-14）：这里原本有一条
+   `.pt-img:not(:has(.pt-img-side)) { grid-template-columns: 26px minmax(0,1fr) 16px; }`
+   —— 是给「占比/轴心都关着时卡片只剩缩略图+文件名+✕」那个形态用的。
+   现在侧栏（`.pt-img-side`）**常驻**，那条选择器永远不成立；而且它写的三列
+   已经和新的两列布局冲突。已删除。 */
 /* 两颗开关（轴心 / 占比）在标题行右侧：整组推到最右，两颗之间留 10px。
    每颗 = 文字标注 + 胶囊开关，这样才分得清哪颗管什么。 */
 .pt-imgs-head .pt-imgs-toggles {
@@ -3143,7 +3154,11 @@ body.particle-active .sidebar { display: none !important; }
    这样「[70] %」「[-60] X」「[40] Y」的方框严丝合缝地对齐。 */
 .pt-img-side .pt-img-cap {
   font: 9.5px var(--sans); color: var(--text-2);
-  flex: none; width: 22px; white-space: nowrap;
+  /* ⚠️ 宽度 2026-12-14 改成 100%（原来写死 22px）：那时行是 flex，
+     22px 是「占比 / 轴心」这种两个字的宽度；现在行是**五列网格**，
+     标签占第 1 列（44px），写死 22px 会让「混合模式」溢出被截成「混...」。
+     用 100% 跟着列宽走，四个字也放得下。 */
+  flex: none; width: 100%; white-space: nowrap;
 }
 /* `%` 和轴心徽标占同样的宽度、同样居中（2026-12-05 对齐用）：
    两者宽度一旦不同，它前面的数字框位置就会跟着飘 —— 实测差 6px。
@@ -3229,7 +3244,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.87</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.88</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3357,7 +3372,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.87</span>
+          <span class="version">v2.88</span>
         </div>
       </div>
     </aside>
@@ -25978,7 +25993,8 @@ window.addEventListener('unhandledrejection', function (event) {
           '<i class="pt-img-pivot-dot" data-pivot-dot="' + i + '"' +
             ' style="left:' + (50 + pv.x * 50) + '%;top:' + (50 - pv.y * 50) + '%"></i>' +
         '</span>' +
-        '<button class="pt-img-x" type="button" data-img-remove="' + i + '">✕</button>' +
+        /* 旧的右上角 ✕ 于 2026-12-14 按用户要求**搬进首行第 5 列**
+           （见下面 pt-img-side 里那颗 .pt-img-x），这里不再渲染。 */
         /* 占比 / 轴心只在各自的开关打开时才生成（2026-12-07，默认都关）。
            两颗都关着时卡片改显示**文件名**（下面 nameLine 那一支），
            否则只剩一个缩略图、分不清哪张是哪张。 */
@@ -26010,6 +26026,10 @@ window.addEventListener('unhandledrejection', function (event) {
               ((im.blend === 'add') ? '相加' : '正常') + '</span>' +
             '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="appearance.images.' + i + '.blend"' +
               ' aria-label="贴图混合模式：切换到下一个"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
+            /* 移除这张贴图的 ✕（2026-12-14 从卡片右上角搬到这里）：
+               占第 5 列，和其余各行的 ↺ 排在同一竖列上。 */
+            '<button class="pt-img-x" type="button" data-img-remove="' + i + '"' +
+              ' aria-label="移除这张贴图" title="移除这张贴图">✕</button>' +
           '</span>' +
           /* 颜色一行：取色器 + ↺（重置为纯白） */
           '<span class="pt-img-row pt-field">' +
@@ -32016,7 +32036,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.87',
+    version: '2.88',
     enter: enter,
     leave: leave,
     getState: function () {
