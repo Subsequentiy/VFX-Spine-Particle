@@ -3162,7 +3162,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.80</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.81</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3290,7 +3290,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.80</span>
+          <span class="version">v2.81</span>
         </div>
       </div>
     </aside>
@@ -12883,7 +12883,10 @@ window.addEventListener('unhandledrejection', function (event) {
      统一用角度存。 */
   function deg(r) { return r * 180 / Math.PI; }
   function lerp(a, b, t) { return a + (b - a) * t; }
-  function stamp() { return new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14); }
+  /* 死代码清理（2026-12-14 全量审查）：这里原本有个
+     `function stamp() { return new Date().toISOString()... }`，
+     全项目零引用 —— 唯一同名的地方是 ZIP 打包里那个**局部变量**
+     `var stamp = dosDateTime(new Date())`（两回事）。已删除。 */
 
   function mulberry32(a) {
     return function () {
@@ -13226,15 +13229,10 @@ window.addEventListener('unhandledrejection', function (event) {
     return track.closed ? n : n - 1;
   }
 
-  /* 取闭合 / 开放轨道上合法范围内的第 i 个节点（闭合时绕圈取模）。 */
-  function trackNodeAt(track, i) {
-    var nodes = track.nodes;
-    var n = nodes.length;
-    if (track.closed) return nodes[((i % n) + n) % n];
-    if (i < 0) return nodes[0];
-    if (i >= n) return nodes[n - 1];
-    return nodes[i];
-  }
+  /* 死代码清理（2026-12-14 全量审查）：这里原本有个
+     `trackNodeAt(track, i)`（按下标取轨道节点、闭合时取模），
+     全项目零引用 —— 取节点的调用方全都直接读 `track.nodes[...]`。
+     已删除。 */
 
   /* 一段贝塞尔：p0 → p3，控制柄 c0 / c1 是**绝对坐标**。
      自动模式下按 Catmull-Rom 推切线：**内部点**的切线 = (下一点 − 上一点)/2；
@@ -15983,12 +15981,24 @@ window.addEventListener('unhandledrejection', function (event) {
              ⚠️ 我第一版写成 time - p.bornAt，而这个值**恒等于 p.age**，
                 于是「统一时间」完全退化成「单粒子生命」
                 （实测两种方式结果一模一样，每个采样点的「已开始吸附」数量都相同）。
-             现在按定义直接比**全局时间**：time >= absorbDelay。
-             ⚠️ 用全局时间还有一处要注意：时间轴会循环回绕（time 归零），
+             现在按定义直接比**模拟时间**：now >= absorbDelay。
+             ⚠️⚠️ 2026-12-14 全量审查**修了一个真 bug**：这里原来写的是 `time`，
+                而 `time` 是**编辑器播放头**，不是模拟时间 —— 两者只在
+                「播放 / 拖动时间轴」时接近，在下面两条路上会**分叉**：
+                  · **预热**（resetSim 里的 `advanceTo(period)` 一口气走完一个周期）：
+                    播放头**不动**，于是「统一时间」在预热里彻底失效，
+                    首尾循环第 0 帧的状态是错的；
+                  · **导出**（`advanceTo(f / SPINE_FPS)` 逐帧推）：
+                    播放头也不动 → **导出的吸附时序和预览对不上**。
+                实测证据：`seek(2.5)` 时播放头显示 2.90，而粒子的 `t0 = 2.50` ——
+                判定用的是播放头、记下的却是模拟时间，两者差了 0.4 秒。
+                正确做法是用 `updateParticles(dt, now)` 的**第二个参数 `now`**
+                （它就是 `sim.t`）：预热、播放、拖动、导出四条路拿到的都是模拟时间。
+             ⚠️ 用模拟时间还有一处要注意：时间轴会循环回绕（sim.t 归零），
                 这时上一轮已经 fired 的粒子必须**复位**，否则它会带着上一轮的起点
                 和 t0 继续算，位置会跳到奇怪的地方。复位时把 done 也一起清掉。 */
           if (aMode === 'global') {
-            var gNow = Number(time) || 0;
+            var gNow = Number(now) || 0;
             if (gNow < (Number(aState.gLast) || 0) - 1e-6) {
               aState.fired = false;
               aState.done = false;
@@ -15996,7 +16006,7 @@ window.addEventListener('unhandledrejection', function (event) {
             }
             aState.gLast = gNow;
           }
-          var elapsed = (aMode === 'global') ? (Number(time) || 0) : (Number(p.age) || 0);
+          var elapsed = (aMode === 'global') ? (Number(now) || 0) : (Number(p.age) || 0);
           var past = (elapsed >= aDly - 1e-9);
 
           if (aState.done) {
@@ -16020,7 +16030,7 @@ window.addEventListener('unhandledrejection', function (event) {
           if (!aState.fired) {
             aState.fired = true;
             aState.x0 = p.x; aState.y0 = p.y;
-            aState.t0 = (aMode === 'global') ? (Number(time) || 0) : (Number(p.age) || 0);
+            aState.t0 = (aMode === 'global') ? (Number(now) || 0) : (Number(p.age) || 0);
             /* ★ 曲线侧向（2026-12-12 加，2026-12-14 按用户要求改成可控三模式）。
                二次贝塞尔的控制点可以在连线的**两侧**，参考站2 的粒子状态里
                就有一个 `attractionCurveSide`（默认 1），说明它是**每颗粒子**的一份。
@@ -16057,7 +16067,7 @@ window.addEventListener('unhandledrejection', function (event) {
           }
 
           /* 进度 u：0 → 1，按时间走，**与力场强度无关** */
-          var aNow = (aMode === 'global') ? (Number(time) || 0) : (Number(p.age) || 0);
+          var aNow = (aMode === 'global') ? (Number(now) || 0) : (Number(p.age) || 0);
           var u = (aNow - aState.t0) / aDur;
           if (!isFinite(u)) u = 0;
           if (u < 0) u = 0;
@@ -16485,9 +16495,16 @@ window.addEventListener('unhandledrejection', function (event) {
            · 拖尾记到的是碰撞后的位置，带子不会穿进碰撞体。
          坐标：碰撞体是**世界坐标**（场景里摆的），粒子是系统局部坐标，
          所以先转成世界坐标做判定，修正完再转回局部。
+         ⚠️⚠️ 2026-12-14 全量审查修了一处**既有 bug**：下面两次坐标变换原本传的是
+             `time`（编辑器播放头），而 `worldFromLocal(s, x, y, t)` 会拿 `t` 去调
+             `systemPosAt(s, t)` —— **系统位置是随时间变的**，所以传播放头等于
+             用「此刻界面上的系统位置」去做碰撞，而**预热 / 导出时播放头根本不动**
+             （resetSim 的 `advanceTo(period)`、导出的 `advanceTo(f/SPINE_FPS)`），
+             于是那两条路上算出来的世界坐标是错的 → 碰撞位置偏、拖尾跟着偏。
+             改用 `now`（= `sim.t`，updateParticles 的第二个参数），四条路一致。
          `p.prevWX/prevWY` 供「开放路径」的射线穿越检测用（参考站也留了这一对）。 */
       if (colliders.length && collidersOn) {
-        var wpos = worldFromLocal(s, p.x, p.y, time);
+        var wpos = worldFromLocal(s, p.x, p.y, now);
         var wvx = p.vx, wvy = p.vy;
         var sref = Math.sqrt((Number(p.isx) || 0) * (Number(p.isx) || 0)
                            + (Number(p.isy) || 0) * (Number(p.isy) || 0));
@@ -16500,7 +16517,7 @@ window.addEventListener('unhandledrejection', function (event) {
           continue;
         }
         if (res.collided) {
-          var back = localFromWorld(s, res.wx, res.wy, time);
+          var back = localFromWorld(s, res.wx, res.wy, now);
           p.x = back[0]; p.y = back[1];
           p.vx = res.wvx; p.vy = res.wvy;
           p.prevWX = res.wx; p.prevWY = res.wy;
@@ -18478,7 +18495,9 @@ window.addEventListener('unhandledrejection', function (event) {
        所以：**不再收窄，直接用真实半宽**，预览与导出宽度一致。
        （Canvas2D 回退路径在急弯处可能会有轻微自交痕迹，属于该管线的固有局限；
        需要接近参考站表现时应保持 WebGL 开启。） */
-    var capHalfUnused = null;
+    /* 死代码清理（2026-12-14 全量审查）：这里原本留着一句
+       `var capHalfUnused = null;` —— 是收窄逻辑删掉之后剩下的占位符，
+       全项目零引用。已删除（上面那段说明保留，它解释了「为什么不再收窄」）。 */
 
     /* 透明度：跟随粒子 / 固定 / 曲线
        ⚠️「固定」要**完全不受粒子透明度影响**（2026-12-08 按用户要求）：
@@ -25719,26 +25738,26 @@ window.addEventListener('unhandledrejection', function (event) {
               ' aria-label="重置占比">↺</button>' +
           '</span>' : '') +
           (imagesPivotShown ? '<span class="pt-img-row">' +
-            '<span class="pt-img-cap">轴心</span>' +
+            '<span class="pt-img-cap" title="' + escapeHtml(pivotTitle) + '">轴心</span>' +
             '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.x + '"' +
-              ' data-img-pivot-x-range="' + i + '" aria-label="轴心 X 滑块">' +
+              ' data-img-pivot-x-range="' + i + '" aria-label="轴心 X 滑块" title="' + escapeHtml(pivotTitle) + '">' +
             '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.x + '"' +
-              ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
+              ' data-img-pivot-x="' + i + '" aria-label="轴心 X" title="' + escapeHtml(pivotTitle) + '"' +
               '>' +
             '<span class="pt-img-axis">X</span>' +
             '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="x"' +
-              ' aria-label="重置轴心 X">↺</button>' +
+              ' aria-label="重置轴心 X" title="把轴心 X 重置为 0（= 贴图水平正中）">↺</button>' +
           '</span>' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap"></span>' +
             '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.y + '"' +
-              ' data-img-pivot-y-range="' + i + '" aria-label="轴心 Y 滑块">' +
+              ' data-img-pivot-y-range="' + i + '" aria-label="轴心 Y 滑块" title="' + escapeHtml(pivotTitle) + '">' +
             '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.y + '"' +
-              ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
+              ' data-img-pivot-y="' + i + '" aria-label="轴心 Y" title="' + escapeHtml(pivotTitle) + '"' +
               '>' +
             '<span class="pt-img-axis">Y</span>' +
             '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="y"' +
-              ' aria-label="重置轴心 Y">↺</button>' +
+              ' aria-label="重置轴心 Y" title="把轴心 Y 重置为 0（= 贴图垂直正中）">↺</button>' +
           '</span>' : '') +
         '</span>' : '') +
         /* 两颗开关都关着时显示**文件名**（2026-12-07 按用户要求）：
@@ -31533,7 +31552,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.80',
+    version: '2.81',
     enter: enter,
     leave: leave,
     getState: function () {
