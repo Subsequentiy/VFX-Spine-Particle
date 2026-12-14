@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.93</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.94</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3378,7 +3378,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.93</span>
+          <span class="version">v2.94</span>
         </div>
       </div>
     </aside>
@@ -13888,9 +13888,18 @@ window.addEventListener('unhandledrejection', function (event) {
     var pp = systemPosAt(s, t);
     var lx = wx - pp.x, ly = wy - pp.y;
     var a = rad(Number(s.rotation) || 0);
-    if (!a) return [lx, ly];
-    var c = Math.cos(a), sn = Math.sin(a);
-    return [lx * c + ly * sn, -lx * sn + ly * c];
+    if (a) {
+      var c = Math.cos(a), sn = Math.sin(a);
+      var rx = lx * c + ly * sn, ry = -lx * sn + ly * c;
+      lx = rx; ly = ry;
+    }
+    /* 逆变换的最后一步：把缩放除回去（顺序与 worldFromLocal 相反）。
+       ⚠️ 缩放为 0 时不能除（会得到 Infinity）—— 那个轴本来就被压成一条线，
+          这里退化成「不做逆缩放」，调用方拿到的是未缩放的局部坐标，不会炸。 */
+    var sx = systemScaleX(s), sy = systemScaleY(s);
+    if (sx !== 1 && Math.abs(sx) > 1e-9) lx = lx / sx;
+    if (sy !== 1 && Math.abs(sy) > 1e-9) ly = ly / sy;
+    return [lx, ly];
   }
 
   /* 碰撞体标签匹配（照参考站）：标签为空 / 'Default' / 与系统标签有交集 → 参与。
@@ -14177,6 +14186,13 @@ window.addEventListener('unhandledrejection', function (event) {
          画布上粒子的世界坐标、贴图朝向、发射器图标都跟着转；
          导出时写到父骨骼 _GEN 的 rotation 上，粒子骨骼仍只带局部数据。 */
       rotation: 0,
+      /* 系统级缩放（2026-12-14 按用户要求「给对象属性增加 XY 轴的缩放控制」）：
+         和 position / rotation 一样是「摆放」参数 —— 只改**渲染位置**，不动模拟。
+         X / Y 分开，可以只拉一个轴（做斜向拉伸、压扁都行）。
+         缺省 1 = 不变；老工程没有这两个字段，读取处统一兜成 1。
+         导出时写到父骨骼 _GEN 的 scaleX / scaleY 上，粒子骨骼仍只带局部数据。 */
+      scaleX: 1,
+      scaleY: 1,
       emission: {
         mode: 'burst',
         /* 延迟发射（2026-12-05 按用户要求开放）：
@@ -16699,11 +16715,35 @@ window.addEventListener('unhandledrejection', function (event) {
   function worldFromLocal(s, x, y, t) {
     var p = systemPosAt(s, t);
     var px = p.x, py = p.y;
+    /* 系统级缩放（2026-12-14）：**先缩放、再旋转、最后平移**。
+       这个顺序和 Spine 里父骨骼的变换一致（scale 作用在子骨骼的局部坐标上，
+       然后才是父骨骼的旋转和平移），所以预览和导出对得上。
+       两个轴都是 1 时走原来的老路径，结果逐位相同（不影响既有注册表 / 回归）。 */
+    var sx = systemScaleX(s), sy = systemScaleY(s);
     var a = rad(Number(s.rotation) || 0);
+    if (sx !== 1 || sy !== 1) { x = x * sx; y = y * sy; }
     if (!a) return [x + px, y + py];
     var c = Math.cos(a);
     var sn = Math.sin(a);
     return [x * c - y * sn + px, x * sn + y * c + py];
+  }
+
+  /* 系统缩放的 X / Y 倍数（缺省 1）。和 systemRotation 一样统一兜底：
+     老工程没有这两个字段、或者被 API 塞进非法值，都按「不变」处理。
+     ⚠️ 0 是合法值（把那个轴压扁成一条线），所以只判 isFinite、不判真假。 */
+  function systemScaleX(s) {
+    var v = Number(s && s.scaleX);
+    return isFinite(v) ? v : 1;
+  }
+  function systemScaleY(s) {
+    var v = Number(s && s.scaleY);
+    return isFinite(v) ? v : 1;
+  }
+  /* 系统缩放取绝对值（给「粒子大小」用）：大小不能是负的。
+     方向问题已经由 worldFromLocal 里的带符号缩放处理过了 ——
+     这里只是宽度 / 高度，负号没有意义。 */
+  function sysScaleAbs(s) {
+    return [Math.abs(systemScaleX(s)), Math.abs(systemScaleY(s))];
   }
 
   /* 系统旋转的度数（画布渲染要用它把粒子朝向和发射器图标一起转）。
@@ -19133,8 +19173,12 @@ window.addEventListener('unhandledrejection', function (event) {
       var sizeX = p.baseSize * p.scale * zoom;
       var sizeY = p.baseSize * yScale * zoom;
       /* 长边 = size，短边按贴图原始长宽比缩回来（默认白方块 aw = ah = 1，不变） */
-      var dw = sizeX * Math.max(0, sf[0]) * (Number(p.aw) > 0 ? Number(p.aw) : 1);
-      var dh = sizeY * Math.max(0, sf[1]) * (Number(p.ah) > 0 ? Number(p.ah) : 1);
+      /* 系统缩放也要乘进**粒子自己的大小**（2026-12-14）：只缩放坐标的话，
+         粒子会「散得更开但个头不变」，看着像换了发射范围而不是整体放大。
+         取绝对值 —— 大小不能是负的；方向已由 worldFromLocal 的带符号缩放处理。 */
+      var ssc = sysScaleAbs(s);
+      var dw = sizeX * Math.max(0, sf[0]) * (Number(p.aw) > 0 ? Number(p.aw) : 1) * ssc[0];
+      var dh = sizeY * Math.max(0, sf[1]) * (Number(p.ah) > 0 ? Number(p.ah) : 1) * ssc[1];
       if (dw < 0.3 && dh < 0.3) continue;
       ctx.save();
       ctx.translate(sx, sy);
@@ -19702,8 +19746,12 @@ window.addEventListener('unhandledrejection', function (event) {
       var yScale = p.sy == null ? p.scale : p.sy;
       var sizeX = p.baseSize * p.scale * zoom;
       var sizeY = p.baseSize * yScale * zoom;
-      var dw = sizeX * Math.max(0, sf[0]) * (Number(p.aw) > 0 ? Number(p.aw) : 1);
-      var dh = sizeY * Math.max(0, sf[1]) * (Number(p.ah) > 0 ? Number(p.ah) : 1);
+      /* 系统缩放也要乘进**粒子自己的大小**（2026-12-14）：只缩放坐标的话，
+         粒子会「散得更开但个头不变」，看着像换了发射范围而不是整体放大。
+         取绝对值 —— 大小不能是负的；方向已由 worldFromLocal 的带符号缩放处理。 */
+      var ssc = sysScaleAbs(s);
+      var dw = sizeX * Math.max(0, sf[0]) * (Number(p.aw) > 0 ? Number(p.aw) : 1) * ssc[0];
+      var dh = sizeY * Math.max(0, sf[1]) * (Number(p.ah) > 0 ? Number(p.ah) : 1) * ssc[1];
       if (dw < 0.3 && dh < 0.3) continue;
       var pvX = attIm ? clamp(Number(attIm.pivotX) || 0, -1, 1) : 0;
       var pvY = attIm ? clamp(Number(attIm.pivotY) || 0, -1, 1) : 0;
@@ -23647,6 +23695,23 @@ window.addEventListener('unhandledrejection', function (event) {
           ' aria-label="旋转复位">' +
           '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>'
       }) +
+      /* 系统缩放（2026-12-14 按用户要求「给对象属性增加 XY 轴的缩放控制」）：
+         结构完全照抄上面的「位置」那一行（.pt-xy-field：标签 / 两个框 / 18px 复位），
+         X / Y 并排 + 一颗 ↺（把两个轴一起归 1）。
+         放在「旋转」下面：位置 → 旋转 → 缩放，三行都是「摆放」参数，挨着最顺。
+         `step: 0.01` 让它可以精调（缩放常常是 1.2 / 0.85 这种小数）。 */
+      '<div class="pt-field pt-xy-field">' +
+      '<span class="pt-label">缩放</span>' +
+      '<span class="pt-inline">' +
+      '<input class="pt-num" type="number" step="0.01" aria-label="系统缩放 X"' +
+      ' data-path="scaleX" data-kind="num">' +
+      '<input class="pt-num" type="number" step="0.01" aria-label="系统缩放 Y"' +
+      ' data-path="scaleY" data-kind="num">' +
+      '</span>' +
+      '<button class="pt-pos-reset" id="pt-scale-reset" type="button" data-scale-reset' +
+      ' aria-label="缩放复位（X / Y 都回到 1）">' +
+      '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
+      '</div>' +
       '';
     /* 「位置复位」2026-11-03 第二十五轮按用户要求搬到标题栏、放在「载入背景」
        左边；第三十轮又按用户要求搬回这里（图1 红框），文字删掉只留 ↺。
@@ -25000,6 +25065,24 @@ window.addEventListener('unhandledrejection', function (event) {
      只改 rotation，不碰位置、不碰视图。刷新流程照 onPosReset 走，
      唯一区别是它不需要 enforceEmissionRules（系统旋转不参与任何发射规则），
      也不会改时间轴长度 —— 但保留那两句无副作用的兜底，将来规则变化时不会漏。 */
+  /* 「缩放复位」（2026-12-14 按用户要求，和位置 / 旋转那两颗 ↺ 同款）：
+     把 scaleX / scaleY 一起归 1。它只改这两个字段，不碰位置和旋转。 */
+  function onScaleReset() {
+    var s = sys();
+    if (!s) return;
+    pathSet(s, 'scaleX', 1);
+    pathSet(s, 'scaleY', 1);
+    if (time > duration()) {
+      time = duration();
+      stepTo(time);
+    }
+    syncPath('scaleX');
+    syncPath('scaleY');
+    refreshTransport();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
   function onRotReset() {
     var s = sys();
     if (!s) return;
@@ -28463,10 +28546,18 @@ window.addEventListener('unhandledrejection', function (event) {
       var genX = Number(s.position && s.position.x) || 0;
       var genY = Number(s.position && s.position.y) || 0;
       var genRot = Number(s.rotation) || 0;
+      /* 系统缩放（2026-12-14）：也写在 _GEN 的静止姿态上。
+         Spine 里父骨骼的 scale 会自动带动子骨骼的**位置和大小**，
+         所以粒子骨骼不必重复带上它 —— 这和预览侧「坐标缩放 + 粒子大小缩放」
+         是同一个效果。值为 1 时**不写字段**，老工程的 json 逐字节不变。 */
+      var genSX = systemScaleX(s);
+      var genSY = systemScaleY(s);
       var genBone = { name: genName, parent: 'root' };
       if (Math.abs(genX) > 1e-6) genBone.x = spineR4(genX);
       if (Math.abs(genY) > 1e-6) genBone.y = spineR4(genY);
       if (Math.abs(genRot) > 1e-6) genBone.rotation = spineR4(genRot);
+      if (Math.abs(genSX - 1) > 1e-6) genBone.scaleX = spineR4(genSX);
+      if (Math.abs(genSY - 1) > 1e-6) genBone.scaleY = spineR4(genSY);
       /* 局部空间 + 跟随（2026-12-07 方案 A）：系统位置**随时间变化**，
          所以 `_GEN` 的 x/y 不能只写静止姿态，要在主循环动画里给
          translate 关键帧 —— 整块系统（连同它下面的所有粒子骨骼）就沿轨道动。
@@ -31132,6 +31223,12 @@ window.addEventListener('unhandledrejection', function (event) {
         }
         return;
       }
+      /* 「缩放复位」（2026-12-14）：把 scaleX / scaleY 一起归 1 */
+      var sres = event.target.closest('[data-scale-reset]');
+      if (sres) {
+        onScaleReset();
+        return;
+      }
       /* 「旋转复位」（2026-12-01 第三十六轮）：和上面那颗同款，只把 rotation 归零 */
       var rres = event.target.closest('[data-rot-reset]');
       if (rres) {
@@ -32006,7 +32103,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.93',
+    version: '2.94',
     enter: enter,
     leave: leave,
     getState: function () {
