@@ -3008,7 +3008,7 @@ body.particle-active .sidebar { display: none !important; }
      实测列宽落到 22px —— 而「混合模式」需要 38px，于是被截断成「混...」。
      固定 44px 之后：44 + 1fr + 34 + 18 + 18 + 间距 12 = 126 + 1fr，
      侧栏 224px 时滑杆那一列还有 98px，够用。 */
-  grid-template-columns: 44px minmax(0, 1fr) 34px 18px 18px;
+  grid-template-columns: 44px 14px minmax(0, 1fr) 54px 18px;
   column-gap: 3px; align-items: center;
   white-space: nowrap; min-width: 0;
 }
@@ -3021,18 +3021,25 @@ body.particle-active .sidebar { display: none !important; }
 .pt-img-side .pt-img-row > .pt-img-cap {
   grid-column: 1; overflow: hidden; text-overflow: ellipsis;
 }
-/* 主控件（滑杆）占第 2 列 */
-.pt-img-side .pt-img-row > .pt-range { grid-column: 2; }
-/* **所有「框」都占第 3 列**（34px）—— 这是用户要的「大小位置对齐」的核心：
-   占比 / 轴心的数字框、透明度的数字框、颜色的取色器、混合模式的值格，全在这一列。 */
+/* 轴心的 X / Y 徽标占第 2 列 —— **在滑杆前面**（2026-12-14 按用户要求「把轴心输入框后的
+   XY 放到滑杆前」）。其它行这一列留空，这样所有行的滑杆 / 框 / ↺ 仍然对得齐。 */
+.pt-img-side .pt-img-row > .pt-img-axis { grid-column: 2; justify-self: start; }
+/* 主控件（滑杆）占第 3 列 */
+.pt-img-side .pt-img-row > .pt-range { grid-column: 3; }
+/* **所有「框」都占第 4 列**（54px）—— 用户要的「大小位置对齐」的核心：
+   占比 / 轴心 / 透明度的数字框、颜色的取色器、混合模式的（值格 + ▾）组，全在这一列。
+   54 = 34（值格 / 数字框实际可见宽度）+ 2 + 18（▾），所以值格和数字框仍然一样宽。 */
 .pt-img-side .pt-img-row > .pt-num,
 .pt-img-side .pt-img-row > .pt-color,
-.pt-img-side .pt-img-row > .pt-cycle-val { grid-column: 3; width: 100%; }
-/* 单位（% / X / Y）与混合模式的 ▾ 占第 4 列 */
-.pt-img-side .pt-img-row > .pt-img-unit,
-.pt-img-side .pt-img-row > .pt-cycle-arrow { grid-column: 4; justify-self: center; }
-/* 复位 ↺ 占第 5 列（最右） */
-.pt-img-side .pt-img-row > .pt-img-reset { grid-column: 5; justify-self: end; }
+.pt-img-side .pt-img-row > .pt-img-boxgrp { grid-column: 4; width: 100%; }
+/* 复位 ↺ / 移除 ✕ 占第 5 列（最右）—— 紧跟输入框，中间不再夹着 `%` 那类徽标 */
+.pt-img-side .pt-img-row > .pt-img-reset,
+.pt-img-side .pt-img-row > .pt-img-x { grid-column: 5; justify-self: end; }
+/* 混合模式那一行：值格和 ▾ 用一组包起来，整组占第 4 列，
+   组内 flex —— 值格吃掉剩余宽度（= 54 - 2 - 18 = 34px，和数字框同宽），▾ 固定 18px。 */
+.pt-img-side .pt-img-row > .pt-img-boxgrp { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.pt-img-side .pt-img-boxgrp > .pt-cycle-val { flex: 1 1 auto; min-width: 0; width: auto; }
+.pt-img-side .pt-img-boxgrp > .pt-cycle-arrow { flex: 0 0 18px; }
 /* 这一行里的值框：高度统一 18px，宽度由第 3 列（34px）给出。
    ⚠️ `.pt-cycle-val` 自己带 `width:100%`、`.pt-color` 有旧规则 26px ——
       都要被上面的列宽/100% 盖住，否则「大小位置对齐」做不到。 */
@@ -3166,14 +3173,8 @@ body.particle-active .sidebar { display: none !important; }
      用 100% 跟着列宽走，四个字也放得下。 */
   flex: none; width: 100%; white-space: nowrap;
 }
-/* `%` 和轴心徽标占同样的宽度、同样居中（2026-12-05 对齐用）：
-   两者宽度一旦不同，它前面的数字框位置就会跟着飘 —— 实测差 6px。
-   2026-12-05 又按用户要求把 `%` 做得**明显些**：字号提到 10.5px、
-   颜色从暗灰提到正文色，一眼能看出这一格是百分比。 */
-.pt-img-side .pt-img-unit {
-  font: 10.5px var(--mono); color: var(--text-2); flex: none;
-  display: inline-block; width: 16px; text-align: center;
-}
+/* `%` 那两格（占比 / 透明度）2026-12-14 按用户要求删掉了，对应样式一并删除。
+   轴心徽标（X / Y）同时从「数字框后面」搬到了**滑杆前面**（列 2，见上面列定义）。 */
 /* 轴心的 X / Y（2026-12-05 按用户要求「明显点」）：
    原来只是 9px 的暗灰字母，和数字挤在一起分不清哪个对应哪一轴。
    现在做成小徽标：加粗、亮一档、带一点点底色和圆角。 */
@@ -3251,7 +3252,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.91</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.92</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3379,7 +3380,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.91</span>
+          <span class="version">v2.92</span>
         </div>
       </div>
     </aside>
@@ -6728,12 +6729,10 @@ window.addEventListener('unhandledrejection', function (event) {
       if (hasControls) {
         toggle = makeNode('button', 'effect-toggle', fx.collapsed ? '▸' : '▾');
         toggle.type = 'button';
-        toggle.title = '收起 / 展开效果参数';
         toggle.setAttribute('aria-label', '收起或展开效果参数');
         head.appendChild(toggle);
       }
       var title = makeNode('span', 'effect-title', EFFECT_LABELS[fx.type]);
-      title.title = '长按拖动排序';
       head.appendChild(title);
       var remove = makeNode('button', 'effect-remove', '×');
       remove.type = 'button';
@@ -8116,7 +8115,6 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       if (el.fileName) {
         el.fileName.textContent = state.imageName;
-        el.fileName.title = state.imageName;
       }
       if (el.fileDims) el.fileDims.textContent = state.imageW + ' × ' + state.imageH + ' px';
     }
@@ -8903,7 +8901,7 @@ window.addEventListener('unhandledrejection', function (event) {
     var tip = !count ? '' : (hasPrefix ? '' : '请先在「命名」里填写导出前缀');
     if (el.btnExport) el.btnExport.title = tip;
     if (el.btnFramesSpine) {
-      el.btnFramesSpine.title = tip || '导出 Spine 3.8 flipbook：每帧一张图 + 逐帧切换动画';
+      el.btnFramesSpine.title = tip;   /* 只有错误提示（缺前缀）才挂 title */
     }
     // 导出序列帧不参与倍速：几帧就导出几帧
     el.exportCount.textContent = count ? String(count) : '0';
@@ -8936,7 +8934,7 @@ window.addEventListener('unhandledrejection', function (event) {
       el.btnFramesSpine.disabled = disabled;
       el.btnFramesSpine.title = (state.img && count && !hasPrefix)
         ? '请先在「命名」里填写导出前缀'
-        : '导出 Spine 3.8：切片做成逐帧切换动画（倍速影响时间轴）';
+        : '';
     }
 
     if (!state.img) {
@@ -9010,11 +9008,9 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     if (state.serverOutputPath) {
       el.uvFolderName.textContent = folderBaseName(state.serverOutputPath);
-      el.uvFolderName.title = state.serverOutputPath;
       markEmpty(false);
     } else if (state.outputDir) {
       el.uvFolderName.textContent = state.outputDir.name;
-      el.uvFolderName.title = state.outputDir.name;
       markEmpty(false);
     } else if (location.protocol === 'file:' && typeof window.showDirectoryPicker !== 'function') {
       el.uvFolderName.textContent = '需 localhost';
@@ -9474,7 +9470,6 @@ window.addEventListener('unhandledrejection', function (event) {
     el.canvasWrap.hidden = false;
     el.fileThumb.src = thumbUrl || url;
     el.fileName.textContent = state.imageName;
-    el.fileName.title = state.imageName;
     el.fileDims.textContent = state.imageW + ' × ' + state.imageH + ' px';
     el.stageHint.hidden = false;
     el.lightbox.close();
@@ -10493,14 +10488,11 @@ window.addEventListener('unhandledrejection', function (event) {
     if (el.uvClear) el.uvClear.disabled = !uv.record;
     if (el.uvExport) {
       el.uvExport.disabled = !canExport;
-      el.uvExport.title = uv.record
-        ? (uvExportPrefix() ? '' : '请先在「命名」里填写导出前缀')
-        : '';
     }
     if (el.uvExportSpine) {
       el.uvExportSpine.disabled = !canExport;
       el.uvExportSpine.title = uv.record
-        ? (uvExportPrefix() ? '导出 Spine 3.8：两片对滚 + maskEnd 裁剪（极坐标与 Mask 不会导出）' : '请先在「命名」里填写导出前缀')
+        ? (uvExportPrefix() ? '' : '请先在「命名」里填写导出前缀')
         : '';
     }
     if (!el.uvHud) return;
@@ -10715,7 +10707,6 @@ window.addEventListener('unhandledrejection', function (event) {
     var main = makeNode('div', 'uv-mask-main');
     var slot = makeNode('button', 'uv-mask-slot');
     slot.type = 'button';
-    slot.title = '选择遮罩贴图';
     slot.setAttribute('data-mask-pick', '');
     var thumb = document.createElement('img');
     thumb.alt = '';
@@ -12349,26 +12340,23 @@ window.addEventListener('unhandledrejection', function (event) {
     };
   }
 
-  /* 「说明性提示」全部关掉（2026-12-07 按用户要求）。
-     做法：把 HTMLElement 的 `title` 访问器接管 —— 赋值照旧能存下来
-     （代码里有几处是「写进去、以后可能读回来」），但**不再落到 DOM 属性上**，
-     所以鼠标悬停在任何控件上都不会再弹提示框。
-     HTML 里写死的 title 属性已经在源头逐个删掉了（全文件现在 0 处 `title="`）；
-     这里兜住 JS 动态赋的那 30 多处 —— 它们夹着跨行拼接和三元，逐个删既啰嗦
-     又容易碰到别行（本轮已因此误伤过两次），单点接管更稳。
-     想恢复：把下面这段删掉即可，别的代码一行都不用动。 */
-  (function disableAllTooltips() {
-    try {
-      var box = new WeakMap();
-      Object.defineProperty(HTMLElement.prototype, 'title', {
-        configurable: true,
-        get: function () { return box.get(this) || ''; },
-        set: function (v) { box.set(this, String(v == null ? '' : v)); }
-      });
-    } catch (err) {
-      /* 老环境不支持 defineProperty 就照旧弹提示，不抛错、不影响别处 */
-    }
-  })();
+  /* 「说明性提示」的处理（2026-12-07 一轮 + 2026-12-14 这一轮）：
+     2026-12-07 那轮的做法是**接管 `HTMLElement.prototype.title` 的 setter**，
+     让赋值存进 WeakMap、不落到 DOM 上，从而一个提示都不弹。
+     ⚠️ 但那个做法有漏洞：它只拦 JS 赋值（`el.title = ...`），
+        **拦不住字符串模板里的 `title="..."`** —— 那些是拼成 HTML 之后由
+        `innerHTML` 交给**解析器**设属性的，走的是解析器路径、根本不过 setter。
+        所以贴图卡片那批（我又用模板加的）照样会弹提示，用户看到的「轴心……」
+        那段长文字就是这么来的。
+     2026-12-14 按用户要求（「删除所有悬停提示，但错误 / 警告类保留」）
+     改成**在源头删干净**，比全局拦截更诚实：
+       · 说明性 `title`（赋值和 HTML 属性两种形式）全部删掉；
+       · 错误 / 警告类（「请先填写导出前缀」「还没有载入背景图层」
+         「先在曲线上点一个点」「最多 N 个」…）保留，而且**让它们真的能弹**
+         —— 用户要的就是这个；
+       · 因此这里不再接管 setter。唯一的静态 `title` 属性是
+         「添加力场（最多 N 个）」（禁用原因），会正常显示。
+     想彻底静音：把剩下的 `title` 赋值也删掉即可，别的代码一行都不用动。 */
 
   try {
     init();
@@ -17527,9 +17515,9 @@ window.addEventListener('unhandledrejection', function (event) {
          （2026-12-11 修「复制按钮被挤没了」—— 以前它们会和下拉抢空间）。 */
       '<div class="pt-track-bar pt-col-bar">' +
         '<select class="pt-select" data-col-pick="1" aria-label="当前碰撞体">' + optHtml + '</select>' +
-        '<button class="pt-track-btn" type="button" data-col-add="1" title="新建碰撞体">＋</button>' +
-        '<button class="pt-track-btn" type="button" data-col-dup="1" title="复制当前碰撞体">⧉</button>' +
-        '<button class="pt-track-btn danger" type="button" data-col-del="1" title="删除当前碰撞体">✕</button>' +
+        '<button class="pt-track-btn" type="button" data-col-add="1">＋</button>' +
+        '<button class="pt-track-btn" type="button" data-col-dup="1">⧉</button>' +
+        '<button class="pt-track-btn danger" type="button" data-col-del="1">✕</button>' +
       '</div>' +
       /* ⚠️ 2026-12-11 按用户要求**删掉「启用」开关**：
          「碰撞体的启用 UI 和开关删掉，添加了即是启用」。
@@ -17544,7 +17532,7 @@ window.addEventListener('unhandledrejection', function (event) {
       fNum('旋转', P + 'rotation', {
         step: 1, when: vis, ariaName: '碰撞体旋转',
         extra: '<button class="pt-pos-reset" type="button" data-col-rot-reset="1"' +
-               ' aria-label="碰撞体旋转归零" title="旋转归零">' +
+               ' aria-label="碰撞体旋转归零">' +
                '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>'
       }) +
       /* 按形状显示各自尺寸（与参考站一致：只有当前形状相关的那些出现） */
@@ -20473,12 +20461,12 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.hud.textContent = info.bones + ' 骨骼' +
       (over ? ' · 丢 ' + info.dropped : '') + zoomTxt;
     dom.hud.classList.toggle('is-over', over);
+    /* 只在**超出 240 根上限**时挂提示（2026-12-14：悬停提示只留错误 / 警告类）。 */
     dom.hud.title = over
       ? '当前参数会发出 ' + (info.bones + info.dropped) + ' 个发射序号，' +
         '但 Spine 单骨架最多 240 根，超出的 ' + info.dropped + ' 颗会被丢弃。' +
         '调小「粒子数量」或「发射速率 × 持续时间」可以全部导出。'
-      : '这次导出会生成 ' + info.bones + ' 根粒子骨骼（不含 root 与各系统的 _GEN 总骨骼）。' +
-        '数字由发射参数推算，不随播放变化。';
+      : '';
   }
 
   function applyView() {
@@ -20942,7 +20930,7 @@ window.addEventListener('unhandledrejection', function (event) {
          就是行尾那颗**倒三角**（`.pt-mode-arrow`，和循环行 / 固定随机那颗同款），
          不再写「90°」两个字。点一下仍按 0→90→180→270→0 循环。 */
       '<button class="pt-cycle-arrow pt-angle-step" type="button" data-angle-step="' + path + '"' +
-        ' aria-label="' + aria + ' 按 90 度切换" title="按 90° 切换（0 → 90 → 180 → 270 → 0）">' +
+        ' aria-label="' + aria + ' 按 90 度切换">' +
         '<span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
       '</div>';
   }
@@ -21209,8 +21197,7 @@ window.addEventListener('unhandledrejection', function (event) {
        只保留「拖尾开启」这一个条件。 */
     var showWhen = 'modifiers.trail.enabled=true';
     return '<div class="pt-field pt-trail-tex-row" data-when="' + showWhen + '">' +
-        '<span class="pt-field-drop pt-field-drop-wide" data-trail-pick="1" aria-label="选择拖尾贴图" title="' +
-          escapeHtml(tr && tr.texName ? tr.texName : '选择拖尾贴图') + '">' +
+        '<span class="pt-field-drop pt-field-drop-wide" data-trail-pick="1" aria-label="选择拖尾贴图">' +
           '<span class="pt-field-thumb pt-field-thumb-wide' + (has ? ' has-img' : '') + '">' + thumb + '</span>' +
         '</span>' +
       '</div>' +
@@ -22351,16 +22338,14 @@ window.addEventListener('unhandledrejection', function (event) {
       iu.disabled = false;
       iu.readOnly = isEnd;
       iu.classList[isEnd ? 'add' : 'remove']('pt-readonly');
-      iu.title = isEnd ? '首尾两个点固定在 0 / 1，不能移动' : '时间位置（0 = 起点，1 = 终点）';
       if (iu !== document.activeElement) iu.value = String(+pt[0].toFixed(3));
     }
     if (iv) {
       iv.disabled = false;
       iv.step = String(Math.max(0.001, +((box[1] - box[0]) / 100).toFixed(4)));
-      iv.title = '点的数值（' + box[0] + ' ~ ' + box[1] + '）';
       if (iv !== document.activeElement) iv.value = String(+pt[1].toFixed(4));
     }
-    if (del) { del.disabled = false; del.title = '删除这个点'; }
+    if (del) { del.disabled = false; }
   }
 
   function syncAllLifePoints() {
@@ -22454,7 +22439,6 @@ window.addEventListener('unhandledrejection', function (event) {
     Array.prototype.forEach.call(dom.right.querySelectorAll('[data-curve-paste]'), function (btn) {
       var key = curveClip && curveClip.key;
       btn.disabled = !key;
-      btn.title = key ? '粘贴「' + curveTitleOf(key) + '」的曲线' : '还没有复制过曲线';
     });
   }
 
@@ -22948,7 +22932,6 @@ window.addEventListener('unhandledrejection', function (event) {
       iu.disabled = false;
       iu.readOnly = isEnd;
       iu.classList[isEnd ? 'add' : 'remove']('pt-readonly');
-      iu.title = isEnd ? '首尾两个色标固定在 0 / 1，不能移动' : '色标位置（0 = 起点，1 = 终点）';
       if (iu !== document.activeElement) iu.value = String(+s[0].toFixed(3));
     }
     if (ic) {
@@ -22961,7 +22944,6 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     if (del) {
       del.disabled = isEnd;
-      del.title = isEnd ? '首尾两个色标不能删' : '删除这个色标';
     }
   }
 
@@ -24061,7 +24043,7 @@ window.addEventListener('unhandledrejection', function (event) {
         for (var pi = 0; pi < F.length; pi++) {
           pick += '<button type="button" class="pt-force-pick' + (pi === sel ? ' is-on' : '') + '"' +
             ' data-force-pick="' + pi + '" aria-pressed="' + (pi === sel ? 'true' : 'false') + '"' +
-            ' title="选中力场 ' + (pi + 1) + '">' + (pi + 1) + '</button>';
+            '>' + (pi + 1) + '</button>';
         }
         /* 选择器行跟随**总开关** hidden（用户要求「选择跟随关闭隐藏」）。
            注意这已经不会再造成死角了 —— 因为关闭的是整块，
@@ -24072,7 +24054,7 @@ window.addEventListener('unhandledrejection', function (event) {
             '<button class="pt-force-add" type="button" data-force-add="1"' +
               (canAdd ? '' : ' disabled') + ' title="添加力场（最多 ' + MAX_FORCES + ' 个）">＋</button>' +
             '<button class="pt-force-del" type="button" data-force-del="1"' +
-              (F.length > 1 ? '' : ' disabled') + ' title="删除当前选中的力场">−</button>' +
+              (F.length > 1 ? '' : ' disabled') + '>−</button>' +
           '</div>';
       })() +
       /* 力场中心 X / Y（2026-12-10 按用户要求）：
@@ -24351,9 +24333,7 @@ window.addEventListener('unhandledrejection', function (event) {
         var l2 = cycle2.split(',');
         var at2 = l2.indexOf(cur2);
         var nx2 = l2[(at2 < 0 ? 0 : at2 + 1) % l2.length];
-        btn.title = (names[cur2] || cur2) + ' · 点击切换为' + (names[nx2] || nx2);
       } else {
-        btn.title = cur2 === 'random' ? '随机 · 点击切换为固定' : '固定 · 点击切换为随机';
       }
     });
     /* 数量模式的 ▾ 箭头（2026-12-05）：曲线模式时箭头点亮成主题色，
@@ -24362,8 +24342,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var onCurve = String(s.emission && s.emission.countMode) === 'curve';
       btn.classList.toggle('random', onCurve);
       btn.setAttribute('aria-pressed', onCurve ? 'true' : 'false');
-      btn.title = onCurve ? '曲线 · 点击切换为固定' : '固定 · 点击切换为曲线';
-    });
+      });
     /* 标签文字做成的开关（现在只有「大小」这一行，见 fModeRow 的 opts.labelToggle）：
        开着的时候文字变紫常亮，提示「再点一下就是关」。 */
     Array.prototype.forEach.call(document.querySelectorAll('#particle-view [data-label-toggle]'), function (btn) {
@@ -25985,10 +25964,9 @@ window.addEventListener('unhandledrejection', function (event) {
          生成 HTML 和后面 `syncImageAlphaInputs()` 都按这个口径换算（×100 / ÷100）。 */
       var alphaPct = (im.colorAlpha != null && isFinite(Number(im.colorAlpha)))
         ? Math.round(Math.max(0, Math.min(1, Number(im.colorAlpha))) * 100) : 100;
-      var pivotTitle = '轴心：贴图上「哪个点」对齐粒子的坐标，单位是贴图宽/高的百分比，' +
-        '正值往右 / 往上（0 = 贴图正中）。' +
-        '范围 −100% ~ 100%：±100% 正好是贴图边缘对齐粒子（再往外就超出贴图范围了）。' +
-        '改完粒子会绕这个点旋转。';
+      /* `pivotTitle`（轴心那串长说明）2026-12-14 删掉了 —— 它唯一的用途是挂在 5 个
+         控件的 title 上做悬停提示，提示按用户要求全删之后它就没人引用了，
+         留着是死变量。轴心的语义改由 `aria-label`（读屏）+ 界面上的「轴心 X / Y」承担。 */
       /* 2026-12-05 按用户要求：
          · 不再显示文件名（一排小字既挤又看不出内容，缩略图已经够认了；
            文件名挪到缩略图的 title 上，鼠标停上去还能看到）
@@ -26027,25 +26005,29 @@ window.addEventListener('unhandledrejection', function (event) {
                 （`width:0;height:0` + **`pointer-events:none`**），
                 按钮会变成一个点不到也看不见的 0×0 三角。 */
           '<span class="pt-img-row pt-field">' +
-            '<span class="pt-img-cap" title="这张贴图的混合方式：正常 = 直接覆盖，相加 = 叠加提亮（和导出到 Spine 的槽位混合模式一致）">混合模式</span>' +
-            '<span class="pt-cycle-val pt-img-valbox" data-cycle-val="appearance.images.' + i + '.blend"' +
-              ' data-cycle-opts="normal:正常,add:相加">' +
-              ((im.blend === 'add') ? '相加' : '正常') + '</span>' +
-            '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="appearance.images.' + i + '.blend"' +
-              ' aria-label="贴图混合模式：切换到下一个"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
+            '<span class="pt-img-cap">混合模式</span>' +
+            /* 值格 + ▾ 包成一组：整组占「框」那一列（54px），
+               组内 flex 让值格正好 34px、和数字框同宽（见 CSS 的 .pt-img-boxgrp）。 */
+            '<span class="pt-img-boxgrp">' +
+              '<span class="pt-cycle-val pt-img-valbox" data-cycle-val="appearance.images.' + i + '.blend"' +
+                ' data-cycle-opts="normal:正常,add:相加">' +
+                ((im.blend === 'add') ? '相加' : '正常') + '</span>' +
+              '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="appearance.images.' + i + '.blend"' +
+                ' aria-label="贴图混合模式：切换到下一个"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
+            '</span>' +
             /* 移除这张贴图的 ✕（2026-12-14 从卡片右上角搬到这里）：
                占第 5 列，和其余各行的 ↺ 排在同一竖列上。 */
             '<button class="pt-img-x" type="button" data-img-remove="' + i + '"' +
-              ' aria-label="移除这张贴图" title="移除这张贴图">✕</button>' +
+              ' aria-label="移除这张贴图">✕</button>' +
           '</span>' +
           /* 颜色一行：取色器 + ↺（重置为纯白） */
           '<span class="pt-img-row pt-field">' +
-            '<span class="pt-img-cap" title="这张贴图的固定染色：会和生命期颜色相乘。默认纯白 = 不染色">颜色</span>' +
+            '<span class="pt-img-cap">颜色</span>' +
             '<input class="pt-color pt-img-valbox" type="color" data-path="appearance.images.' + i + '.color"' +
               ' value="' + escapeHtml(/^#[0-9a-fA-F]{6}$/.test(String(im.color || '')) ? im.color : '#ffffff') + '"' +
               ' aria-label="贴图颜色">' +
             '<button class="pt-img-reset" type="button" data-img-color-reset="' + i + '"' +
-              ' aria-label="贴图颜色重置为纯白" title="把这张贴图的颜色重置为纯白（= 不染色）">↺</button>' +
+              ' aria-label="贴图颜色重置为纯白">↺</button>' +
           '</span>' +
           /* 透明度一行：滑杆 + 数字框 + % + ↺（和「占比」那一行同构，所以天然对齐）。
              ⚠️ 这两个控件用**专用属性**（`data-img-alpha-num` / `data-img-alpha-range`）
@@ -26055,14 +26037,15 @@ window.addEventListener('unhandledrejection', function (event) {
                 由 `onImagesAlphaChange` 一处收口，并配 `syncImageAlphaInputs()` 回填。
              界面按百分比填，模型存 0~1（÷100 在这一支里做）。 */
           '<span class="pt-img-row pt-field">' +
-            '<span class="pt-img-cap" title="这张贴图的整体透明度：和生命期透明度相乘。100% = 不透明">透明度</span>' +
+            '<span class="pt-img-cap">透明度</span>' +
+            /* `%` 已删除（2026-12-14 按用户要求「删除占比透明度输入框后的 %」），
+               复位 ↺ 紧跟在输入框后。 */
             '<input class="pt-range pt-img-alpha-range" type="range" min="0" max="100" step="1"' +
               ' data-img-alpha-range="' + i + '" value="' + alphaPct + '" aria-label="贴图透明度滑块">' +
             '<input class="pt-num pt-img-alpha-num" type="number" min="0" max="100" step="1"' +
               ' data-img-alpha-num="' + i + '" value="' + alphaPct + '" aria-label="贴图透明度（%）">' +
-            '<span class="pt-img-unit">%</span>' +
             '<button class="pt-img-reset" type="button" data-img-alpha-reset="' + i + '"' +
-              ' aria-label="贴图透明度重置为 100%" title="把这张贴图的透明度重置为 100%（完全不透明）">↺</button>' +
+              ' aria-label="贴图透明度重置为 100%">↺</button>' +
           '</span>' +
           (imagesPctShown ? '<span class="pt-img-row">' +
             '<span class="pt-img-cap">占比</span>' +
@@ -26073,7 +26056,6 @@ window.addEventListener('unhandledrejection', function (event) {
               ' data-img-pct="' + i + '"' + (multi ? '' : ' disabled') +
               ' aria-label="贴图占比"' +
               ' >' +
-            '<span class="pt-img-unit">%</span>' +
             /* 重置按钮（2026-12-05 按用户要求加在输入框后面）：占比恢复等分。
                加了它之后滑块会相应缩短、输入框整体左移，正是用户要的样子。 */
             '<button class="pt-img-reset" type="button" data-img-pct-reset="' + i + '"' +
@@ -26081,26 +26063,28 @@ window.addEventListener('unhandledrejection', function (event) {
               ' aria-label="重置占比">↺</button>' +
           '</span>' : '') +
           (imagesPivotShown ? '<span class="pt-img-row">' +
-            '<span class="pt-img-cap" title="' + escapeHtml(pivotTitle) + '">轴心</span>' +
-            '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.x + '"' +
-              ' data-img-pivot-x-range="' + i + '" aria-label="轴心 X 滑块" title="' + escapeHtml(pivotTitle) + '">' +
-            '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.x + '"' +
-              ' data-img-pivot-x="' + i + '" aria-label="轴心 X" title="' + escapeHtml(pivotTitle) + '"' +
-              '>' +
+            '<span class="pt-img-cap">轴心</span>' +
+            /* X 徽标在**滑杆前面**（2026-12-14 按用户要求「把轴心输入框后的 XY 放到滑杆前」） */
             '<span class="pt-img-axis">X</span>' +
+            '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.x + '"' +
+              ' data-img-pivot-x-range="' + i + '" aria-label="轴心 X 滑块">' +
+            '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.x + '"' +
+              ' data-img-pivot-x="' + i + '" aria-label="轴心 X"' +
+              '>' +
             '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="x"' +
-              ' aria-label="重置轴心 X" title="把轴心 X 重置为 0（= 贴图水平正中）">↺</button>' +
+              ' aria-label="重置轴心 X">↺</button>' +
           '</span>' +
           '<span class="pt-img-row">' +
             '<span class="pt-img-cap"></span>' +
-            '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.y + '"' +
-              ' data-img-pivot-y-range="' + i + '" aria-label="轴心 Y 滑块" title="' + escapeHtml(pivotTitle) + '">' +
-            '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.y + '"' +
-              ' data-img-pivot-y="' + i + '" aria-label="轴心 Y" title="' + escapeHtml(pivotTitle) + '"' +
-              '>' +
+            /* Y 徽标在**滑杆前面**（同 X 行） */
             '<span class="pt-img-axis">Y</span>' +
+            '<input class="pt-range pt-img-pivot-range" type="range" min="-100" max="100" step="1" value="' + pv.y + '"' +
+              ' data-img-pivot-y-range="' + i + '" aria-label="轴心 Y 滑块">' +
+            '<input class="pt-num pt-img-pivot-num" type="number" min="-100" max="100" step="1" value="' + pv.y + '"' +
+              ' data-img-pivot-y="' + i + '" aria-label="轴心 Y"' +
+              '>' +
             '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="y"' +
-              ' aria-label="重置轴心 Y" title="把轴心 Y 重置为 0（= 贴图垂直正中）">↺</button>' +
+              ' aria-label="重置轴心 Y">↺</button>' +
           '</span>' : '') +
         '</span>') +
         /* 文件名已经在**侧栏内部**生成了（见上面 pt-img-side 开头那段说明）。
@@ -26159,7 +26143,6 @@ window.addEventListener('unhandledrejection', function (event) {
     head.setAttribute('aria-disabled', empty ? 'true' : 'false');
     head.classList.toggle('is-collapsed', collapsed);
     head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    head.title = empty ? '还没有添加粒子贴图' : (collapsed ? '展开贴图列表' : '收起贴图列表');
     if (dom.images) dom.images.classList.toggle('is-collapsed', collapsed);
     if (addBtn) addBtn.classList.toggle('is-collapsed', collapsed);
     /* 两颗开关（轴心 / 占比）：勾选状态跟着变量走（重建面板后也要对）。
@@ -26291,8 +26274,6 @@ window.addEventListener('unhandledrejection', function (event) {
       var autoB = (tc.bonesAuto !== false);
       bEl.value = String(autoB ? Math.min(65, colsN + 1)
                                : Math.max(1, Math.min(64, Math.round(Number(tc.bones) || 4))));
-      bEl.title = autoB ? '自动 = 网格列数 + 1（每列一根骨骼，与参考站一致）'
-                        : '老工程手填值';
     }
   }
 
@@ -26834,9 +26815,6 @@ window.addEventListener('unhandledrejection', function (event) {
     var clear = dom.bgClear;
     var has = !!bgLayer.img;
     if (pick) {
-      pick.title = has
-        ? '更换背景图（当前：' + bgLayer.name + '）'
-        : '载入一张背景图垫在粒子下面，只用于对位参考，不会导出';
     }
     if (toggle) {
       toggle.disabled = !has;
@@ -26844,16 +26822,12 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 闭眼 = 背景被藏起来了。没载入时也按「藏起来」画，和禁用态一致。 */
       toggle.classList.toggle('is-hidden', !(has && bgLayer.show));
       toggle.setAttribute('aria-pressed', has && bgLayer.show ? 'true' : 'false');
-      toggle.title = has
-        ? (bgLayer.show ? '点击隐藏背景图层' : '点击显示背景图层') + '（' + bgLayer.name + '）'
-        : '还没有载入背景图层';
       toggle.setAttribute('aria-label', has
         ? (bgLayer.show ? '隐藏背景图层' : '显示背景图层')
         : '显示 / 隐藏背景图层');
     }
     if (clear) {
       clear.disabled = !has;
-      clear.title = has ? '清除当前背景图层（' + bgLayer.name + '）' : '还没有载入背景图层';
     }
   }
 
@@ -27109,7 +27083,6 @@ window.addEventListener('unhandledrejection', function (event) {
     statusTimer = setTimeout(function () {
       if (dom.hudRight) {
         dom.hudRight.textContent = '';
-        dom.hudRight.title = '';
         dom.hudRight.classList.remove('is-error');
       }
     }, holdMs || 2200);
@@ -27330,7 +27303,6 @@ window.addEventListener('unhandledrejection', function (event) {
       row.setAttribute('data-anim-key', o.key);
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', o.key === active ? 'true' : 'false');
-      row.title = '单击预览，双击改名';
       if (animRenaming === o.key) {
         /* 就地换成输入框：宽度和行一致，不会跳。 */
         var inp = document.createElement('input');
@@ -31693,15 +31665,15 @@ window.addEventListener('unhandledrejection', function (event) {
     var on = !previewAnim;
     dom.recLoops.disabled = !on;
     if (!on) {
-      /* 下拉里可能还停着 3，但出生 / 死亡只录一遍 —— 说清楚，别让人以为会录 3 遍 */
+      /* 这条属于「为什么控件不能用」→ 按用户 2026-12-14 的要求**保留**
+         （悬停提示只留错误 / 警告类）。下拉里可能还停着 3，
+         但出生 / 死亡只录一遍，说清楚，别让人以为会录 3 遍。 */
       dom.recLoops.title = '只在「循环」动画下有效：出生 / 死亡是过渡动画，重复播没有意义' +
         '（现在选中的是「' + (previewAnim === 'born' ? '出生' : '死亡') + '」，只录 1 遍）';
       return;
     }
-    var cyc = Math.max(1, Math.round(duration() * REC_FPS));
-    var n = recLoopCount();
-    dom.recLoops.title = '整条时间轴录几遍。当前时间轴 ' + cyc + ' 帧，选 ' + n + ' 次 → 录 ' +
-      (cyc * n) + ' 帧（' + REC_FPS + 'fps 共 ' + (cyc * n / REC_FPS).toFixed(2) + ' 秒）';
+    /* 这里原来还有一段「整条时间轴录几遍……」的说明性 title（2026-12-14 删掉），
+       它带出来的 `cyc` / `n` 两个局部变量也随之成了死变量，一并删除。 */
   }
 
   /* 背景图在录制里怎么放。
@@ -32041,7 +32013,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.91',
+    version: '2.92',
     enter: enter,
     leave: leave,
     getState: function () {
