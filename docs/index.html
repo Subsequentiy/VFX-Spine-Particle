@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.95</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.96</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3378,7 +3378,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.95</span>
+          <span class="version">v2.96</span>
         </div>
       </div>
     </aside>
@@ -28587,7 +28587,20 @@ window.addEventListener('unhandledrejection', function (event) {
          _GEN 那层的 scale 会顺着骨骼树传下来（Spine 里父骨骼 scale 自动带动
          子骨骼大小），不抵消的话就会「预览里粒子没变大、导进 Spine 却变大了」。
          位置仍被 _GEN 缩放（那正是开关关掉后该有的行为），只还原大小。
-         genScale 为 0 时不补偿（除以 0 会炸；那个轴本来就被压成一条线）。 */
+         genScale 为 0 时不补偿（除以 0 会炸；那个轴本来就被压成一条线）。
+
+         ⚠️ **为什么不用 Spine 原生的「继承」开关**（2026-12-14 与用户确认过）：
+            Spine 里取消子骨骼的缩放继承（3.8 的 `transform` / 4.x 的 `inherit`
+            取 `noScale` / `noScaleOrReflection`）看起来更"正规"，但它**不只**关掉
+            粒子大小 —— 父骨骼的 scale 同时决定子骨骼**相对父原点的位置偏移**，
+            取消之后粒子会「大小不缩放、分布范围也不缩放」，和预览（位置仍然跟随
+            缩放）**不一致**。
+            要"位置跟随、大小可选"这个语义，反向补偿是唯一能保持两边一致的做法，
+            而且它还有一个好处：在 Spine 里继续拖 `_GEN` 的缩放，粒子仍会整体跟着变。
+            实测三种组合都正确：
+              缩放2 + 不跟随 + 粒子自身大小2 → 粒子骨骼 1（=2×0.5），净 2 ✓
+              缩放2 + 跟随   + 粒子自身大小2 → 粒子骨骼 2，净 4 ✓
+              缩放2 + 不跟随 + 带拖尾     → 拖尾净宽度 1 ✓ */
       var cmpX = 1, cmpY = 1;
       if (s.scaleSizeFollow === false) {
         cmpX = (Math.abs(genSX) > 1e-9) ? (1 / genSX) : 1;
@@ -32159,7 +32172,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.95',
+    version: '2.96',
     enter: enter,
     leave: leave,
     getState: function () {
