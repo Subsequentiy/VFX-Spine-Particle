@@ -2991,6 +2991,31 @@ body.particle-active .sidebar { display: none !important; }
   display: flex; align-items: center; gap: 3px; justify-content: flex-start;
   white-space: nowrap; min-width: 0;
 }
+/* 「混合 / 颜色」那一行（2026-12-14）：容器同时带 `pt-field` 类 ——
+   那是为了让行尾 ▾ 的点击处理能用 `closest('.pt-field')` 找到同一行的值格。
+   但 `.pt-field` 本身是三列网格，会把这一行拆散，所以这里强制回 flex、
+   并清掉它的 padding，让它和其它 `.pt-img-row` 长得一样。 */
+.pt-img-side .pt-img-row.pt-field {
+  display: flex; padding: 0; border: 0; background: none;
+  grid-template-columns: none;
+}
+/* 这一行里的值格 + 箭头：比面板里的小一号，和缩略图卡片的行高对齐 */
+.pt-img-side .pt-img-row .pt-cycle-val {
+  height: 18px; line-height: 18px; padding: 0 4px; font-size: 9.5px;
+  border-radius: 4px; flex: 0 0 auto; min-width: 0;
+  background: #14171d; border: 1px solid var(--line-soft); color: var(--text);
+  cursor: pointer; white-space: nowrap;
+}
+.pt-img-side .pt-img-row .pt-mode-arrow {
+  width: 18px; height: 18px; padding: 0; flex: none;
+  display: grid; place-items: center;
+  border: 1px solid var(--line-soft); border-radius: 4px;
+  background: #14171d; cursor: pointer;
+}
+.pt-img-side .pt-img-row .pt-color {
+  width: 26px; height: 18px; padding: 0; flex: none;
+  border: 1px solid var(--line-soft); border-radius: 4px; background: #14171d;
+}
 .pt-img-side .pt-num {
   height: 18px; padding: 0 2px; font-size: 9.5px; text-align: right;
   border-radius: 4px; flex: none;
@@ -3162,7 +3187,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.83</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.84</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3290,7 +3315,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.83</span>
+          <span class="version">v2.84</span>
         </div>
       </div>
     </aside>
@@ -16972,6 +16997,38 @@ window.addEventListener('unhandledrejection', function (event) {
      每个色标是 [位置 0~1, '#rrggbb', 不透明度 0~1]。老数据（只有 from / to，
      或者更老的 curveR/G/B 三条通道曲线）在这里一次性迁成两个色标：
      有曲线就取曲线两端，没有就取 from / to。 */
+  /* ===== 每张贴图自己的混合模式 / 染色（2026-12-14 按用户要求加）=====
+     两张辅助函数把「缺省」这一层收口，调用方永远拿到可直接用的值：
+
+       imgBlend(img, s) —— 返回 'normal' / 'add'。
+         老工程 / 没设过的贴图会回落到**系统级** `appearance.blend`
+         （导入时已经补过 blend 字段，这里再兜一次，防止运行期被塞进残缺对象）。
+       imgColor(img, c) —— 返回染色后的颜色。
+         贴图颜色是**固定色乘数**：最终色 = 生命曲线取到的色 × 贴图色。
+         默认 '#ffffff' 时乘法是恒等，所以没设过的贴图和以前逐字节一致。 */
+  function imgBlend(img, s) {
+    if (img && (img.blend === 'normal' || img.blend === 'add')) return img.blend;
+    return (s && s.appearance && s.appearance.blend === 'add') ? 'add' : 'normal';
+  }
+  function imgColor(img, c) {
+    var base = c || '#ffffff';
+    var tint2 = (img && typeof img.color === 'string') ? img.color : '#ffffff';
+    if (!/^#[0-9a-fA-F]{6}$/.test(tint2)) return base;
+    if (tint2.toLowerCase() === '#ffffff') return base;
+    var a = parseHex(base), b = parseHex(tint2);
+    return hexOf([0, 1, 2].map(function (i) {
+      return clamp(Math.round(a[i] * b[i] / 255), 0, 255);
+    }));
+  }
+  /* 导出侧专用的同款乘法：输入输出都是 '#rrggbb'（和 lifeColor 的返回一致），
+     内部直接复用 imgColor —— 预览和导出必须同一个公式，否则「画布看着是A色、
+     导进 Spine 是B色」。 */
+  function exportTintOf(s, p, c) {
+    var img = (s && s.appearance && s.appearance.images && p.img >= 0)
+      ? s.appearance.images[p.img] : null;
+    return imgColor(img, c || '#ffffff');
+  }
+
   function colorStops(cfg) {
     if (!cfg) return [];
     var st = cfg.stops;
@@ -19004,7 +19061,10 @@ window.addEventListener('unhandledrejection', function (event) {
          —— 拖尾的绘制在上面已经完成，这里一个 continue 就够了。 */
       if (alpha <= 0.002) continue;
       if (trailCfg.enabled && trailCfg.hideParticle) continue;
-      var spr = spriteFor(s, p, cs.c);
+      /* 每张贴图自己的**染色**（2026-12-14）：把生命色 × 贴图色再交给 spriteFor，
+         贴图色默认 #ffffff 时是恒等，和以前逐字节一致。 */
+      var attImC = p.img >= 0 ? s.appearance.images[p.img] : null;
+      var spr = spriteFor(s, p, imgColor(attImC, cs.c));
       if (!spr) continue;
       /* 大小分离 XY（2026-11-03 第二十四轮）：宽吃 X 倍率、高吃 Y 倍率。
          没分离时 p.sy === p.scale，两个 size 完全相等，和以前一模一样。
@@ -19021,6 +19081,11 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.translate(sx, sy);
       ctx.rotate(-rad((Number(p.rot) || 0) + sysRot));
       ctx.globalAlpha = alpha;
+      /* 每张贴图自己的**混合模式**（2026-12-14 按用户要求加）：
+         在这个 save() 之后设，restore() 会自动还原，不会漏到下颗粒子。
+         老工程 / 没设过的贴图由 imgBlend() 回落到系统级那一档，
+         所以以前的效果逐字节不变。 */
+      ctx.globalCompositeOperation = (imgBlend(attImC, s) === 'add') ? 'lighter' : 'source-over';
       /* 贴图轴心（2026-12-05）：默认居中就是 -dw/2, -dh/2，和以前完全一样。
          轴心是**贴图的属性**，所以每一帧都从当前贴图实时读，而不是在出生时
          把它拷进粒子 —— 这样改完轴心立刻生效（draw() 就够，不用重算时间轴），
@@ -19399,7 +19464,8 @@ window.addEventListener('unhandledrejection', function (event) {
   function drawSystemParticlesGL(idx, cx, cy, zoom, blendFilter) {
     var s = systems[idx];
     focusSim(idx);
-    /* 粒子的混合模式用**系统**外观里的那一档（正常 / 相加） */
+    /* 粒子的混合模式：2026-12-14 起**每张贴图各自一档**（用户要求）。
+       这里保留一个「系统级」的兜底值，具体到每颗粒子再按它用的贴图覆盖（见循环里）。 */
     var blend = (s.appearance.blend === 'normal') ? 'normal' : 'add';
     var life = s.life || {};
     var parts = sim.particles;
@@ -19427,7 +19493,21 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     /* 分遍绘制：本遍只处理 `blendFilter` 指定的混合模式（不传则全画） */
     var wantTrail = !blendFilter || (trailBlend === blendFilter);
-    var wantBody = !blendFilter || (blend === blendFilter);
+    /* ⚠️ 2026-12-14：混合模式改成**每张贴图各自一档**之后，这个「整块提前返回」
+       不能用系统那一档来判断了 —— 系统是 normal、但某张贴图设成 add 时，
+       add 那遍会 `wantBody === false` 而整块跳过，那张贴图的粒子在相加层里
+       就凭空消失。改成「只要该系统有**任意一张**贴图用这一档，就不能提前返回」。 */
+    var wantBody = !blendFilter;
+    if (!wantBody) {
+      var imgsB = (s.appearance && Array.isArray(s.appearance.images)) ? s.appearance.images : [];
+      if (!imgsB.length) {
+        wantBody = (blend === blendFilter);      /* 没有贴图 = 默认白块，按系统那一档 */
+      } else {
+        for (var ib = 0; ib < imgsB.length; ib++) {
+          if (imgBlend(imgsB[ib], s) === blendFilter) { wantBody = true; break; }
+        }
+      }
+    }
     if (!wantTrail && !wantBody) { unfocusSim(); return; }
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
@@ -19552,23 +19632,30 @@ window.addEventListener('unhandledrejection', function (event) {
       }                  /* if (trailVisible && cols) */
       if (alpha <= 0.002) continue;
       if (trailCfg.enabled && trailCfg.hideParticle) continue;
+      /* 这张粒子用的是哪张贴图 → 它自己的混合模式（2026-12-14）。
+         本遍只画 `blendFilter` 指定的那一档：不匹配就跳过，
+         于是「正常 / 相加」两遍各自把属于自己档位的粒子画对。
+         ⚠️ 这一判断以前是 `if (!wantBody) continue;`（wantBody 按**系统**那一档算），
+            改成按贴图之后 wantBody 就没用了 —— 留着会变成死变量，一并删掉。 */
+      var attIm = p.img >= 0 ? s.appearance.images[p.img] : null;
+      var pBlend = imgBlend(attIm, s);
+      if (blendFilter && pBlend !== blendFilter) continue;
       var yScale = p.sy == null ? p.scale : p.sy;
       var sizeX = p.baseSize * p.scale * zoom;
       var sizeY = p.baseSize * yScale * zoom;
       var dw = sizeX * Math.max(0, sf[0]) * (Number(p.aw) > 0 ? Number(p.aw) : 1);
       var dh = sizeY * Math.max(0, sf[1]) * (Number(p.ah) > 0 ? Number(p.ah) : 1);
-      if (!wantBody) continue;
       if (dw < 0.3 && dh < 0.3) continue;
-      var attIm = p.img >= 0 ? s.appearance.images[p.img] : null;
       var pvX = attIm ? clamp(Number(attIm.pivotX) || 0, -1, 1) : 0;
       var pvY = attIm ? clamp(Number(attIm.pivotY) || 0, -1, 1) : 0;
       var imgSrc = spriteSourceFor(s, p);
       if (!imgSrc) continue;
-      var crow = parseHex(cs.c || '#ffffff');
+      /* 每张贴图的染色：生命色 × 贴图色（默认白 = 恒等） */
+      var crow = parseHex(imgColor(attIm, cs.c || '#ffffff'));
       /* 2D 路径是 translate → rotate(-angle) 后再画矩形；
          这里等价地让矩形绕粒子中心反向旋转同样的角度。 */
       glLayer.quad(imgSrc, px, py, dw, dh, -rad((Number(p.rot) || 0) + sysRot),
-        pvX, pvY, [crow[0] / 255, crow[1] / 255, crow[2] / 255, alpha], blend);
+        pvX, pvY, [crow[0] / 255, crow[1] / 255, crow[2] / 255, alpha], pBlend);
     }
     unfocusSim();
   }
@@ -19643,11 +19730,20 @@ window.addEventListener('unhandledrejection', function (event) {
       for (var pi = 0; pi < systems.length; pi++) {
         var ps2 = systems[pi];
         if (!ps2.visible) continue;
-        var pb = (ps2.appearance.blend === 'normal') ? 'normal' : 'add';
+        /* 2026-12-14：混合模式改成**每张贴图各自一档**，所以这里要把该系统的
+           所有贴图都扫一遍 —— 只要有一张是 add，就要跑 add 那遍。 */
+        var imgs2 = (ps2.appearance && Array.isArray(ps2.appearance.images)) ? ps2.appearance.images : [];
+        if (!imgs2.length) {
+          /* 没有贴图 = 用默认白块，按系统那一档算 */
+          if (ps2.appearance.blend === 'add') needAdd = true; else needNormal = true;
+        } else {
+          for (var ii = 0; ii < imgs2.length; ii++) {
+            if (imgBlend(imgs2[ii], ps2) === 'add') needAdd = true; else needNormal = true;
+          }
+        }
         var ptc = ps2.modifiers && ps2.modifiers.trail;
         var ptb = (ptc && ptc.enabled && String(ptc.texBlend || '') === 'add') ? 'add' : 'normal';
-        if (pb === 'add' || ptb === 'add') needAdd = true;
-        if (pb === 'normal' || ptb === 'normal') needNormal = true;
+        if (ptb === 'add') needAdd = true; else needNormal = true;
       }
       if (needNormal && needAdd) glPasses = ['normal', 'add'];
       else if (needAdd) glPasses = ['add'];
@@ -25602,6 +25698,12 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 轴心（2026-12-05）：老工程没有这两个字段，按居中补 0 */
           pivotX: (im && typeof im.pivotX === 'number') ? im.pivotX : 0,
           pivotY: (im && typeof im.pivotY === 'number') ? im.pivotY : 0,
+          /* 每张贴图自己的混合模式 + 染色（2026-12-14 按用户要求加）。
+             老工程没有这两个字段 → 混合模式回落到系统级那一档（这样老工程的观感
+             逐字节不变），颜色默认纯白（= 不染色，等价于以前的行为）。 */
+          blend: (im && (im.blend === 'normal' || im.blend === 'add')) ? im.blend
+            : ((restored.appearance && restored.appearance.blend === 'add') ? 'add' : 'normal'),
+          color: (im && typeof im.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(im.color)) ? im.color : '#ffffff',
           url: '',          /* 空 = 还没认领到像素，渲染时走默认白块 */
           img: null
         };
@@ -25808,7 +25910,28 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 占比 / 轴心只在各自的开关打开时才生成（2026-12-07，默认都关）。
            两颗都关着时卡片改显示**文件名**（下面 nameLine 那一支），
            否则只剩一个缩略图、分不清哪张是哪张。 */
-        ((imagesPctShown || imagesPivotShown) ? '<span class="pt-img-side">' +
+        ('<span class="pt-img-side">' +
+          /* 每张贴图自己的**混合模式 + 染色**（2026-12-14 按用户要求加）：
+             常驻显示（不再挂在占比 / 轴心那两颗开关下面）—— 它是「这张图怎么画」，
+             和占比 / 轴心一样属于贴图本身。
+             混合用 `data-cycle-val` + 行尾 ▾，和面板里其它「值 + 箭头」行同一套机制，
+             点值格或点箭头都能切；颜色用 `input[type=color]`，和拖尾固定色同款。
+             ⚠️ 这一行的容器同时带 `pt-field` 类（`.pt-img-row.pt-field`）：
+                箭头的点击处理是用 `closest('.pt-field')` 找同行值格的，
+                不带这个类就找不到、点了没反应。
+                CSS 那边配了一条 `display:flex` 覆盖，免得被 `.pt-field` 的网格接管。 */
+          '<span class="pt-img-row pt-field">' +
+            '<span class="pt-img-cap" title="这张贴图的混合方式：正常 = 直接覆盖，相加 = 叠加提亮（和导出到 Spine 的槽位混合模式一致）">混合</span>' +
+            '<span class="pt-cycle-val" data-cycle-val="appearance.images.' + i + '.blend"' +
+              ' data-cycle-opts="normal:正常,add:相加">' +
+              ((im.blend === 'add') ? '相加' : '正常') + '</span>' +
+            '<button class="pt-mode-arrow" type="button" data-cycle-arrow="appearance.images.' + i + '.blend"' +
+              ' aria-label="贴图混合模式：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
+            '<span class="pt-img-cap" title="这张贴图的固定染色：会和生命期颜色相乘。默认纯白 = 不染色">颜色</span>' +
+            '<input class="pt-color" type="color" data-path="appearance.images.' + i + '.color"' +
+              ' value="' + escapeHtml(/^#[0-9a-fA-F]{6}$/.test(String(im.color || '')) ? im.color : '#ffffff') + '"' +
+              ' aria-label="贴图颜色">' +
+          '</span>' +
           (imagesPctShown ? '<span class="pt-img-row">' +
             '<span class="pt-img-cap">占比</span>' +
             '<input class="pt-range pt-img-pct-range" type="range" min="0" max="100" step="1" value="' + pcts[i] + '"' +
@@ -25847,12 +25970,12 @@ window.addEventListener('unhandledrejection', function (event) {
             '<button class="pt-img-reset" type="button" data-img-pivot-reset="' + i + '" data-pivot-axis="y"' +
               ' aria-label="重置轴心 Y" title="把轴心 Y 重置为 0（= 贴图垂直正中）">↺</button>' +
           '</span>' : '') +
-        '</span>' : '') +
-        /* 两颗开关都关着时显示**文件名**（2026-12-07 按用户要求）：
-           卡片这时只剩一个缩略图，不给个名字就分不清哪张是哪张。
+        '</span>') +
+        /* 两颗**视图开关**都关着时显示文件名（2026-12-07 按用户要求）。
+           ⚠️ 2026-12-14 起侧栏块是**常驻**的（因为混合 / 颜色要一直在），
+              所以这里判的仍然是「占比 / 轴心」那两颗开关，不是侧栏块有没有。
            只要有一颗开关开着（占比 / 轴心任一行出现了），就不再显示名字 ——
-           那时卡片已经够高，再挤一行反而更乱。
-           名字前面挂个「图片」小图标（用一个字符代替，不引外部资源）。 */
+           那时卡片已经够高，再挤一行反而更乱。 */
         ((imagesPctShown || imagesPivotShown) ? '' :
           '<span class="pt-img-fname">' + escapeHtml(im.name) + '</span>') +
         '</div>';
@@ -27681,7 +27804,9 @@ window.addEventListener('unhandledrejection', function (event) {
             byGid.set(p.gid, true);
           }
           var key = texKeyOf(p);
-          rec = { tex: key, keys: [], dead: false, end: 0, gid: p.gid };
+          /* 记下这颗发射序号用的是哪张贴图（2026-12-14）：骨槽的混合模式要按贴图走，
+             贴图色也要乘进颜色轨 —— 都在后面 boneOf / simplifyAn 里读。 */
+          rec = { tex: key, imgIdx: p.img, keys: [], dead: false, end: 0, gid: p.gid };
           if (texKeys.indexOf(key) < 0) texKeys.push(key);
           byObj.set(p, rec);
           recs.push(rec);
@@ -27727,7 +27852,7 @@ window.addEventListener('unhandledrejection', function (event) {
           sc: scx,
           sc2: scy,
           a: spineR4(clamp(lifeValue(life.opacity, u), 0, 1) * lifeColorAlpha(life.color, u)),
-          c: lifeColor(life.color, u),
+          c: exportTintOf(s, p, lifeColor(life.color, u)),
           /* 拖尾（2026-12-08）：这一帧的带子几何（中心线 + 每列一半宽度）。
              只在这颗粒子开了拖尾时才有值；导出侧按它生成骨骼链的关键帧。
              存**局部坐标**，和粒子骨骼的 key 同一套坐标系。 */
@@ -27793,7 +27918,7 @@ window.addEventListener('unhandledrejection', function (event) {
             sc: scxEnd,
             sc2: scyEnd,
             a: spineR4(clamp(lifeValue(life.opacity, 1), 0, 1) * lifeColorAlpha(life.color, 1)),
-            c: lifeColor(life.color, 1),
+            c: exportTintOf(s, p, lifeColor(life.color, 1)),
             close: true
           });
         }
@@ -27942,6 +28067,12 @@ window.addEventListener('unhandledrejection', function (event) {
       tracks.push({
         gid: gid,
         tex: tex,
+        /* 该发射序号用的贴图下标（2026-12-14）：槽位混合模式要按**这张贴图**取，
+           所以必须从这里带出去 —— 下面 boneOf 会读它。
+           ⚠️ 这个字段一定要显式带上：tracks 是从 recs **重新构造**的新对象，
+              不是 rec 本身，漏写就等于整条链接断掉（第一版就是这样，
+              结果所有槽位都退回系统级混合、每张贴图的设置全都无效）。 */
+        imgIdx: list.length ? list[0].imgIdx : -1,
         segs: segs,
         keys: all,
         last: segs[segs.length - 1].to
@@ -28140,7 +28271,8 @@ window.addEventListener('unhandledrejection', function (event) {
                  │   └ 槽位 <系统名>_0 → 附件 <贴图名>
                  ├ <系统名>_1
                  ... */
-      var blend = s.appearance.blend === 'normal' ? 'normal' : 'additive';
+      /* 槽位混合模式 2026-12-14 起改成**按每张贴图**取（见下面 slotDef 处），
+         这里原先的 `var blend = s.appearance.blend …` 就没人用了，已删除。 */
       var sysName = plan.tree;
       var genName = plan.gen;
       /* 系统 X/Y 和系统旋转都写在 _GEN 这根父骨骼的静止姿态上，粒子骨骼只带
@@ -28210,7 +28342,10 @@ window.addEventListener('unhandledrejection', function (event) {
         if (ti0 == null) continue;
         var bn = sysName + '_' + emitted;
         emitted++;
-        boneOf[tr0.gid] = { bone: bn, slot: bn, att: texName[ti0], tex: textures[ti0] };
+        /* 槽位混合模式按**这张贴图**取（2026-12-14）；老工程 / 没设过的贴图
+           由 imgBlend() 回落到系统级那一档，导出结果与以前逐字节相同。 */
+        boneOf[tr0.gid] = { bone: bn, slot: bn, att: texName[ti0], tex: textures[ti0],
+          blend: imgBlend(tr0.imgIdx != null && tr0.imgIdx >= 0 ? s.appearance.images[tr0.imgIdx] : null, s) };
         order.push(tr0.gid);
       }
       if (!order.length) return null;
@@ -28358,7 +28493,10 @@ window.addEventListener('unhandledrejection', function (event) {
            这里**直接返回**，不生成槽位和贴图附件 —— 导出的骨架里就没有粒子本体。
            （变量在 order.forEach 外面算，见 noExpParticle 的声明处） */
         if (noExpParticle) return;
-        var slotDef = { name: info.slot, bone: info.bone, blend: blend };
+        /* 每张贴图自己的混合模式写进槽位（2026-12-14）。Spine 的槽位 blend 枚举
+           只有 normal / additive，和预览里的 normal / add 一一对应。 */
+        var slotDef = { name: info.slot, bone: info.bone,
+          blend: (info.blend === 'add') ? 'additive' : 'normal' };
         if (p.color !== 'ffffffff') slotDef.color = p.color;
         /* 槽位在静止姿态里不挂附件，粒子只在动画里由 attachment 轨道挂上：
            这样 Spine 的 Setup 界面是空的，切到 Animate 才看得到粒子。 */
@@ -31640,7 +31778,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.83',
+    version: '2.84',
     enter: enter,
     leave: leave,
     getState: function () {
