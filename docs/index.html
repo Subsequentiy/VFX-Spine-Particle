@@ -3250,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.96</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.97</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3378,7 +3378,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.96</span>
+          <span class="version">v2.97</span>
         </div>
       </div>
     </aside>
@@ -27266,10 +27266,15 @@ window.addEventListener('unhandledrejection', function (event) {
        · 曲线控制点：3.8 是归一化 0..1（curve/c2/c3/c4），4.x 是绝对值
      版本号写进 skeleton.spine，Spine 编辑器据此决定要不要走升级流程。 */
   var SPINE_VERSIONS = {
-    '3.8': { id: '3.8', label: 'Spine 3.8', spine: '3.8.99', slotColor: 'color', rotKey: 'angle', curveShared: true },
-    '4.0': { id: '4.0', label: 'Spine 4.0', spine: '4.0.00', slotColor: 'rgba', rotKey: 'value', curveShared: false },
-    '4.1': { id: '4.1', label: 'Spine 4.1', spine: '4.1.00', slotColor: 'rgba', rotKey: 'value', curveShared: false },
-    '4.2': { id: '4.2', label: 'Spine 4.2', spine: '4.2.00', slotColor: 'rgba', rotKey: 'value', curveShared: false }
+    /* `inheritKey`（2026-12-14 加）：骨骼「继承模式」的 JSON 字段名 ——
+       3.8 叫 `transform`，4.x 改名 `inherit`（Spine 官方 JSON 格式文档 +
+       运行时 SkeletonJson 的读法一致）。值都是同一套小驼峰：
+       normal / onlyTranslation / noRotationOrReflection / noScale / noScaleOrReflection。
+       用在「大小跟随缩放」关掉时给粒子骨骼写 `noScale`（见 exportSpine）。 */
+    '3.8': { id: '3.8', label: 'Spine 3.8', spine: '3.8.99', slotColor: 'color', rotKey: 'angle', curveShared: true, inheritKey: 'transform' },
+    '4.0': { id: '4.0', label: 'Spine 4.0', spine: '4.0.00', slotColor: 'rgba', rotKey: 'value', curveShared: false, inheritKey: 'inherit' },
+    '4.1': { id: '4.1', label: 'Spine 4.1', spine: '4.1.00', slotColor: 'rgba', rotKey: 'value', curveShared: false, inheritKey: 'inherit' },
+    '4.2': { id: '4.2', label: 'Spine 4.2', spine: '4.2.00', slotColor: 'rgba', rotKey: 'value', curveShared: false, inheritKey: 'inherit' }
   };
   function spineVersion() {
     var el = document.getElementById('pt-spine-version');
@@ -28601,11 +28606,15 @@ window.addEventListener('unhandledrejection', function (event) {
               缩放2 + 不跟随 + 粒子自身大小2 → 粒子骨骼 1（=2×0.5），净 2 ✓
               缩放2 + 跟随   + 粒子自身大小2 → 粒子骨骼 2，净 4 ✓
               缩放2 + 不跟随 + 带拖尾     → 拖尾净宽度 1 ✓ */
-      var cmpX = 1, cmpY = 1;
-      if (s.scaleSizeFollow === false) {
-        cmpX = (Math.abs(genSX) > 1e-9) ? (1 / genSX) : 1;
-        cmpY = (Math.abs(genSY) > 1e-9) ? (1 / genSY) : 1;
-      }
+      /* 「大小跟随缩放」关掉时，改用**骨骼继承模式**实现，不再做数值补偿
+         （2026-12-14 与用户确认后改）。Spine 运行时的实际行为是：
+           worldX = pa * x + pb * y + parent.worldX    ← 位置：用**父**矩阵（含父 scale），
+           这段在继承模式的 switch **之前**、对所有模式都执行；
+           NoScale 分支只重算 a/b/c/d（自己的矩阵，归一化掉父 scale）。
+         所以 `noScale` 恰好就是我们要的语义：**位置跟着缩放、大小不跟着**。
+         比反向补偿好在：粒子骨骼的 scale 保持 1、缩放轨不用乘系数，
+         Spine 里看到的数值和工具里完全一致。 */
+      var sizeNoScale = (s.scaleSizeFollow === false);
       var genBone = { name: genName, parent: 'root' };
       if (Math.abs(genX) > 1e-6) genBone.x = spineR4(genX);
       if (Math.abs(genY) > 1e-6) genBone.y = spineR4(genY);
@@ -28715,12 +28724,9 @@ window.addEventListener('unhandledrejection', function (event) {
               time: k.t,
               pv: [k.x, k.y],
               rv: [rotU[ki]],
-              /* 「大小跟随缩放」关掉时的补偿因子乘在**这里**（数据源头），
-                 而不是乘在拟合结果上 —— 因为 `p.sx`（静止姿态）是从同一条
-                 拟合结果里取的，两处各乘一次就变成「双重补偿」
-                 （实测 gen 2× + 不跟随时粒子骨骼算出 0.25 = 0.5×0.5）。
-                 只在这一处乘，轨道关键帧和静止姿态自动一致。 */
-              sv: [k.sc * cmpX, (k.sc2 == null ? k.sc : k.sc2) * cmpY],
+              /* 缩放值**原样**写（2026-12-14 改）：大小不跟随缩放改由骨骼的
+                 继承模式（`noScale`）实现，不再对数值做补偿。 */
+              sv: [k.sc, k.sc2 == null ? k.sc : k.sc2],
               cv: spineRgbaParts(k.c, k.a),
               close: !!k.close
             };
@@ -28747,8 +28753,8 @@ window.addEventListener('unhandledrejection', function (event) {
           var trans = posFit.keys.map(function (o) { return { time: o.time, x: o.v[0], y: o.v[1] }; });
           var rot = rotFit.keys.map(function (o) { return { time: o.time, v: o.v[0] }; });
           var rotOut = rot.map(function (o) { var r = { time: o.time }; r[ver.rotKey] = o.v; return r; });
-          /* 缩放轨不再在这里乘补偿因子 —— 补偿已经在 dense 构造时做过了
-             （见那里的说明），这里再乘一次会双重补偿。 */
+          /* 缩放轨原样写（2026-12-14 改）：「大小跟随缩放」关掉时不再对数值做补偿，
+             改由粒子骨骼的继承模式 `noScale` 实现 —— 见 boneDef 那里的说明。 */
           var scale = sclFit.keys.map(function (o) { return { time: o.time, x: o.v[0], y: o.v[1] }; });
           /* 槽位颜色轨名按版本走：3.8 只认 color，4.x 只认 rgba，两个名字互斥。 */
           var color = colFit.keys.map(function (o) { return { time: o.time, color: spineHex(o.v) }; });
@@ -28823,12 +28829,16 @@ window.addEventListener('unhandledrejection', function (event) {
               所以这里**乘一个补偿因子** 1/genScale 把它抵消掉 ——
               位置仍被 _GEN 缩放（那正是开关关掉后该有的行为），只是大小还原。
               genScale 为 0 时不补偿（除以 0 会炸；那个轴本来就被压成一条线）。 */
-        /* 静止姿态直接用 p.sx / p.sy —— 它们已经从 dense 里带了补偿因子
-           （见 dense 构造处的说明），这里不能再乘一次。 */
+        /* 静止姿态照原样写 p.sx / p.sy（不再做任何补偿）。
+           「大小跟随缩放」关掉时，改为给这根粒子骨骼写**继承模式 noScale** ——
+           `_GEN` 的缩放就不再作用到它的大小上，但**位置照样跟着缩放**
+           （Spine 里位置用的是父矩阵，见上面 sizeNoScale 处的说明）。
+           这样粒子骨骼的 scale 保持 1、缩放轨也是原始值，Spine 里干净直观。 */
         if (Math.abs(p.sx - 1) > 1e-6 || Math.abs(p.sy - 1) > 1e-6) {
           boneDef.scaleX = spineR4(p.sx);
           boneDef.scaleY = spineR4(p.sy);
         }
+        if (sizeNoScale && boneDef[ver.inheritKey] == null) boneDef[ver.inheritKey] = 'noScale';
         bones.push(boneDef);
         /* 「不导出粒子」勾上时：骨骼已经建好了（上面那句 push），
            这里**直接返回**，不生成槽位和贴图附件 —— 导出的骨架里就没有粒子本体。
@@ -32172,7 +32182,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.96',
+    version: '2.97',
     enter: enter,
     leave: leave,
     getState: function () {
