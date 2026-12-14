@@ -3162,7 +3162,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.81</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.82</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3290,7 +3290,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.81</span>
+          <span class="version">v2.82</span>
         </div>
       </div>
     </aside>
@@ -12422,11 +12422,10 @@ window.addEventListener('unhandledrejection', function (event) {
     return out;
   }
 
-  function u32be(v) {
-    var w = new Writer();
-    w.u32(v);
-    return w.toU8();
-  }
+  /* 死代码清理（2026-12-14 全量审查）：这里原本有个 `u32be(v)`，
+     全项目零引用；而且名字与实现不符 —— 它内部调的是 `w.u32(v)`（小端写入），
+     真要写大端并不是这个结果。ZIP 打包只用得着 `u16` / `u32` 两个小端助手。
+     已删除。 */
 
   /** 单位矩阵 16.16/2.30 定点：[0x10000,0,0, 0,0x10000,0, 0,0,0x40000000] */
   function writeMatrix(w) {
@@ -25652,6 +25651,37 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 导入后「认图」在 addImages 里做：同名且还没像素的空位会被填回去，
      不用单独一条路径，拖图 / 选图 / 导入后的补图都走同一个函数。 */
 
+  /* ===== 导入回滚（2026-12-14 全量审查后补）=====
+     为什么需要：`applyProject` 的**校验**做在前面（`built` 全部建完才写全局），
+     但**写全局**是分几步做的 —— `systems = built`（早）→ 轨道 → 碰撞体 → 渲染。
+     中间任何一步抛错，就会留下「系统已换、轨道/碰撞体没换」的破损状态。
+     实测（审查时）：喂一个 `life.speed.curve = 'bad'` 或 `modifiers = null` 的工程，
+     导入报 TypeError 之后**编辑器直接不可用**（时间轴里 0 颗粒子，要刷新页面才行），
+     用户当时的工作也一并丢了。
+
+     修法：进去之前先给**当前**工程拍一张快照（走 serializeProject，和存盘同一份数据），
+     导入失败就把快照重新灌回去。
+
+     ⚠️ 回滚本身也可能失败（快照理论上一定是合法的，但防御性地再包一层 try），
+        回滚失败时**保持现状**、只把原始错误抛出去，不会二次伤害。
+     ⚠️ `_rollingBack` 防重入：回滚时又调 applyProject，若它再抛错不能再来一次。 */
+  var _rollingBack = false;
+  function applyProjectSafe(data) {
+    if (_rollingBack) return applyProject(data);
+    var snap = null;
+    try { snap = serializeProject(); } catch (e) { snap = null; }
+    try {
+      return applyProject(data);
+    } catch (err) {
+      if (snap) {
+        _rollingBack = true;
+        try { applyProject(snap); } catch (e2) { /* 兜底：回滚失败就保持现状 */ }
+        _rollingBack = false;
+      }
+      throw err;
+    }
+  }
+
   function importProjectFile(file) {
     var reader = new FileReader();
     reader.onload = function () {
@@ -25660,7 +25690,7 @@ window.addEventListener('unhandledrejection', function (event) {
         var data;
         try { data = JSON.parse(text); }
         catch (e) { throw new Error('JSON 解析失败：' + e.message); }
-        var n = applyProject(data);
+        var n = applyProjectSafe(data);
         status('已导入工程：' + n + ' 个粒子系统（贴图为空的话，把同名图片拖进画布即可认回）', 8000);
       } catch (err) {
         console.error('[导入数据]', err);
@@ -31552,7 +31582,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.81',
+    version: '2.82',
     enter: enter,
     leave: leave,
     getState: function () {
@@ -31634,7 +31664,8 @@ window.addEventListener('unhandledrejection', function (event) {
        同一条路，测试和脚本化用得上。
        exportProjectData 返回工程对象本身（不落盘），importProjectData 收对象。 */
     exportProjectData: serializeProject,
-    importProjectData: function (data) { return applyProject(data); },
+    /* 走 applyProjectSafe：导入失败会**回滚**到导入前的工程，不会把编辑器留在破损状态。 */
+    importProjectData: function (data) { return applyProjectSafe(data); },
     recordMp4: recordMp4,
     hasRecorder: recSupported,
     /* 背景图层：只影响画布，不进模型、不进导出。 */
