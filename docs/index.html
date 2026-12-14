@@ -3143,12 +3143,8 @@ body.particle-active .sidebar { display: none !important; }
 /* 空列表时两颗开关一起压暗（它们同时是 disabled，点不动） */
 .pt-imgs-head.is-disabled .pt-imgs-toggles { opacity: .45; }
 .pt-imgs-head.is-disabled .pt-imgs-tg { cursor: default; }
-/* 两颗开关都关着时卡片里显示的文件名：单行、省略号，别把卡片撑高 */
-.pt-img-fname {
-  grid-column: 2; grid-row: 1;
-  min-width: 0; font-size: 9.5px; color: var(--text-2);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
+/* ` .pt-img-fname ` 那格（卡片里显示贴图文件名）2026-12-14 按用户要求去掉，
+   对应样式一并删除（连元素带规则一起清，不留死规则）。 */
 /* 一条参数行 = 标签 + 滑块 + 数字框 + 后缀。三行（占比 / 轴心 X / 轴心 Y）
    必须逐列对齐（2026-12-05 按用户要求「把占比的输入框跟轴心的输入框对齐」）：
    滑块是 flex:1，所以只要**前面那列和后面那列的宽度都统一**，
@@ -3179,12 +3175,14 @@ body.particle-active .sidebar { display: none !important; }
    原来只是 9px 的暗灰字母，和数字挤在一起分不清哪个对应哪一轴。
    现在做成小徽标：加粗、亮一档、带一点点底色和圆角。 */
 .pt-img-side .pt-img-axis {
-  font: 700 9.5px var(--mono);
-  color: #e8e4f2;                 /* 比正文更亮，保证在深色徽标上够醒目 */
+  /* 2026-12-14 按用户要求「恢复默认」：X / Y 原来做成加粗 + 深色底的小徽标
+     （2026-12-05 那轮为了「明显点」加的），现在移到滑杆前面之后显得太抢眼 ——
+     去粗体、去底色、去圆角，回到普通灰字的标签观感。 */
+  font: 9.5px var(--sans);
+  color: var(--text-2);
   flex: none; line-height: 1;
   display: inline-block; width: 16px; text-align: center;
-  padding: 2px 0; box-sizing: border-box; margin-right: 0;
-  border-radius: 3px; background: #2f3646;
+  padding: 0; box-sizing: border-box;
 }
 /* 贴图列表的折叠开关（2026-12-05）：贴图一多，整片卡片把右栏顶得很长。
    收起后只留这一行标题。做成一颗像按钮的整行色块 —— 用户反馈
@@ -3252,7 +3250,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.92</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.93</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3380,7 +3378,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.92</span>
+          <span class="version">v2.93</span>
         </div>
       </div>
     </aside>
@@ -25984,14 +25982,9 @@ window.addEventListener('unhandledrejection', function (event) {
            两颗都关着时卡片改显示**文件名**（下面 nameLine 那一支），
            否则只剩一个缩略图、分不清哪张是哪张。 */
         ('<span class="pt-img-side">' +
-          /* 文件名（2026-12-07 加）—— 2026-12-14 从「侧栏的**兄弟**」挪到**侧栏内部**：
-             侧栏以前是「占比/轴心开着才渲染」，和文件名互斥，两者都占
-             `grid-column:2; grid-row:1` 也不会撞车；现在侧栏是常驻的（混合/颜色要一直在），
-             两个网格项落进同一个格子会**重叠**，实测卡片只有 26px 高、
-             只看得见文件名，混合/颜色那一整行被压在下面看不见。
-             挪进来之后侧栏自己变成多行 flex 列，卡片高度跟着长，三样都露出来。 */
-          ((imagesPctShown || imagesPivotShown) ? '' :
-            '<span class="pt-img-fname">' + escapeHtml(im.name) + '</span>') +
+          /* 文件名：2026-12-07 加过、2026-12-14 挪进侧栏内部，2026-12-14 又按用户要求
+             **彻底去掉**（「粒子贴图不再显示贴图名称」）。卡片的第一个可见内容
+             现在就是「混合模式」那一行；要认是哪张图，看左边的缩略图。 */
           /* 每张贴图自己的**混合模式 / 颜色 / 透明度**（2026-12-14 按用户要求加）。
              行序按用户指定：**混合模式 → 颜色 → 透明度 → 占比 → 轴心**。
              ⚠️ 这些行统一交给 `.pt-img-side .pt-img-row` 的**五列网格**排版
@@ -32013,7 +32006,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.92',
+    version: '2.93',
     enter: enter,
     leave: leave,
     getState: function () {
