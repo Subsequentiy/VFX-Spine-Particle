@@ -2987,28 +2987,51 @@ body.particle-active .sidebar { display: none !important; }
   grid-column: 2; grid-row: 1;
   display: flex; flex-direction: column; gap: 2px; min-width: 0;
 }
+/* 卡片里每一行（2026-12-14 按用户要求「颜色/透明度/混合模式的值框要和占比轴心的
+   输入框大小位置对齐」）：
+   ⚠️ 改成**五列网格**，五列对所有行都一样，于是值框天然落在同一列：
+        1) 标签        auto（「混合模式」四个字比其他宽，用 auto 让它自己撑开）
+        2) 主控件      1fr（滑杆 / 取色器 / 混合模式值格）
+        3) 值框        34px（和占比 / 轴心的数字框同宽）
+        4) 单位 / ▾     16~18px
+        5) 复位 ↺      18px
+   以前这里是 flex —— 每行宽度各不相同，值框自然对不齐。
+   行宽总共 201px，五列下来刚好放得下。 */
 .pt-img-side .pt-img-row {
-  display: flex; align-items: center; gap: 3px; justify-content: flex-start;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 34px 18px 18px;
+  column-gap: 3px; align-items: center;
   white-space: nowrap; min-width: 0;
 }
-/* 「混合 / 颜色」那一行（2026-12-14）：容器同时带 `pt-field` 类 ——
-   那是为了让行尾 ▾ 的点击处理能用 `closest('.pt-field')` 找到同一行的值格。
-   但 `.pt-field` 本身是三列网格，会把这一行拆散，所以这里强制回 flex、
-   并清掉它的 padding，让它和其它 `.pt-img-row` 长得一样。 */
+/* 行容器同时带 `pt-field` 类（箭头点击处理要用 `closest('.pt-field')` 找同行值格），
+   但 `.pt-field` 自带 padding / 边框 / 背景，这里清掉，只保留上面那条网格定义。 */
 .pt-img-side .pt-img-row.pt-field {
-  display: flex; padding: 0; border: 0; background: none;
-  grid-template-columns: none;
+  padding: 0; border: 0; background: none;
 }
-/* 这一行里的值格 + 箭头：比面板里的小一号，和缩略图卡片的行高对齐。
-   ⚠️ 必须把 `width` 也覆盖成 auto：`.pt-cycle-val` 自己带着 `width:100%`
-      （它平时是独占一整格的值格），在 flex 行里 `flex:0 0 auto` 挡不住它 ——
-     基准宽度仍是容器的 100%，于是这一格吃掉整行、「颜色」和取色器被挤到行外
-     （实测值格 201px、取色器 x=1910 已经在卡片右边缘外面）。 */
+/* 标签统一占第 1 列 */
+.pt-img-side .pt-img-row > .pt-img-cap {
+  grid-column: 1; overflow: hidden; text-overflow: ellipsis;
+}
+/* 主控件（滑杆）占第 2 列 */
+.pt-img-side .pt-img-row > .pt-range { grid-column: 2; }
+/* **所有「框」都占第 3 列**（34px）—— 这是用户要的「大小位置对齐」的核心：
+   占比 / 轴心的数字框、透明度的数字框、颜色的取色器、混合模式的值格，全在这一列。 */
+.pt-img-side .pt-img-row > .pt-num,
+.pt-img-side .pt-img-row > .pt-color,
+.pt-img-side .pt-img-row > .pt-cycle-val { grid-column: 3; width: 100%; }
+/* 单位（% / X / Y）与混合模式的 ▾ 占第 4 列 */
+.pt-img-side .pt-img-row > .pt-img-unit,
+.pt-img-side .pt-img-row > .pt-cycle-arrow { grid-column: 4; justify-self: center; }
+/* 复位 ↺ 占第 5 列（最右） */
+.pt-img-side .pt-img-row > .pt-img-reset { grid-column: 5; justify-self: end; }
+/* 这一行里的值框：高度统一 18px，宽度由第 3 列（34px）给出。
+   ⚠️ `.pt-cycle-val` 自己带 `width:100%`、`.pt-color` 有旧规则 26px ——
+      都要被上面的列宽/100% 盖住，否则「大小位置对齐」做不到。 */
 .pt-img-side .pt-img-row .pt-cycle-val {
-  width: auto; height: 18px; line-height: 18px; padding: 0 4px; font-size: 9.5px;
-  border-radius: 4px; flex: 0 0 auto; min-width: 0;
+  height: 18px; line-height: 16px; padding: 0 2px; font-size: 9.5px;
+  border-radius: 4px; min-width: 0; text-align: center;
   background: #14171d; border: 1px solid var(--line-soft); color: var(--text);
-  cursor: pointer; white-space: nowrap;
+  cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* 行尾 ▾ 用面板同款的 `.pt-cycle-arrow`（18×25 那个）。
    卡片行只有 18px 高，所以压成 18×18；里面的三角由 `.pt-mode-arrow` 自己画。
@@ -3016,26 +3039,25 @@ body.particle-active .sidebar { display: none !important; }
       那是**三角内部 span** 的样式（width/height = 0、pointer-events:none），
       按钮等于 0×0 且点不动 —— 用户看到的就是「没有切换按钮」。 */
 .pt-img-side .pt-img-row .pt-cycle-arrow {
-  width: 18px; height: 18px; padding: 0; flex: none;
+  width: 18px; height: 18px; padding: 0;
   display: grid; place-items: center;
   border: 1px solid var(--line-soft); border-radius: 4px;
   background: #14171d; cursor: pointer;
 }
 .pt-img-side .pt-img-row .pt-cycle-arrow:hover { background: #1b2029; }
 .pt-img-side .pt-img-row .pt-color {
-  width: 26px; height: 18px; padding: 0; flex: none;
+  height: 18px; padding: 0; min-width: 0;
   border: 1px solid var(--line-soft); border-radius: 4px; background: #14171d;
 }
 /* 颜色行的 ↺ 和透明度框（2026-12-14） */
 .pt-img-side .pt-img-row .pt-img-reset {
-  width: 18px; height: 18px; flex: none;
+  width: 18px; height: 18px;
   border: 1px solid var(--line-soft); border-radius: 4px;
   background: #14171d; color: var(--muted); cursor: pointer;
   font-size: 11px; line-height: 1; padding: 0;
 }
 .pt-img-side .pt-img-row .pt-img-reset:hover { background: #1b2029; color: var(--text); }
-.pt-img-side .pt-img-row .pt-img-alpha-num { width: 34px; }
-.pt-img-side .pt-img-row .pt-img-unit { flex: none; color: var(--muted); font-size: 9.5px; }
+.pt-img-side .pt-img-row .pt-img-unit { color: var(--muted); font-size: 9.5px; text-align: center; }
 .pt-img-side .pt-num {
   height: 18px; padding: 0 2px; font-size: 9.5px; text-align: right;
   border-radius: 4px; flex: none;
@@ -3207,7 +3229,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.86</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.87</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3335,7 +3357,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.86</span>
+          <span class="version">v2.87</span>
         </div>
       </div>
     </aside>
@@ -25937,6 +25959,10 @@ window.addEventListener('unhandledrejection', function (event) {
            右上角  移除 ✕
          占比单张时也显示，但置灰只读（只有一张时恒为 100%，能拨也没意义）。 */
       var pv = imagePivotOf(im);
+      /* 贴图整体透明度的界面值（0~100）：模型里存 0~1，缺省 1 = 不透明。
+         生成 HTML 和后面 `syncImageAlphaInputs()` 都按这个口径换算（×100 / ÷100）。 */
+      var alphaPct = (im.colorAlpha != null && isFinite(Number(im.colorAlpha)))
+        ? Math.round(Math.max(0, Math.min(1, Number(im.colorAlpha))) * 100) : 100;
       var pivotTitle = '轴心：贴图上「哪个点」对齐粒子的坐标，单位是贴图宽/高的百分比，' +
         '正值往右 / 往上（0 = 贴图正中）。' +
         '范围 −100% ~ 100%：±100% 正好是贴图边缘对齐粒子（再往外就超出贴图范围了）。' +
@@ -25965,41 +25991,51 @@ window.addEventListener('unhandledrejection', function (event) {
              挪进来之后侧栏自己变成多行 flex 列，卡片高度跟着长，三样都露出来。 */
           ((imagesPctShown || imagesPivotShown) ? '' :
             '<span class="pt-img-fname">' + escapeHtml(im.name) + '</span>') +
-          /* 每张贴图自己的**混合模式 + 颜色 + 透明度**（2026-12-14 按用户要求加）。
-             行序按用户指定：**混合 → 颜色 → 占比 → 轴心**（前两行常驻，
-             后两行仍跟各自的视图开关走）。
-             ⚠️ 箭头按钮的类名必须是 `pt-cycle-arrow`（和面板里其它「值 + ▾」行一致）。
+          /* 每张贴图自己的**混合模式 / 颜色 / 透明度**（2026-12-14 按用户要求加）。
+             行序按用户指定：**混合模式 → 颜色 → 透明度 → 占比 → 轴心**。
+             ⚠️ 这些行统一交给 `.pt-img-side .pt-img-row` 的**五列网格**排版
+                （标签 / 主控件 / 值框 34px / 单位·箭头 / 复位 18px），
+                所以「颜色」「透明度」「混合模式」的值框和「占比 / 轴心」的
+                数字框**落在同一列、同宽同位**（用户第 3、4 条要求）。
+                因此每一行都要按列显式放元素，不能靠 flex 自动排 ——
+                见 CSS 里那几条 grid-column 规则。
+             ⚠️ 箭头按钮的类名必须是 `pt-cycle-arrow`（面板里其它「值 + ▾」行用的那个）。
                 我第一版写成了 `pt-mode-arrow` —— 那是**三角内部 span** 的样式类
                 （`width:0;height:0` + **`pointer-events:none`**），
-                套到按钮上等于把它变成一个点不到也看不见的 0×0 三角，
-                用户看到的就是「没有切换按钮、只能点文字」（第 2 条反馈）。
-             ⚠️ 行的容器同时带 `pt-field` 类（`.pt-img-row.pt-field`）：
-                箭头的点击处理用 `closest('.pt-field')` 找同行值格，
-                不带这个类就找不到；CSS 那边配了 `display:flex` 覆盖免得被网格接管。 */
+                按钮会变成一个点不到也看不见的 0×0 三角。 */
           '<span class="pt-img-row pt-field">' +
-            '<span class="pt-img-cap" title="这张贴图的混合方式：正常 = 直接覆盖，相加 = 叠加提亮（和导出到 Spine 的槽位混合模式一致）">混合</span>' +
-            '<span class="pt-cycle-val" data-cycle-val="appearance.images.' + i + '.blend"' +
+            '<span class="pt-img-cap" title="这张贴图的混合方式：正常 = 直接覆盖，相加 = 叠加提亮（和导出到 Spine 的槽位混合模式一致）">混合模式</span>' +
+            '<span class="pt-cycle-val pt-img-valbox" data-cycle-val="appearance.images.' + i + '.blend"' +
               ' data-cycle-opts="normal:正常,add:相加">' +
               ((im.blend === 'add') ? '相加' : '正常') + '</span>' +
             '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="appearance.images.' + i + '.blend"' +
               ' aria-label="贴图混合模式：切换到下一个"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
           '</span>' +
-          /* 颜色那一行：取色器 + ↺（重置为纯白）+ 透明度（按 % 填，模型里存 0~1）。
-             透明度用 `data-unit="pct"`：写模型前 ÷100、回填时 ×100，
-             和「延迟发射」按帧填是同一套双向换算（见 syncPath / onFieldInput）。 */
+          /* 颜色一行：取色器 + ↺（重置为纯白） */
           '<span class="pt-img-row pt-field">' +
             '<span class="pt-img-cap" title="这张贴图的固定染色：会和生命期颜色相乘。默认纯白 = 不染色">颜色</span>' +
-            '<input class="pt-color" type="color" data-path="appearance.images.' + i + '.color"' +
+            '<input class="pt-color pt-img-valbox" type="color" data-path="appearance.images.' + i + '.color"' +
               ' value="' + escapeHtml(/^#[0-9a-fA-F]{6}$/.test(String(im.color || '')) ? im.color : '#ffffff') + '"' +
               ' aria-label="贴图颜色">' +
             '<button class="pt-img-reset" type="button" data-img-color-reset="' + i + '"' +
               ' aria-label="贴图颜色重置为纯白" title="把这张贴图的颜色重置为纯白（= 不染色）">↺</button>' +
-            '<span class="pt-img-cap" title="这张贴图的整体透明度：和生命期透明度相乘。100% = 不透明">透明</span>' +
+          '</span>' +
+          /* 透明度一行：滑杆 + 数字框 + % + ↺（和「占比」那一行同构，所以天然对齐）。
+             ⚠️ 这两个控件用**专用属性**（`data-img-alpha-num` / `data-img-alpha-range`）
+                而不是通用 `data-path` —— 和「占比」那一行同一个做法。
+                原因：`dom.right` 上挂着通用的 `onFieldInput`（按 data-path 写模型），
+                若这里也写 data-path，同一个值会被处理两次。走专用属性之后
+                由 `onImagesAlphaChange` 一处收口，并配 `syncImageAlphaInputs()` 回填。
+             界面按百分比填，模型存 0~1（÷100 在这一支里做）。 */
+          '<span class="pt-img-row pt-field">' +
+            '<span class="pt-img-cap" title="这张贴图的整体透明度：和生命期透明度相乘。100% = 不透明">透明度</span>' +
+            '<input class="pt-range pt-img-alpha-range" type="range" min="0" max="100" step="1"' +
+              ' data-img-alpha-range="' + i + '" value="' + alphaPct + '" aria-label="贴图透明度滑块">' +
             '<input class="pt-num pt-img-alpha-num" type="number" min="0" max="100" step="1"' +
-              ' data-path="appearance.images.' + i + '.colorAlpha" data-kind="num" data-unit="pct"' +
-              ' value="' + (isFinite(Number(im.colorAlpha)) && im.colorAlpha != null ? Math.round(Number(im.colorAlpha) * 100) : 100) + '"' +
-              ' aria-label="贴图透明度（%）">' +
+              ' data-img-alpha-num="' + i + '" value="' + alphaPct + '" aria-label="贴图透明度（%）">' +
             '<span class="pt-img-unit">%</span>' +
+            '<button class="pt-img-reset" type="button" data-img-alpha-reset="' + i + '"' +
+              ' aria-label="贴图透明度重置为 100%" title="把这张贴图的透明度重置为 100%（完全不透明）">↺</button>' +
           '</span>' +
           (imagesPctShown ? '<span class="pt-img-row">' +
             '<span class="pt-img-cap">占比</span>' +
@@ -26052,6 +26088,7 @@ window.addEventListener('unhandledrejection', function (event) {
        框里留着过期的数字）。跳过正在输入的那个，别把用户打到一半的值顶掉。 */
     syncImagePercentInputs();
     syncImagePivotInputs();
+    syncImageAlphaInputs();
     syncImagePivotDots();
   }
 
@@ -26104,13 +26141,20 @@ window.addEventListener('unhandledrejection', function (event) {
     head.title = empty ? '还没有添加粒子贴图' : (collapsed ? '展开贴图列表' : '收起贴图列表');
     if (dom.images) dom.images.classList.toggle('is-collapsed', collapsed);
     if (addBtn) addBtn.classList.toggle('is-collapsed', collapsed);
-    /* 两颗开关（轴心 / 占比）：勾选状态跟着变量走（重建面板后也要对）；
-       一张贴图都没有时**置灰不可选**（2026-12-07 按用户要求）——
-       没有贴图就没有「占比 / 轴心」可显示，点它只会让人以为坏了。
-       同时给 aria-disabled，读屏也能知道。 */
+    /* 两颗开关（轴心 / 占比）：勾选状态跟着变量走（重建面板后也要对）。
+       ⚠️ 两张的置灰条件**不一样**（2026-12-14 按用户要求「只有一张粒子贴图时
+          轴心开关不可选，两张或两张以上才能打开」）：
+            · 一张贴图都没有 → 两颗都置灰（没有贴图就没有「占比 / 轴心」可显示）
+            · **只有一张** → 只剩「轴心」置灰。占比恒为 100% 但**仍可打开**
+              （用户 2026-12-07 明确要过「单张时也显示、但置灰只读」的占比行），
+              而轴心在多张贴图轮换时才有实际意义 —— 单张时调它是无意义操作。
+          置灰的同时把已打开的状态关掉，否则面板上会留着「开关灰着、内容却在显示」。 */
+    var soleOne = (n === 1);
+    if (empty || soleOne) imagesPivotShown = false;
+    if (empty) imagesPctShown = false;
     var pivotCb = head.querySelector('[data-imgs-pivot]');
     var pctCb = head.querySelector('[data-imgs-pct]');
-    if (pivotCb) { pivotCb.checked = !!imagesPivotShown; pivotCb.disabled = empty; }
+    if (pivotCb) { pivotCb.checked = !!imagesPivotShown; pivotCb.disabled = (empty || soleOne); }
     if (pctCb) { pctCb.checked = !!imagesPctShown; pctCb.disabled = empty; }
   }
 
@@ -26515,6 +26559,61 @@ window.addEventListener('unhandledrejection', function (event) {
     if (event.type === 'change' && window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
   }
 
+  /* 贴图透明度（2026-12-14）：滑杆和数字框共用这一支，写模型时 ÷100 存 0~1。
+     和占比那条不同，这里**不需要重算时间轴**（透明度只影响绘制和导出颜色，
+     不改粒子轨迹），所以只 draw() + 清贴图缓存。 */
+  function onImagesAlphaChange(event) {
+    var rng = event.target.closest ? event.target.closest('[data-img-alpha-range]') : null;
+    var num = event.target.closest ? event.target.closest('[data-img-alpha-num]') : null;
+    var el = rng || num;
+    if (!el) return;
+    var idx = parseInt(rng ? rng.getAttribute('data-img-alpha-range')
+                          : num.getAttribute('data-img-alpha-num'), 10);
+    if (!(idx >= 0)) return;
+    var imgs = sys().appearance.images;
+    if (!imgs || !imgs[idx]) return;
+    var v = Number(el.value);
+    if (!isFinite(v)) return;
+    v = Math.max(0, Math.min(100, v)) / 100;
+    imgs[idx].colorAlpha = v;
+    /* 两个控件互相同步（拖滑杆 → 数字框跟着走，反之亦然）。
+       ⚠️ 直接写 DOM 而不是走 syncPath：syncPath 会跳过 activeElement，
+          拖滑杆时数字框是「非 active」没问题，但数字框是 active 时滑杆也该动。 */
+    var card = el.closest('.pt-img');
+    if (card) {
+      var pct = Math.round(v * 100);
+      var r2 = card.querySelector('[data-img-alpha-range]');
+      var n2 = card.querySelector('[data-img-alpha-num]');
+      if (r2 && r2 !== el) r2.value = String(pct);
+      if (n2 && n2 !== el) n2.value = String(pct);
+      if (r2) fillRange(r2);
+    }
+    draw();
+    if (event.type === 'change' && window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
+  /* 把透明度那两个控件刷成模型里的值（÷100 换回百分比）。
+     和 syncImagePercentInputs / syncImagePivotInputs 同一套做法：
+     重建之后本来就是对的值，这一遍是给「没重建」的路径兜底（撤销会改模型但
+     不一定改到 id/name/url 那三样，列表就不重建）。 */
+  function syncImageAlphaInputs() {
+    if (!dom.images) return;
+    var imgs = sys().appearance.images || [];
+    Array.prototype.forEach.call(dom.images.querySelectorAll('.pt-img'), function (card) {
+      var rm = card.querySelector('[data-img-alpha-range]');
+      var nm = card.querySelector('[data-img-alpha-num]');
+      var at = nm || rm;
+      if (!at) return;
+      var idx = parseInt(at.getAttribute('data-img-alpha-num') != null
+        ? at.getAttribute('data-img-alpha-num') : at.getAttribute('data-img-alpha-range'), 10);
+      var m = (idx >= 0) ? imgs[idx] : null;
+      var pct = (m && m.colorAlpha != null && isFinite(Number(m.colorAlpha)))
+        ? Math.round(Math.max(0, Math.min(1, Number(m.colorAlpha))) * 100) : 100;
+      if (rm && rm !== document.activeElement) { rm.value = String(pct); fillRange(rm); }
+      if (nm && nm !== document.activeElement) nm.value = String(pct);
+    });
+  }
+
   function addImages(files) {
     /* 记下这次拖拽时选中的系统：图片解码是异步的，等 onload 时用户可能已经
        切到别的系统了，那时 sys() 会指到另一个系统上，贴图就加错地方。 */
@@ -26620,6 +26719,27 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function onImagesClick(event) {
+    /* 透明度重置（2026-12-14 按用户要求）：把这张贴图的透明度回 100%（不透明）。 */
+    var ar = event.target.closest('[data-img-alpha-reset]');
+    if (ar && !ar.disabled) {
+      var idxA = parseInt(ar.getAttribute('data-img-alpha-reset'), 10);
+      var imgsA = sys().appearance.images;
+      if (idxA >= 0 && imgsA && imgsA[idxA]) {
+        imgsA[idxA].colorAlpha = 1;
+        var cardA = ar.closest('.pt-img');
+        if (cardA) {
+          var rA = cardA.querySelector('[data-img-alpha-range]');
+          var nA = cardA.querySelector('[data-img-alpha-num]');
+          if (rA) rA.value = '100';
+          if (nA) nA.value = '100';
+          fillRange(rA);
+        }
+        draw();
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        status('贴图透明度已重置为 100%', 1600);
+      }
+      return;
+    }
     /* 占比重置（2026-12-05 按用户要求加在输入框后面的 ↺）：
        把这批贴图的占比恢复成平均分配。 */
     var pr = event.target.closest('[data-img-pct-reset]');
@@ -30503,9 +30623,24 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.images.addEventListener('input', function (event) {
       var el = event.target;
       if (!el || !el.matches) return;
+      /* 透明度（2026-12-14）：滑杆和它的数字框都走这一支 */
+      if (el.matches('[data-img-alpha-range],[data-img-alpha-num]')) {
+        onImagesAlphaChange(event);
+        return;
+      }
       if (el.matches('[data-img-pct-range],[data-img-pivot-x-range],[data-img-pivot-y-range]')) {
         if (el.matches('[data-img-pct-range]')) onImagesPercentChange(event);
         else onImagesPivotChange(event);
+      }
+    });
+    /* 透明度的「松手」也要处理一次：input 已经实时改了值，change 只是补记历史点。
+       数字框的 change（失焦/回车）也走这里 —— input 事件在数字框上同样会触发，
+       所以值不会漏，这里只负责历史点。 */
+    dom.images.addEventListener('change', function (event) {
+      var el = event.target;
+      if (!el || !el.matches) return;
+      if (el.matches('[data-img-alpha-range],[data-img-alpha-num]')) {
+        onImagesAlphaChange(event);
       }
     });
     /* 滚轮不要改数值（2026-12-04）：贴图卡片在右栏里、用户经常是滚面板，
@@ -31881,7 +32016,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.86',
+    version: '2.87',
     enter: enter,
     leave: leave,
     getState: function () {
