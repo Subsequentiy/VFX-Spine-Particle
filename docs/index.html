@@ -8,6 +8,11 @@
 <meta name="theme-color" content="#121418">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%238b5cf6'/%3E%3Crect x='13' y='13' width='16' height='16' rx='4' fill='white'/%3E%3Crect x='35' y='13' width='16' height='16' rx='4' fill='white' opacity='.55'/%3E%3Crect x='13' y='35' width='16' height='16' rx='4' fill='white' opacity='.55'/%3E%3Crect x='35' y='35' width='16' height='16' rx='4' fill='white' opacity='.8'/%3E%3C/svg%3E">
 <title>VFX Spine Particle</title>
+<!-- 2026-12-15 按用户要求：不让搜索引擎收录这个工具页。
+     配合 docs/robots.txt 的 Disallow —— 那个文件对不遵守 robots 的爬虫无效，
+     这里的 meta 是给尊重它的爬虫看的第二道。⚠️ 两者都只是「降低被搜到的概率」，
+     不是访问控制：拿到链接的人照样能用。 -->
+<meta name="robots" content="noindex, nofollow, noarchive">
 <style>
 :root {
   --bg: #0b0c0f;
@@ -3250,7 +3255,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.98</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.99</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3378,7 +3383,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.98</span>
+          <span class="version">v2.99</span>
         </div>
       </div>
     </aside>
@@ -32190,7 +32195,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.98',
+    version: '2.99',
     enter: enter,
     leave: leave,
     getState: function () {
