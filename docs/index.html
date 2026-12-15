@@ -2720,6 +2720,11 @@ body.particle-active .sidebar { display: none !important; }
   display: flex; gap: 2px; padding: 2px; width: 142px;
   background: #0c0e13; border: 1px solid var(--line); border-radius: 7px;
 }
+/* 折成两行的段控件（2026-12-15）：见 fSeg 的 opts.wrap。
+   每行 3 个（lex-basis: calc(33.33% - 2px) 减去 gap），换行由 flex-wrap 负责；
+   容器高度自动从 25px 长到 48px，其它行不受影响。 */
+.pt-seg.is-wrap { flex-wrap: wrap; }
+.pt-seg.is-wrap button { flex: 1 1 calc(33.33% - 3px); }
 .pt-seg button {
   flex: 1; min-width: 0; height: 21px;
   border: 0; border-radius: 5px; background: transparent;
@@ -2734,6 +2739,24 @@ body.particle-active .sidebar { display: none !important; }
    的对比刚好把「当前是哪个」区分出来，一眼能看出。 */
 .pt-seg.pt-gold button { color: var(--warn, #f0b862); }
 .pt-seg.pt-gold button:hover { color:color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
+
+/* 「画布底色」那一行的值格（2026-12-15）：`.pt-cycle-val` 默认 width:100%，
+   盒模型和 `.pt-num` 差 1px（数字框是固定 78px）。这里锁成 78px，
+   右边缘才和整列数字框严格对齐。 */
+#pt-right .pt-field.pt-half-field > .pt-cycle-val { width: 78px; }
+
+/* 行内金色片段（2026-12-15 按用户要求）：只把标题里**某一个词**染金，
+   用在「拖尾（实验性）」「复用骨骼（实验性）」这种 —— 用户要的是
+   「实验性」三个字金色，不是整行金色（`opts.gold` 那种是整行）。
+   颜色取的是和既有一切金色**同一条** `var(--warn, #f0b862)`。
+   ⚠️ 必须给足三条选择器：`.pt-label` 自己有 `color`，
+      单靠一个类会被它按「同优先级、后写者胜」盖掉（`.pt-label` 在样式表里更靠前，
+      但这对「行内 span」不适用 —— 真正要防的是 `#fx-box label{...}` 那条 id 选择器，
+      它的优先级更高，所以要写 `#fx-box .pt-gold-inline` 那一版）。 */
+.pt-label .pt-gold-inline,
+.pt-life-name .pt-gold-inline,
+.pt-img-fname .pt-gold-inline { color: var(--warn, #f0b862); }
+.pit .pt-gold-inline { color: var(--warn, #f0b862); }
 
 /* 「预设」那一行里的线性 / 贝塞尔（2026-11-03 第二十七轮）。
    必须写在 .pt-seg 后面：那两条是同优先级（各一个类），靠源码顺序分胜负。 */
@@ -2810,15 +2833,46 @@ body.particle-active .sidebar { display: none !important; }
   /* 这颗徽标要能出悬停提示（title），所以不能 pointer-events:none。
      代价是它会挡住画布左上角那一小块，所以脚本里把它的 pointerdown / wheel
      都吞掉 —— 既不误触发画布平移缩放，也不会漏到别处。 */
+  /* 2026-12-15：左上角那颗「预计 N 骨骼 · …」HUD 已删除，现在 `.pt-hud`
+     只剩**右侧消息区**（`#pt-hud-right`）在用。它仍然是 `pointer-events:auto`
+     （消息偶尔要能选中），所以脚本里那个「事件落在 HUD 上就吞掉」的判断还在
+     `.pt-hud.right` 那一支上 —— 但它是 `pointer-events:none`，本来也不收事件。 */
   pointer-events: auto; cursor: help;
 }
-/* 超过 Spine 单骨架 240 根上限：导出的多余发射序号会被丢掉，这里标成橙色提醒 */
-.pt-hud.is-over {
-  color:color-mix(in srgb, #ffb454 calc(var(--ui-accent-inv) * 100%), #000);
-  background: rgba(52, 34, 8, .82);
-  border: 1px solid rgba(255, 168, 70, .45);
-}
+/* `.pt-hud.is-over` 那条规则 2026-12-15 删掉了 —— 它只给**左上角那行 HUD** 用，
+   而那行 HUD 已删除（超上限的橙色提醒改成性能面板里的「骨骼」那一行标橙，
+   见 `.pt-perf.is-over`）。右侧消息区（`.pt-hud.right`）不走这条。
+   ⚠️ 注意 `.pt-hud` 本身**不能删**：右侧消息区还靠它拿到绝对定位等基础样式。 */
 .pt-hud.right { left: auto; right: 9px; pointer-events: none; cursor: default; }
+
+/* ---- 性能监控面板（2026-12-15 按用户要求，画布左上角） ----
+   2026-12-15 二次调整：左上角那行 HUD 已删除，面板**接管整个左上角**
+   （所以 `top` 从 34px 挪到 8px），字号 / 行距 / 内边距都放大一档
+   （用户要求「面板放大点」）。标题「PERFORMANCE」也按要求去掉，
+   直接从「骨骼」那一行开始。`pointer-events:none`：只用来读，
+   不该挡住画布拖拽 / 滚轮缩放。 */
+.pt-perf {
+  position: absolute; top: 8px; left: 9px;
+  padding: 8px 12px 9px;
+  /* 背景**去掉**了（2026-12-15 按用户要求「面板底下有一个黑底删掉看看」）：
+     那个半透明深色块在棋盘格画布上显得像一块多余的补丁。改成纯文字浮在画布上，
+     并给文字加一层描影 —— 否则粒子 / 高光区域经过时数字会和画面糊在一起。
+     描影用「四周各偏 1px 的深色」而不是单向下投影，这样上下左右都托得住。 */
+  background: none;
+  font: 12px/1.75 var(--mono);
+  color: color-mix(in srgb, #9aa0ae calc(var(--ui-accent-inv) * 100%), #000);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 3px rgba(0, 0, 0, .75),
+               1px 0 0 rgba(0, 0, 0, .6), -1px 0 0 rgba(0, 0, 0, .6),
+               0 1px 0 rgba(0, 0, 0, .6), 0 -1px 0 rgba(0, 0, 0, .6);
+  white-space: nowrap; pointer-events: none;
+  /* 小屏（窗口很低）时不要盖住半个画布 */
+  max-height: calc(100% - 18px); overflow: hidden;
+}
+.pt-perf-row { display: flex; justify-content: space-between; gap: 18px; }
+.pt-perf-row > b { font-weight: 700; color: color-mix(in srgb, #e6e9f0 calc(var(--ui-accent-inv) * 100%), #000); }
+/* 超 240 根上限：这一行标橙（原来 HUD 上的 `is-over` 那套语义搬到这里） */
+.pt-perf.is-over #perf-bones,
+.pt-perf.is-slow .pt-perf-row > b { color: color-mix(in srgb, #ffb454 calc(var(--ui-accent-inv) * 100%), #000); }
 .pt-hud.right.is-error {
   white-space: normal; max-width: min(420px, calc(100% - 18px));
   color:color-mix(in srgb, #ffb4a8 calc(var(--ui-accent-inv) * 100%), #000); background: rgba(60, 12, 8, .82);
@@ -3255,7 +3309,7 @@ body.particle-active .sidebar { display: none !important; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v2.99</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v3.0</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3383,7 +3437,7 @@ body.particle-active .sidebar { display: none !important; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v2.99</span>
+          <span class="version">v3.0</span>
         </div>
       </div>
     </aside>
@@ -3632,8 +3686,29 @@ body.particle-active .sidebar { display: none !important; }
     <div class="pt-center">
       <div class="pt-stage" id="pt-stage">
         <canvas id="pt-canvas" aria-label="粒子预览"></canvas>
-        <span class="pt-hud" id="pt-hud">0 骨骼</span>
         <span class="pt-hud right" id="pt-hud-right"></span>
+        <!-- 性能监控面板（2026-12-15 按用户要求加在画布左上角）。
+             2026-12-15 二次调整（用户要求）：**左上角那行 HUD 已整条删除** ——
+             它的内容（骨骼数 / 存活粒子 / FPS / 缩放倍数 / 超上限警告）全部并进
+             这张面板，不再有两处重复信息；「PERFORMANCE」标题也按要求去掉。
+             ⚠️ 数值全部来自**真实统计**，不估算：
+               骨骼       —— 导出时会产生多少粒子骨骼（超 240 上限时标橙并注明丢多少）
+               FPS        —— tick() 里数 requestAnimationFrame 回调（只在播放时统计）
+               帧耗时     —— 一帧「推进 + 绘制」实际花了多少毫秒
+               粒子       —— 各系统存活粒子之和
+               绘制调用   —— WebGL 真正的 drawElements 次数（在 flush 里数），
+                             2D 路径则是 drawImage 次数
+               贴图       —— 当前用到的贴图数量（每系统的贴图 + 拖尾贴图 + 背景）
+               缩放       —— 视图缩放倍数（=1 时不显示这一行） -->
+        <div class="pt-perf" id="pt-perf">
+          <div class="pt-perf-row"><span>骨骼</span><b id="perf-bones">–</b></div>
+          <div class="pt-perf-row"><span>FPS</span><b id="perf-fps">–</b></div>
+          <div class="pt-perf-row"><span>帧耗时</span><b id="perf-frame">–</b></div>
+          <div class="pt-perf-row"><span>粒子</span><b id="perf-particles">–</b></div>
+          <div class="pt-perf-row"><span>绘制调用</span><b id="perf-draws">–</b></div>
+          <div class="pt-perf-row"><span>贴图</span><b id="perf-textures">–</b></div>
+          <div class="pt-perf-row" id="perf-zoom-row" hidden><span>缩放</span><b id="perf-zoom">–</b></div>
+        </div>
       </div>
       <!-- 时间轴（2026-11-03 第二十七轮，参考用户给的图 7）：左边系统列表，
            右边帧标尺 + 每个系统一条轨道条（实心 = 发射区间，淡色 = 粒子尾巴）
@@ -3677,6 +3752,26 @@ body.particle-active .sidebar { display: none !important; }
           <div class="pt-project-row">
             <button class="pt-btn" id="pt-import-project" type="button">导入数据</button>
             <button class="pt-btn" id="pt-export-project" type="button">导出数据</button>
+          </div>
+        </div>
+      </div>
+      <!-- 「画布底色」（2026-12-15 按用户要求从「粒子扩展」搬到**轨道上面**）：
+           它管的是画布本身的底色（棋盘格 / 黑 / 灰 / 白），和任何系统、轨道都无关，
+           所以单独一行摆在这儿，不折进任何折叠组。
+           ⚠️ 按用户要求「把切换按钮移到框外，参考其他的切换按钮改成一样的」——
+              原来是一个原生 `<select>`（下拉箭头在框**内**、样式也和其他行不同）。
+              现在改成工具里统一的「值格 + 行尾 ▾」结构：
+                · 值格（`data-cycle-val="fx.bg"`）显示当前底色的中文名，**点它不切**
+                · 行尾 ▾（`data-cycle-arrow`）点一下切到下一个，和「发射方向」那类行一致
+              底色**不进模型**（是纯界面状态），所以值格和箭头都由 buildPanels
+              那段专门的小逻辑去刷，不走 syncControls 的 data-path 那套。 -->
+      <div class="pt-card" id="pt-bg-card">
+        <div class="pt-fields">
+          <div class="pt-field pt-mode-field pt-cycle-field pt-half-field" id="pt-bg-field">
+            <span class="pt-label">画布底色</span>
+            <span class="pt-cycle-val" id="pt-bg-val" data-bg-val>棋盘格</span>
+            <button class="pt-cycle-arrow" type="button" id="pt-bg-arrow" data-bg-arrow
+              aria-label="画布底色：切换到下一个"><span class="pt-mode-arrow"></span></button>
           </div>
         </div>
       </div>
@@ -3773,9 +3868,12 @@ body.particle-active .sidebar { display: none !important; }
           </div>
         </div>
       </details>
-      <!-- 导出设置（2026-11-03 第二十四轮）：一组和导出相关的设置。
-           Spine 版本 / 动画名称 / 导出按钮原来散在标题栏，现在收进这一组。
-           id 一律沿用（pt-spine-version / pt-export-spine），导出逻辑按 id 取值。 -->
+      <!-- 「粒子扩展」这一组 2026-12-15 按用户要求**解散**了：
+           里面的三样各有去处 ——
+             · 画布底色 → 移到「轨道」上面（单独一行，见上面）
+             · 复用骨骼 → 移进「导出设置」（它本来就是导出时才对拍的选择）
+             · 本地参数草稿 → **整条删除**（用户要求）
+           组空了就整组删掉，不留空壳。 -->
       <details class="pt-group" id="pt-export-group" open>
         <summary class="pt-group-head"><span class="pt-group-title">导出设置</span></summary>
         <div class="pt-fold-body">
@@ -3806,6 +3904,60 @@ body.particle-active .sidebar { display: none !important; }
           <div class="pt-field full pt-anim-preview">
             <div class="pt-anim-hint" id="pt-anim-hint" hidden></div>
           </div>
+          <!-- 拟合误差（2026-12-15 改为**滑杆 + 数字框**，按用户要求）：
+               原来是一个下拉（精简 ×2 / 均衡 ×1 / 精细 ×0.25 / 极细 ×0.1）。
+               现在换成滑杆，档位 0.1 / 0.25 / 0.5 / 0.75 / 1 / 1.25 / 1.5 / 1.75 / 2，
+               拖动时右边数字框同步显示、也可以直接在框里填精确值。
+               ⚠️ 语义和原来一致：**值越小、容差越紧、拟合越准（关键帧更多）**；
+                  压缩包里的「精简 ×2」= **值越大**、越不准、体积越小。
+                  所以滑杆向左 = 更准，向右 = 更精简。
+               下面那行金色说明按用户原话写：「值越小，越准确，值越大，越不准」。 -->
+          <div class="pt-field pt-val-field pt-slider-row" id="pt-precision-row">
+            <span class="pt-slider-lead">
+              <span class="pt-label">拟合误差</span>
+              <!-- 滑杆走的是**档位下标**（0~8），不是数值本身 ——
+                   用户要求的档位是不等距的 0.1 / 0.25 / 0.5 / 0.75 / 1 /
+                   1.25 / 1.5 / 1.75 / 2，用 min/max/step 表达不出这种间距，
+                   所以滑杆存下标、JS 里映射成上面的值（见 PT_STOPS）。 -->
+              <input class="pt-range" type="range" id="fx-precision-range"
+                min="0" max="8" step="1" value="4" aria-label="拟合误差（滑杆）">
+            </span>
+            <input class="pt-num" type="number" id="fx-precision"
+              min="0.05" max="4" step="0.05" value="1" aria-label="拟合误差倍率">
+            <!-- 复位（2026-12-15 按用户要求）：值 = 1（默认的「均衡」档）。
+                 ⚠️ **不能**走 `data-num-reset` 那套通用协议 —— 它按**模型路径**
+                     调 `pathSet(sys(), 路径, 值)`，而「拟合误差」不是一个模型字段
+                     （它存在工程数据的 precision 里、由界面元素持有），
+                     pathSet 只会在系统对象上凭空加一个没用的字段、数字框和滑杆都不会动。
+                     所以单开一支专用分支（见主点击委托里的 [data-precision-reset]）。 -->
+            <button class="pt-pos-reset" type="button" id="fx-precision-reset"
+              data-precision-reset="1"
+              aria-label="拟合误差重置为 1" title="重置为 1（均衡 ×1）">
+              <span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span>
+            </button>
+          </div>
+          <div class="pt-field full">
+            <span class="pt-gold-hint">值越小，越准确；值越大，越不准（体积也越小）</span>
+          </div>
+          <!-- 复用骨骼（2026-12-15 按用户要求从「粒子扩展」移进导出设置）：
+               它本来就是**导出时**才做的选择（把骨骼槽位按时间段复用），
+               放在导出设置里比放在别处更贴切。
+               按用户要求删掉了原来那句「可能改变叠放顺序，检查后再使用」的说明。 -->
+          <!-- 复用骨骼（2026-12-15 按用户要求收窄）：**默认关闭**，而且只有在
+               「发射方式 = 持续」且「不开首尾循环（无缝）」且「不开拖尾」时才**可用**。
+               这三个条件就是 poolEnabled 的判据（见 exportSpine）——
+               界面上直接置灰，用户不用导出一次才发现「开了没效果」。
+               注：切到「持续」时 enforceEmissionRules 会自动把 seamless 置 true，
+               所以用户要自己把「首尾循环」关掉，这一行才会亮起来。 -->
+          <div class="pt-field" data-off-when="emission.mode=stream;emission.seamless!=true;modifiers.trail.enabled!=true">
+            <span class="pt-label">复用骨骼<span class="pt-gold-inline">（实验性）</span></span>
+            <label class="pt-switch"><input type="checkbox" id="fx-reuse" aria-label="复用骨骼"><i></i></label>
+          </div>
+          <div class="pt-field full">
+            <span class="pt-gold-hint">仅「持续」发射且不开首尾循环、不开拖尾时可用</span>
+          </div>
+          <div class="pt-field full"><button class="pt-btn" id="fx-check" type="button">检查导出</button></div>
+          <div id="fx-report" style="font-size:11px;overflow-wrap:anywhere;line-height:1.5;grid-column:1/-1"></div>
           <div class="pt-field full">
             <button class="pt-btn primary pt-export-spine" id="pt-export-spine" type="button">导出 Spine</button>
           </div>
@@ -15208,7 +15360,8 @@ window.addEventListener('unhandledrejection', function (event) {
   function loopSig() {
     var s = sys();
     return JSON.stringify([
-      s.emission.mode, s.emission.streamStart, s.emission.duration,
+      s.fx,
+      s.emission.countMode,s.emission.countCurve,s.emission.mode, s.emission.streamStart, s.emission.duration,
       s.emission.rate, s.emission.seamless,
       s.base, s.modifiers, s.emitter, s.position, s.life,
       /* 签名必须带上贴图的像素尺寸（2026-12-04 修复）。
@@ -15423,6 +15576,29 @@ window.addEventListener('unhandledrejection', function (event) {
       } else {
         ang = e.emitAngle || 0;
       }
+    } else if (e.type === 'edge') {
+      /* 边缘（2026-12-15 按用户要求，从「粒子扩展」搬过来）：
+         从一张透明图片的**可见轮廓**上取发射点（轮廓由界面上的
+         「轮廓图片」那一行上传得到，存成 s.fx.outline 的点表）。
+         点表里的坐标已经是**相对图片中心**的局部坐标（y 轴朝上，
+         和画布 / 系统的坐标系一致，见 extractOutline 里的换算），
+         所以这里直接当偏移用，不用再做系统坐标变换。
+         还没上传图片（或已清除）时退回 x / y —— 和轨道发射器没选轨道时
+         的处理一致，不至于把粒子全丢到原点。 */
+      var outline = (extra(sys()).outline) || [];
+      if (outline.length) {
+        var op = outline[Math.floor(rng() * outline.length)];
+        x += op[0];
+        y += op[1];
+      }
+      /* 发射方向：和圆 / 矩形一样支持「径向 / 固定」——
+         径向 = 从图片中心指向这个轮廓点（粒子像从轮廓往外炸开），
+         固定 = 固定角度。不引入新的方向模式，沿用既有两种。 */
+      if (e.angleMode === 'radial') {
+        ang = Math.atan2(y - (e.y || 0), x - (e.x || 0)) * 180 / Math.PI;
+      } else {
+        ang = e.emitAngle || 0;
+      }
     } else if (e.type === 'track') {
       /* 轨道发射器（2026-12-07）：粒子生在轨道曲线上 / 轨道围成的区域里。
          参考站的做法是「先得世界坐标，再减去系统位置换成局部」——
@@ -15591,6 +15767,171 @@ window.addEventListener('unhandledrejection', function (event) {
     return imgs.length - 1;
   }
 
+
+  const fxEl=id=>document.getElementById('fx-'+id);
+  const fields={reuse:false};
+  const extra=s=>s.fx||fields;
+  const seamlessFor=s=>s.emission.mode==='stream' && s.emission.seamless;
+  function syncExtras(){
+    const fx=extra(sys());
+    if(fxEl('reuse'))fxEl('reuse').checked=!!fx.reuse;
+    /* 轮廓信息现在显示在「轮廓图片」那一行的输入框里（见 buildPanels），
+       这里同步它 —— 文件名优先用记录下来的 outlineName，没有就报点数。 */
+    const edgeName=document.getElementById('pt-edge-name');
+    if(edgeName){
+      const n=(fx.outline||[]).length;
+      edgeName.value=fx.outlineName||(n?('轮廓 · '+n+' 点'):'未选择');
+    }
+  }
+  function changeFx(k,v){
+    const s=sys();
+    s.fx=Object.assign({},s.fx,{[k]:v});
+    loopCache=Object.create(null);boneCountMemo.sig='';
+    simOf(current).dirty=true;syncControls();seek(time);
+    fxEl('report').textContent='';
+    status('已更新 '+s.name);
+  }
+
+  /* 从一张透明图片里取「可见轮廓」的点表（2026-12-15 抽成独立函数）。
+     算法：把图缩到最长边 ≤512，逐像素判断 —— 自己 alpha≥128、而四邻里
+     只要有一个不是 ⇒ 这个像素在**边缘**上。坐标换算成「相对图片中心、
+     y 轴朝上」（和画布/系统同一套坐标系，sampleEmitter 直接当偏移用）。
+     点太多时按等间隔抽稀到 2048 个以内（轮廓越密越吃性能，2048 是上限）。
+
+     ⚠️ 原来这段内联在 bindExtras 的 fx-mask 里，现在「边缘」成了发射器
+        类型，入口换了地方（见 buildPanels 里的「轮廓图片」行），所以抽出来
+        共用，避免两处各写一份、以后改一边忘一边。 */
+  async function extractOutline(file){
+    const im=await createImageBitmap(file);
+    const c=document.createElement('canvas');
+    const r=Math.min(1,512/Math.max(im.width,im.height));
+    const w=c.width=Math.max(1,Math.round(im.width*r));
+    const h=c.height=Math.max(1,Math.round(im.height*r));
+    const ctx=c.getContext('2d');ctx.drawImage(im,0,0,w,h);im.close();
+    const data=ctx.getImageData(0,0,w,h).data,pts=[];
+    const solid=(x,y)=>x>=0&&x<w&&y>=0&&y<h&&data[4*(y*w+x)+3]>=128;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(solid(x,y)&&
+      !(solid(x-1,y)&&solid(x+1,y)&&solid(x,y-1)&&solid(x,y+1)))
+      pts.push([Math.round((x+.5-w/2)/r),Math.round((h/2-y-.5)/r)]);
+    if(!pts.length)throw Error('这张图没有可见轮廓（需要透明背景的 PNG / WebP）');
+    return pts.filter((_,i)=>i%Math.ceil(pts.length/2048)===0);
+  }
+
+  function bindExtras(){
+    fxEl('reuse').onchange=e=>changeFx('reuse',e.target.checked);
+    /* 「轮廓图片」的选图 + 清除（2026-12-15）：入口从「粒子扩展」搬到了
+       发射器类型下面。选图之后顺便把类型切成「边缘」——用户既然选了图，
+       十有八九就是要用它发射，再让他回去点一次类型是多余的。
+       切类型走和界面同一条路（pathSet + enforceEmissionRules + 重算）。
+       ⚠️ 2026-12-15 二次调整：**「选择…」按钮已删除**，改成**双击输入框**
+          直接弹选图（`ondblclick`）。输入框本身 readonly（不能手改名字）。
+       注意这一行是**每次 rebuild 面板时重新生成的**（buildPanels 里拼字符串），
+       所以绑定也必须每次重建 —— 不能只绑一次。这里用的是 `onXXX=` 赋值，
+       每次绑定会覆盖上一次的，不会累积监听器。 */
+    const edgeInput=document.getElementById('pt-edge-input');
+    const edgeName=document.getElementById('pt-edge-name');
+    if(edgeName&&edgeInput){
+      edgeName.ondblclick=()=>edgeInput.click();
+      edgeInput.onchange=async function(){
+        const file=this.files[0],owner=sys();this.value='';
+        if(!file)return;
+        try{
+          const pts=await extractOutline(file);
+          if(owner===sys()){
+            changeFx('outline',pts);
+            sys().fx.outlineName=file.name;
+            pathSet(sys(),'emitter.type','edge');
+            enforceEmissionRules('emitter.type');
+            syncControls();seek(time);
+            if(edgeName)edgeName.value=file.name;
+            status('轮廓已载入：'+pts.length+' 个边缘点');
+          }
+        }catch(e){status(e.message,4000,true)}
+      };
+    }
+    const edgeClear=document.getElementById('pt-edge-clear');
+    if(edgeClear)edgeClear.onclick=()=>{
+      changeFx('outline',[]);
+      sys().fx.outlineName='';
+      if(edgeName)edgeName.value='';
+      status('已清除轮廓');
+    };
+    /* 旧的 fx-mask / fx-clear（粒子扩展里那两个入口）2026-12-15 已删除，
+       功能全部搬到发射器类型下面。这里用 if 兜一下：万一还有老引用，
+       不至于因为 null 抛错。 */
+    if(fxEl('mask'))fxEl('mask').onchange=async function(){
+      const file=this.files[0],owner=sys();this.value='';
+      if(!file)return;
+      try{
+        const pts=await extractOutline(file);
+        if(owner===sys())changeFx('outline',pts);
+      }catch(e){status(e.message,4000,true)}
+    };
+    if(fxEl('clear'))fxEl('clear').onclick=()=>changeFx('outline',[]);
+    fxEl('check').onclick=()=>exportSpine(true);
+    /* 「保存 glow.png」那个按钮 2026-12-15 按用户要求删除（连同这行绑定一起删）——
+       默认贴图就是一张白方块 / 软光斑，自己截图就有，没必要单列一个导出。
+       fxEl('glow') 会返回 null，不删绑定这行会直接抛 TypeError。 */
+    /* 画布底色（2026-12-15 改成「值格 + 行尾 ▾」的循环切换，和工具里其它
+       循环行同一套）：底色是**纯界面状态**（不进模型、不进历史），
+       所以不走 data-path / syncControls 那一套 —— 这里自己记一个列表和下标。 */
+    const BG_LIST=[['','棋盘格'],['#000','黑色'],['#777','灰色'],['#fff','白色']];
+    let bgIdx=0;
+    function applyBg(){
+      const stage=document.getElementById('pt-stage');
+      const v=BG_LIST[bgIdx][0];
+      if(stage){stage.style.backgroundColor=v;stage.style.backgroundImage=v?'none':'';}
+      const valEl=document.getElementById('pt-bg-val');
+      if(valEl)valEl.textContent=BG_LIST[bgIdx][1];
+    }
+    const bgArrow=document.getElementById('pt-bg-arrow');
+    const bgVal=document.getElementById('pt-bg-val');
+    if(bgArrow)bgArrow.onclick=()=>{bgIdx=(bgIdx+1)%BG_LIST.length;applyBg();};
+    /* 值格本身也允许点击（这是「切换按钮」的用户预期；其它循环行的值格
+       是纯显示，靠 ▾ 切 —— 这里用户明确说「把切换按钮移到框外」，
+       意思是按钮在框外，所以值格不再当按钮用、只显示。 */
+    applyBg();
+    /* 拟合误差滑杆 ↔ 数字框 双向同步（2026-12-15 按用户要求）：
+       用户指定的档位是**不等距**的 0.1 / 0.25 / 0.5 / 0.75 / 1 / 1.25 / 1.5 / 1.75 / 2，
+       用 min/max/step 表达不出来，所以**滑杆存下标、这里映射成值**：
+         · 拖滑杆 → 数字框显示对应档位的值
+         · 在数字框里手输任意值 → 滑杆吸到最接近的那一档（数字框保留用户填的原值）
+       导出侧读的还是 `fx-precision` 那个框的值
+       （spineFit 里 `document.getElementById('fx-precision').value`），所以这里只负责同步。 */
+    const PT_STOPS=[0.1,0.25,0.5,0.75,1,1.25,1.5,1.75,2];
+    const prRange=document.getElementById('fx-precision-range');
+    const prNum=document.getElementById('fx-precision');
+    if(prRange&&prNum){
+      /* 把任意值吸到最接近的档位下标 */
+      const idxOf=v=>{
+        let best=0,bd=1e9;
+        for(let i=0;i<PT_STOPS.length;i++){
+          const d=Math.abs(PT_STOPS[i]-v);
+          if(d<bd){bd=d;best=i;}
+        }
+        return best;
+      };
+      /* 面板重建后要让滑杆跟上当前值（数字框的值就是权威） */
+      const syncFromNum=()=>{
+        const v=Number(prNum.value);
+        if(isFinite(v)&&v>0)prRange.value=String(idxOf(v));
+      };
+      syncFromNum();
+      prRange.oninput=()=>{prNum.value=String(PT_STOPS[Number(prRange.value)]);};
+      prNum.oninput=syncFromNum;
+      prNum.onchange=syncFromNum;
+    }
+    /* 「本地参数草稿」整条**已删除**（2026-12-15 按用户要求）。
+       原来的做法：每 5 秒把 serializeProject() 存进 localStorage
+       （key = 'vfx-particle-draft:' + location.pathname），页面隐藏时再存一次，
+       面板上给一颗「恢复本地参数草稿」按钮。删掉之后：
+         · 少了那个常驻的 setInterval（不再周期性序列化整个工程）
+         · localStorage 里不会再留工程副本
+       如果哪天要恢复这个功能，记得三件事：① 只在 recBusy / spineBusy 都为空时存
+       ② key 必须带 location.pathname（否则不同页面/文件名会互相覆盖）
+       ③ 恢复走 applyProjectSafe（这样坏草稿不会把编辑器留在破损状态）。 */
+  }
+
   function spawnOne() {
     if (sim.particles.length >= MAX_PARTICLES) return;
     var s = sys();
@@ -15676,6 +16017,10 @@ window.addEventListener('unhandledrejection', function (event) {
       if (fa != null) emitAng = fa;
     }
 
+    /* 轮廓发射的偏移**不在这里**加了（2026-12-15 搬走了）：它现在是一种
+       发射器类型（`emitter.type === 'edge'`），取点在 sampleEmitter 里完成 ——
+       那里才看得到「发射方向」等上下文。原来这里那 5 行删掉，免得同一张
+       轮廓被叠加两次。 */
     var a = rad(emitAng);
     /* 「跟随轨道」的每粒子状态块已删除（2026-12-08 按用户要求去掉该功能）。
        发射方向现在只有 朝外 / 随机 / 固定，粒子照常按角度直线飞。
@@ -16774,7 +17119,7 @@ window.addEventListener('unhandledrejection', function (event) {
     var c = document.createElement('canvas');
     c.width = c.height = 64;
     var x = c.getContext('2d');
-    x.fillStyle = '#ffffff';
+    var grad=x.createRadialGradient(32,32,0,32,32,32);grad.addColorStop(0,'white');grad.addColorStop(.32,'rgba(255,255,255,.8)');grad.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=grad;
     x.fillRect(0, 0, 64, 64);
     defaultSprite = c;
     return c;
@@ -19230,6 +19575,10 @@ window.addEventListener('unhandledrejection', function (event) {
       var pvX = attIm ? clamp(Number(attIm.pivotX) || 0, -1, 1) : 0;
       var pvY = attIm ? clamp(Number(attIm.pivotY) || 0, -1, 1) : 0;
       ctx.drawImage(spr, -dw / 2 - pvX * dw / 2, -dh / 2 + pvY * dh / 2, dw, dh);
+        /* 2D 路径的「绘制调用」= 一次次 drawImage（2026-12-15，性能面板用）。
+           WebGL 那边数的是 drawElements（见 glLayer.flush），两者口径一致：
+           都是「真正提交一次绘制」的次数。 */
+        perfDraws++;
       ctx.restore();
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -19254,6 +19603,9 @@ window.addEventListener('unhandledrejection', function (event) {
        全部重写成 GL，改动面大很多，而收益是 0 —— 参考站的手柄也还是 2D。
        离屏层的合成顺序 = 参考站的绘制顺序，最终画面等价。
      ------------------------------------------------------------------ */
+  /* 性能监控用的计数器（2026-12-15）。`perfDraws` 每帧开始时由 draw() 清零，
+     glLayer.flush 里累加；2D 路径则数 drawImage（见 countDrawImage）。 */
+  var perfDraws = 0;
   var glLayer = (function () {
     var cv = null, gl = null, prog = null, ok = false, tried = false;
     var loc = {};
@@ -19471,6 +19823,10 @@ window.addEventListener('unhandledrejection', function (event) {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iArr.subarray(0, iCount), gl.DYNAMIC_DRAW);
       gl.drawElements(gl.TRIANGLES, iCount, gl.UNSIGNED_SHORT, 0);
+      /* 真实的绘制调用计数（2026-12-15，性能面板用）：一次 drawElements = 一次
+         GPU 绘制。放在 flush 里数最准 —— quad / mesh 只是往缓冲里塞顶点，
+         真正提交给 GPU 的是这一句。 */
+      perfDraws++;
       vCount = 0; iCount = 0;
     }
 
@@ -20429,11 +20785,11 @@ window.addEventListener('unhandledrejection', function (event) {
     function stepLocal(dt) {
       t += dt;
       if (burst) {
-        if (!done && t >= bt) { seq += burstN; done = true; }
+        if(em.countMode==='curve'){ if(t>=bt && t<=bt+dur){ carry+=(dur>1e-6?burstN/dur:burstN)*countCurveFactor(em,dur>1e-6?(t-bt)/dur:1)*dt; let k=Math.min(200,Math.floor(carry));seq+=k;carry-=k; } }else if (!done && t >= bt) { seq += burstN; done = true; }
       } else if (t >= st && t <= st + dur) {
         /* 和 stepSim() 的持续发射分支逐字对应：只有在发射窗口内才累积，
            累积满一颗发一颗，余数留到下一步 */
-        carry += rate * dt;
+        carry += rate * (em.countMode==='curve'?countCurveFactor(em,dur>1e-6?(t-st)/dur:1):1) * dt;
         var guard = 0;
         while (carry >= 1 && guard++ < 200) { seq++; carry -= 1; }
       }
@@ -20487,6 +20843,7 @@ window.addEventListener('unhandledrejection', function (event) {
     for (var i = 0; i < systems.length; i++) {
       var s = systems[i], e = s.emission || {}, b = s.base || {};
       parts.push([
+        JSON.stringify(s.fx),JSON.stringify(e.countCurve),e.countMode,
         s.visible !== false ? 1 : 0,
         String(e.mode == null ? '' : e.mode),
         String(Number(e.time) || 0),
@@ -20525,23 +20882,34 @@ window.addEventListener('unhandledrejection', function (event) {
     return boneCountMemo.value;
   }
 
+  /* 骨架计数那一块（2026-12-15 改造）：原来写进左上角那行 HUD，现在 HUD 删了，
+     内容并进**性能监控面板**，所以这里改成「算好之后交给面板」。
+     ⚠️ 面板那一侧（updatePerfPanel）读的是 `dom.perfInfo` 里这份缓存 ——
+        两者调用时机不同（updateHud 由 exportBoneCount 依赖变化触发，
+        updatePerfPanel 由 draw() 触发），用缓存传值就够，不用互相调用。 */
   function updateHud() {
-    if (!dom.hud) return;
     var info = exportBoneCount();
-    var zoomTxt = Math.abs(view.zoom - 1) > 0.001 ? ' · ' + view.zoom.toFixed(2) + '×' : '';
+    var zoomTxt = Math.abs(view.zoom - 1) > 0.001 ? view.zoom.toFixed(2) + '×' : '';
     /* 超上限时不静默：导出器会把多出来的发射序号直接丢掉（bundle.dropped），
        只在角上写个「240 骨骼」的话，用户根本不知道还有 60 颗没导出来。
-       有丢弃就改成橙色并补一句，鼠标悬停还能看到完整解释。 */
-    var over = info.dropped > 0;
-    dom.hud.textContent = info.bones + ' 骨骼' +
-      (over ? ' · 丢 ' + info.dropped : '') + zoomTxt;
-    dom.hud.classList.toggle('is-over', over);
-    /* 只在**超出 240 根上限**时挂提示（2026-12-14：悬停提示只留错误 / 警告类）。 */
-    dom.hud.title = over
-      ? '当前参数会发出 ' + (info.bones + info.dropped) + ' 个发射序号，' +
-        '但 Spine 单骨架最多 240 根，超出的 ' + info.dropped + ' 颗会被丢弃。' +
-        '调小「粒子数量」或「发射速率 × 持续时间」可以全部导出。'
-      : '';
+       有丢弃就改成橙色并补一句（鼠标悬停还能看到完整解释）。 */
+    var pooling = systems.some(function (s) { return extra(s).reuse && !seamlessFor(s) && !s.modifiers.trail.enabled; });
+    var over = !pooling && info.dropped > 0;
+    dom.perfInfo = {
+      bones: pooling ? (info.bones + info.dropped) : info.bones,
+      pooling: pooling,
+      dropped: info.dropped,
+      over: over,
+      zoom: zoomTxt,
+      /* 只有**超出 240 根上限**时挂提示（2026-12-14：悬停提示只留错误 / 警告类）。
+         提示文字挂在面板那一行上（title），和原来 HUD 的说明逐字一致。 */
+      tip: over
+        ? '当前参数会发出 ' + (info.bones + info.dropped) + ' 个发射序号，' +
+          '但本工具每系统最多 240 根，超出的 ' + info.dropped + ' 颗会被丢弃。' +
+          '调小「粒子数量」或「发射速率 × 持续时间」可以全部导出。'
+        : ''
+    };
+    if (typeof updatePerfPanel === 'function') updatePerfPanel(true);   /* force：骨骼/缩放是离散变化，别被限流挡 */
   }
 
   function applyView() {
@@ -20924,7 +21292,92 @@ window.addEventListener('unhandledrejection', function (event) {
   function draw() {
     if (!dom.canvas || !dom.canvas.width) return;
     var ctx = dom.canvas.getContext('2d');
+    var t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
+    /* 每帧清零绘制计数（2026-12-15，性能面板）。2D 的 drawImage 和 WebGL 的
+       drawElements 都往这一个变量里加，所以一次 draw() 结束时它就是这一帧的总绘制调用数。 */
+    perfDraws = 0;
     renderScene(ctx, dom.canvas.width, dom.canvas.height, { grid: true });
+    if (t0) {
+      var ms = performance.now() - t0;
+      /* 指数滑动平均，避免数字每帧乱跳（0.15 差不多是 6~7 帧的窗口） */
+      perfFrameMs = perfFrameMs ? perfFrameMs * 0.85 + ms * 0.15 : ms;
+      perfLastDraws = perfDraws;
+      updatePerfPanel();
+    }
+  }
+
+  /* ---- 性能监控面板（2026-12-15 按用户要求，画布左上角）----
+     数值口径（全部是实测，不估算）：
+       FPS      —— tick() 里的 fpsView（数 requestAnimationFrame 回调，只在播放时更新）
+       帧耗时   —— 上面 draw() 的耗时，指数滑动平均
+       粒子     —— 各系统存活粒子之和
+       绘制调用 —— 一次 draw() 内的 drawImage（2D）/ drawElements（WebGL）次数
+       贴图     —— 当前参与渲染的贴图张数（各系统的贴图 + 拖尾贴图 + 背景图，去重）
+     ⚠️ 不在每一帧都写 DOM（那样本身就会拖慢渲染）：只在数值**变了**的时候写，
+        并且最多每 200ms 刷一次。 */
+  var perfFrameMs = 0, perfLastDraws = 0, perfTextures = 0, perfLastPaint = 0;
+  function countPerfTextures() {
+    var seen = {};
+    var n = 0;
+    function add(key) { if (key && !seen[key]) { seen[key] = 1; n++; } }
+    for (var i = 0; i < systems.length; i++) {
+      var s = systems[i];
+      if (!s || s.visible === false) continue;
+      var imgs = (s.appearance && s.appearance.images) || [];
+      for (var j = 0; j < imgs.length; j++) add(imgs[j] && imgs[j].id);
+      var tr = s.modifiers && s.modifiers.trail;
+      /* 拖尾有自己的贴图时也算一张（用 url 当 key，它没有 id） */
+      if (tr && tr.enabled && tr.texUrl) add('trail:' + tr.texUrl);
+    }
+    if (bgLayer && bgLayer.img && bgLayer.show !== false) add('bg:' + (bgLayer.url || ''));
+    return n;
+  }
+  function updatePerfPanel(force) {
+    var box = document.getElementById('pt-perf');
+    if (!box) return;
+    var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    /* 限流：面板本身要写 DOM，每帧都写会拖慢渲染。
+       `force` 用于「骨骼数 / 缩放」这类**离散变化**（由 updateHud 触发，
+       不 force 的话可能被限流挡掉最多 200ms，看着像没更新）。 */
+    if (!force && now - perfLastPaint < 200) return;
+    perfLastPaint = now;
+    function put(id, txt) {
+      var el = document.getElementById(id);
+      if (el && el.textContent !== txt) el.textContent = txt;
+    }
+    var alive = 0;
+    for (var i = 0; i < sims.length; i++) {
+      if (!systems[i] || systems[i].visible === false) continue;
+      alive += sims[i].particles.length;
+    }
+    put('perf-fps', fpsView > 0 ? String(fpsView) : '–');
+    put('perf-frame', perfFrameMs ? perfFrameMs.toFixed(1) + ' ms' : '–');
+    put('perf-particles', String(alive));
+    put('perf-draws', String(perfLastDraws));
+    perfTextures = countPerfTextures();
+    put('perf-textures', String(perfTextures));
+    /* 「骨骼」和「缩放」两行（2026-12-15 从左上角 HUD 并进来的）：
+       骨骼那一格的数据由 updateHud() 算好放进 `dom.perfInfo`，这里只负责显示。
+       超上限时整块标 `is-over`（CSS 里把「骨骼」那一格染橙），并把完整解释
+       挂到这一行的 title 上 —— 原来 HUD 那颗的提示语义原样保留。 */
+    var info = dom.perfInfo;
+    if (info) {
+      put('perf-bones', info.pooling ? ('复用前 ' + info.bones) : String(info.bones));
+      var bonesRow = document.getElementById('perf-bones');
+      if (bonesRow) {
+        var row = bonesRow.parentNode;
+        if (row) row.title = info.tip || '';
+      }
+      var zoomRow = document.getElementById('perf-zoom-row');
+      if (zoomRow) {
+        var hasZoom = !!info.zoom;
+        if (zoomRow.hidden === hasZoom) zoomRow.hidden = !hasZoom;
+        if (hasZoom) put('perf-zoom', info.zoom);
+      }
+    }
+    /* 低于 30 标黄：说明这个配置已经压到常用动画帧率以下了 */
+    box.classList.toggle('is-slow', fpsView > 0 && fpsView < 30);
+    box.classList.toggle('is-over', !!(info && info.over));
   }
 
   /* ------------------------------------------------------------------ */
@@ -21161,7 +21614,7 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 标题带「（实验性）」（2026-12-14 按用户要求「拖尾后面增加（实验性）」）：
        拖尾这条链路（历史点 → 网格带子 → 骨骼绑定 → 导出附件）比其它影响器复杂得多，
        边界情况（极短生命、急弯、首尾循环接缝）都出过问题，标一下让用户心里有数。 */
-    return fCheck('拖尾（实验性）', 'modifiers.trail.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
+    return fCheck('拖尾<span class="pt-gold-inline">（实验性）</span>', 'modifiers.trail.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       /* 拖尾贴图整组放在**最上面**（2026-12-08 按用户要求）：
          它是「这条带子用什么图」的素材设定，比长度/宽度更靠前也更常调。
          ⚠️ 2026-12-11 按用户要求**删掉「拖尾贴图」那个开关**，默认始终打开
@@ -21439,7 +21892,7 @@ window.addEventListener('unhandledrejection', function (event) {
        选中项（`.active`）靠背景块区分「当前是哪个」。 */
     return '<div class="pt-field pt-mode-field"' + (when ? ' data-when="' + when + '"' : '') + '>' +
       '<span class="pt-label">' + label + '</span>' +
-      '<span class="pt-seg' + (opts.gold ? ' pt-gold' : '') + '" data-seg="' + path + '">' + btns + '</span>' +
+      '<span class="pt-seg' + (opts.gold ? ' pt-gold' : '') + (opts.wrap ? ' is-wrap' : '') + '" data-seg="' + path + '">' + btns + '</span>' +
       '</div>';
   }
 
@@ -23763,7 +24216,13 @@ window.addEventListener('unhandledrejection', function (event) {
          冒出来」，是同一组问题，中间隔着别的行就得来回找。
          原来这里还有一行「发射器形状」小标题，已删掉 —— 折叠组本身就叫
          「发射模式」，小标题纯属重复。 */
-      fSeg('发射器类型', 'emitter.type', [['point', '点'], ['circle', '圆'], ['rect', '矩形'], ['cone', '锥形'], ['track', '轨道']]) +
+      /* 「边缘」（2026-12-15 按用户要求）：把原来放在「粒子扩展」里的
+         「从透明图片描边发射」搬到这里，当成**第 6 种发射器类型** ——
+         粒子从一张透明图片的**可见轮廓**上冒出来（上传那张图即定义轮廓，
+         见下面「轮廓图片」那一行）。搬过来之后它就是一个正经的发射器形状，
+         和圆 / 矩形 / 锥形同一层级，不再是一个挂在别处的附加开关。
+         6 个按钮一行塞不下，所以加了 opts.wrap 折成两行（3 + 3）。 */
+      fSeg('发射器类型', 'emitter.type', [['point', '点'], ['circle', '圆'], ['rect', '矩形'], ['cone', '锥形'], ['track', '轨道'], ['edge', '边缘']], null, { wrap: true }) +
       /* 2026-10-31 第四轮：整段按用户列出的顺序重排 ——
          发射方式 → 发射器类型 → 发射方向 → 每秒发射 → 持续时间 →
          显示发射器形状 → 首尾循环 → 生成衔接动画 → 生成结束衔接动画。
@@ -23848,6 +24307,14 @@ window.addEventListener('unhandledrejection', function (event) {
         'emitter.type=rect', true, 'emission.mode=burst,emitter.angleOrder!=cycle') +
       fCycle('发射方向', 'emitter.angleMode', [['radial', '径向']],
         'emitter.type=cone', true, 'emitter.type!=cone') +
+      /* 边缘的发射方向（2026-12-15 按用户要求「边缘模式下增加发射方向」）：
+         和圆 / 矩形同一套两项 —— 径向 = 从图片中心指向该轮廓点（粒子像从轮廓
+         往外炸开），固定 = 固定角度（用下面那行「固定角度」）。
+         ⚠️ 不给 offWhen：`发射规律（angleOrder）`那一行只对「点 / 圆」有效，
+            边缘和矩形 / 锥形一样不参与，所以这里永远可用（不像圆 / 矩形那样
+            要挂「爆发 / 非循环」两个条件）。 */
+      fCycle('发射方向', 'emitter.angleMode', [['radial', '径向'], ['fixed', '固定']],
+        'emitter.type=edge', true) +
       fNum('固定角度', 'emitter.emitAngle', { step: 1, when: 'emitter.angleMode=fixed', half: true }) +
       /* 延迟发射（2026-12-05 按用户要求重新开放）：
          爆发模式对应「延迟发射」= emission.time（第几秒炸），
@@ -23924,6 +24391,31 @@ window.addEventListener('unhandledrejection', function (event) {
       fNum('外半径', 'emitter.radius', { step: 1, min: 0, when: 'emitter.type=circle' }) +
       fNum('内半径', 'emitter.innerRadius', { step: 1, min: 0, when: 'emitter.type=circle' }) +
       fCheck('显示发射器形状', 'emitter.show', 'emitter.type=circle') +
+      /* 「边缘」发射器的轮廓图片（2026-12-15 按用户要求，从「粒子扩展」搬到这里）：
+         选一张**透明背景**的图，取它 alpha 的可见边缘当发射点表。
+         这一行自己挂 `emitter.type=edge` —— 只有选了「边缘」类型才出现，
+         和圆的半径、矩形的宽高是同一个位置关系。
+         ⚠️ 2026-12-15 二次调整：**去掉「选择…」按钮、输入框不可手改名字**
+            —— 改成「**双击输入框直接弹选图**」，输入框靠右对齐（和其他数值框
+            落在同一条 1843 竖线上）。原来那个按钮 + 可编辑输入框是两套入口，
+            用户明确说不要。 */
+      /* ⚠️ 2026-12-15 二次修正：**不要把输入框和复位按钮塞进同一个 `.pt-inline`**
+         —— `.pt-inline` 只占中间那一列（78px），塞两个元素之后输入框被挤成
+         内容宽度、左边缘往左跑，**右边缘就对不齐这一列的 1843 线了**（用户报「没和右边对齐」）。
+         正确做法是让它们各自当一个 grid item：
+           输入框 → 中间列（`.pt-num` 自带 78px，右边缘自动落在 1843）
+           复位   → 行尾 18px 列（在框右侧 6px 处，视觉上就是「紧跟框后」） */
+      '<div class="pt-field pt-half-field" data-when="emitter.type=edge">' +
+      '<span class="pt-label">轮廓图片</span>' +
+      '<input class="pt-num pt-edge-file" type="text" readonly id="pt-edge-name"' +
+      ' aria-label="轮廓图片（双击选择图片）" title="双击选择图片"' +
+      ' style="text-align:right;cursor:pointer">' +
+      '<button class="pt-pos-reset" type="button" id="pt-edge-clear" data-edge-clear' +
+      ' aria-label="清除轮廓">' +
+      '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
+      '</div>' +
+      /* 隐藏的 file input（双击输入框时触发） */
+      '<input type="file" id="pt-edge-input" accept="image/png,image/webp" hidden>' +
       fNum('外宽', 'emitter.width', { step: 1, min: 0, when: 'emitter.type=rect' }) +
       fNum('外高', 'emitter.height', { step: 1, min: 0, when: 'emitter.type=rect' }) +
       fNum('内宽', 'emitter.innerWidth', { step: 1, min: 0, when: 'emitter.type=rect' }) +
@@ -24376,6 +24868,7 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function syncControls() {
     var s = sys();
+    syncExtras();
     /* 时长是算出来的，刷新界面之前先把它跟当前参数对齐，免得输入框里
        显示的是上一套参数算出来的旧值。 */
     syncTimelineDuration();
@@ -24660,6 +25153,11 @@ window.addEventListener('unhandledrejection', function (event) {
     point: ['random'],
     circle: ['radial', 'fixed'],
     rect: ['radial', 'fixed'],
+    /* 边缘（2026-12-15 按用户要求加）：和圆 / 矩形同一套 —— 径向 = 从图片中心
+       指向轮廓点，固定 = 固定角度。不加这条，切到「边缘」时
+       enforceEmissionRules 会把 angleMode 收回成第一项（点那种 random），
+       界面上新加的那一行就永远显示不出「径向 / 固定」。 */
+    edge: ['radial', 'fixed'],
     cone: ['radial'],
     /* 轨道（2026-12-07）：方向由它自己那一行「发射方向」控制
        （朝外 / 随机 / 固定，见 sampleEmitter 的 track 分支），
@@ -24688,6 +25186,18 @@ window.addEventListener('unhandledrejection', function (event) {
   function enforceEmissionRules(path) {
     var s = sys();
     if (path === 'emission.mode' && s.emission.mode === 'stream') s.emission.seamless = true;
+    /* 「复用骨骼」只有在「持续 + 非无缝 + 无拖尾」时才生效（见 exportSpine 的
+       poolEnabled）。2026-12-15 按用户要求：条件不满足时把它**自动关掉** ——
+       否则会留下「勾着但导出时根本没生效」的状态，用户以为开了其实白开。
+       ⚠️ 三个条件任一不满足就关，和 poolEnabled 的判据完全一致。 */
+    if (s.fx && s.fx.reuse) {
+      var reuseOk = s.emission.mode === 'stream' && !s.emission.seamless &&
+        !(s.modifiers && s.modifiers.trail && s.modifiers.trail.enabled);
+      if (!reuseOk) {
+        s.fx.reuse = false;
+        if (typeof syncExtras === 'function') syncExtras();
+      }
+    }
     /* 「每秒发射」和「粒子数量」切模式时互相同步（2026-12-12 按用户要求）。
        用户原话：「持续模式每秒发射我给 200，切换爆发模式也要是 200」。
        这两个是**同一个数量概念**的两种表达（每秒多少颗 / 一共多少颗），
@@ -25569,8 +26079,7 @@ window.addEventListener('unhandledrejection', function (event) {
     if (previewAnim) {
       for (var pi = 0; pi < sims.length; pi++) sims[pi].dirty = true;
     }
-    time = 0;
-    seek(0);
+    seek(time);
     status(sys().name);
   }
 
@@ -25586,16 +26095,17 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function duplicateSystem() {
+    flushSeek(); var savedFrame = time;
     var clone = JSON.parse(JSON.stringify(serializeSystem(sys())));
     clone.id = 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36);
     clone.name = sys().name + ' copy';
-    clone.appearance.images = sys().appearance.images.map(function (im) {
-      return {
-        id: im.id, name: im.name, weight: im.weight, scale: im.scale,
-        pivotX: im.pivotX, pivotY: im.pivotY,
-        url: im.url, img: im.img
-      };
-    });
+    clone.appearance.images = sys().appearance.images.map(im => Object.assign({}, im));
+
+
+
+
+
+
     clone.base.seed = Math.floor(Math.random() * 1000000);
     systems.push(clone);
     current = systems.length - 1;
@@ -25603,7 +26113,7 @@ window.addEventListener('unhandledrejection', function (event) {
     renderList();
     syncControls();
     refreshTransport();
-    seek(0);
+    seek(savedFrame);
     status('已复制为 ' + clone.name);
   }
 
@@ -25710,6 +26220,7 @@ window.addEventListener('unhandledrejection', function (event) {
       version: PROJECT_VERSION,
       app: (window.__particleEditor && window.__particleEditor.version) || '1',
       savedAt: new Date().toISOString(),
+      precision:document.getElementById('fx-precision').value,
       spineVersion: (dom.spineVersion && dom.spineVersion.value) || '3.8',
       animNames: { born: animNames.born, idle: animNames.idle, die: animNames.die },
       current: current,
@@ -25825,6 +26336,10 @@ window.addEventListener('unhandledrejection', function (event) {
         delete src.modifiers.force;
       }
       var restored = deepAssign(fresh, src);
+      if(restored.fx){
+        const fx=restored.fx; for(const key of Object.keys(fx))if(!['outline','reuse'].includes(key))delete fx[key];
+        if(fx.outline&&(!Array.isArray(fx.outline)||fx.outline.length>2048||fx.outline.some(pt=>!Array.isArray(pt)||pt.length!==2||!pt.every(Number.isFinite))))throw Error('轮廓格式错误');
+      }
       /* 兜底：forces 必须是 1~3 个对象的数组（手改工程 / 老格式残留都能兜住） */
       restored.modifiers = restored.modifiers || {};
       if (!Array.isArray(restored.modifiers.forces) || !restored.modifiers.forces.length) {
@@ -25963,6 +26478,7 @@ window.addEventListener('unhandledrejection', function (event) {
         if (typeof data.animNames[k] === 'string' && data.animNames[k]) animNames[k] = data.animNames[k];
       });
     }
+    document.getElementById('fx-precision').value=data.precision||'1';
     if (data.spineVersion && dom.spineVersion) {
       var keepVer = String(data.spineVersion);
       var has = false;
@@ -26733,7 +27249,7 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 记下这次拖拽时选中的系统：图片解码是异步的，等 onload 时用户可能已经
        切到别的系统了，那时 sys() 会指到另一个系统上，贴图就加错地方。 */
     var target = sys();
-    Array.prototype.forEach.call(files, function (file) {
+    const batch=new Map(); Array.from(files).forEach(function(file,order){
       if (!/^image\//.test(file.type)) return;
       var url = URL.createObjectURL(file);
       var img = new Image();
@@ -26792,6 +27308,10 @@ window.addEventListener('unhandledrejection', function (event) {
             url: url,
             img: img
           });
+          batch.set(slots[slots.length-1],order);
+          const sorted=slots.filter(im=>batch.has(im)).sort((a,b)=>batch.get(a)-batch.get(b));
+          let cursor=0;
+          for(let index=0;index<slots.length;index++)if(batch.has(slots[index]))slots[index]=sorted[cursor++];
         }
         spriteCacheReset();
         renderImages();
@@ -27117,6 +27637,7 @@ window.addEventListener('unhandledrejection', function (event) {
     refreshTransport();
   }
 
+  var fpsView=0, frameWindow=0, measuredFrames=0;
   function tick(ts) {
     raf = 0;
     if (!active || !playing) return;
@@ -27134,6 +27655,9 @@ window.addEventListener('unhandledrejection', function (event) {
        连续失败 3 次才停播并明确报错，避免每帧刷一条错误把人堵死。 */
     try {
       var dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      if(ts-lastTs>500||!frameWindow){frameWindow=ts;measuredFrames=0}
+      measuredFrames++;
+      if(ts-frameWindow>=700){fpsView=Math.round(measuredFrames*1000/(ts-frameWindow));measuredFrames=0;frameWindow=ts;if(typeof updatePerfPanel==='function')updatePerfPanel()}
       lastTs = ts;
 
       var d = duration();
@@ -27795,6 +28319,8 @@ window.addEventListener('unhandledrejection', function (event) {
      返回 { keys, curves }：keys 是留下的关键帧，curves[i] 是
      keys[i] -> keys[i+1] 段的拟合结果，null 表示这一段走直线。 */
   function spineFit(dense, prop, tol, flatTol, same, shared, mode) {
+    const mult=Number(document.getElementById('fx-precision').value)||1;
+    tol=tol.map(v=>v*mult);flatTol=flatTol.map(v=>v*Math.min(1,mult));
     var n = dense.length, c, i;
     if (!n) return { keys: [], curves: [] };
     /* 全程不变的轨道压成一个关键帧：下游会把它写进静止姿态，整条轨道不导出 */
@@ -28082,6 +28608,19 @@ window.addEventListener('unhandledrejection', function (event) {
     var texKeys = [];
     var dropped = 0;
     var droppedSeen = new Set();
+    // Reuse only between separated intervals sharing one texture and blend.
+    const poolEnabled=extra(s).reuse && !seamlessFor(s) && !(s.modifiers.trail||{}).enabled;
+    const freeAt=[],assigned=new WeakMap();
+    function slotFor(p,tn){
+      if(!poolEnabled)return p.gid;
+      if(assigned.has(p))return assigned.get(p);
+      const idx=p.img;
+      let id=freeAt.findIndex(a=>a.img===idx && a.end+1/SPINE_FPS+1e-6<tn);
+      if(id<0)id=freeAt.length;
+      if(id<SPINE_MAX_BONES)freeAt[id]={img:idx,end:tn+Math.max(0,p.life-p.age)};
+      else id=SPINE_MAX_BONES+p.gid;
+      assigned.set(p,id);return id;
+    }
     /* 拖尾（2026-12-08）：烤的时候要按帧算出带子几何，和预览共用 trailGeometry。
        配置取一次、列数/行数夹好范围，循环里就不用反复读模型。 */
     var bakeTrailCfg = (s.modifiers && s.modifiers.trail) || null;
@@ -28098,21 +28637,22 @@ window.addEventListener('unhandledrejection', function (event) {
       var alive = new Set();
       for (var i = 0; i < list.length; i++) {
         var p = list[i];
+        var trackId=slotFor(p,tn);
         var rec = byObj.get(p);
         if (!rec) {
           /* 骨骼上限按「一个发射序号一根骨骼」算，绕回段不另占名额 */
-          if (!byGid.has(p.gid)) {
+          if (!byGid.has(trackId)) {
             if (byGid.size >= SPINE_MAX_BONES) {
-              if (!droppedSeen.has(p.gid)) { droppedSeen.add(p.gid); dropped++; }
+              if (!droppedSeen.has(trackId)) { droppedSeen.add(trackId); dropped++; }
               alive.add(p);
               continue;
             }
-            byGid.set(p.gid, true);
+            byGid.set(trackId, true);
           }
           var key = texKeyOf(p);
           /* 记下这颗发射序号用的是哪张贴图（2026-12-14）：骨槽的混合模式要按贴图走，
              贴图色也要乘进颜色轨 —— 都在后面 boneOf / simplifyAn 里读。 */
-          rec = { tex: key, imgIdx: p.img, keys: [], dead: false, end: 0, gid: p.gid };
+          rec = { tex: key, imgIdx: p.img, keys: [], dead: false, end: 0, gid: trackId };
           if (texKeys.indexOf(key) < 0) texKeys.push(key);
           byObj.set(p, rec);
           recs.push(rec);
@@ -28174,6 +28714,7 @@ window.addEventListener('unhandledrejection', function (event) {
       byObj.forEach(function (rec, p) {
         if (alive.has(p) || rec.dead) return;
         rec.dead = true;
+        byObj.delete(p);
         rec.end = spineTime(tn);
         /* 收尾关键帧（2026-11-04 第三十二轮，用户图 1「大小最后没有变成 0」）：
            采样是按整帧走的，粒子死在两帧之间时，最后一个采样点的 u 还差一点
@@ -28241,7 +28782,7 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 先零步长推一次：让「0 秒发射」的爆发粒子在第 0 帧就存在，
        这样录下来的轨迹从 t=0 开始，Spine 里第 0 帧就能看到粒子。
        步长是 0，粒子只出生、不位移，位置正好是发射点。 */
-    stepSim(0);
+    advanceTo(0);
     record(0);
     /* 采样点落在整数帧上：Spine 的 dope sheet 以帧为单位显示，关键帧不在
        帧边界上时编辑器里会出现 0.97 帧、1.03 帧这种对不齐的位置。
@@ -30102,7 +30643,7 @@ window.addEventListener('unhandledrejection', function (event) {
     };
   }
 
-  function exportSpine() {
+  function exportSpine(checkOnly) {
     if (spineBusy) return;
     /* 和录制互斥：见 recordMp4 开头的说明（并发会让导出的时间轴长度出错） */
     if (recBusy) {
@@ -30119,12 +30660,15 @@ window.addEventListener('unhandledrejection', function (event) {
         '爆发模式请把「粒子数量」调大，持续模式请把「发射速率」或「持续时间」调大。', 9000, true);
       return;
     }
+    if(checkOnly!==true && systems.some(s=>s.visible!==false && (!s.appearance.images.length||s.appearance.images.some(im=>!im.img))) && !confirm('有系统未加载贴图，将引用默认 glow。JSON 不含图片，请另存 glow.png 并放入 Spine 图片目录。继续导出？'))return;
     spineBusy = true;
     var wasPlaying = playing;
     /* 上一次拖动可能还压着一次没落的 seek：先落定再记时间，恢复时才回到用户看到的帧 */
     flushSeek();
     var savedTime = time;
     setPlaying(false);
+    const editorView=document.getElementById('particle-view');
+    editorView.inert=true;
     status('正在烘焙 Spine…');
     /* 用 try/finally 收尾：以前是 .then().catch().then() 链，
        seek(savedTime) / setPlaying(true) 自己抛错的话最后那个 then 不会执行，
@@ -30132,7 +30676,12 @@ window.addEventListener('unhandledrejection', function (event) {
        另外状态文字要先画出来：buildSpineBundle 是异步的，这里 await 之前
        已经让出一拍，用户才看得到「正在烘焙 Spine…」。 */
     buildSpineBundle().then(function (bundle) {
-      downloadBlob(new Blob([bundle.bytes], { type: 'application/json' }), bundle.name);
+      if(!bundle.json || !bundle.json.animations || !bundle.json.bones.length || !bundle.frames)throw Error('导出数据为空');
+      const names=new Set(bundle.json.bones.map(b=>b.name));
+      if(names.size!==bundle.json.bones.length||bundle.json.slots.some(slot=>!names.has(slot.bone)))throw Error('骨骼名称或插槽引用异常');
+      if(checkOnly!==true && bundle.dropped && !confirm('有 '+bundle.dropped+' 个粒子超过限制，将从动画中省略。仍要导出？')){status('已取消导出');return}
+      if(checkOnly!==true) downloadBlob(new Blob([bundle.bytes], { type: 'application/json' }), bundle.name);
+      document.getElementById('fx-report').textContent=(checkOnly===true?'最近检查':'最近导出')+' · '+bundle.version.label+' · '+bundle.json.bones.length+' 骨骼 / '+bundle.json.slots.length+' 插槽 / '+bundle.frames+' 关键帧 / '+(bundle.bytes.length/1024).toFixed(1)+' KiB'+(bundle.dropped?' · 丢弃 '+bundle.dropped:'')+'。';
       /* 把导出的动画名字逐个报出来（2026-11-12）：用户反复问「衔接动画到底生成了
          没有」，只说「N 段衔接动画」他还是得去 Spine 里数。这里直接列名字，
          和导出设置里那份「将导出的动画」对得上，一眼就能确认。 */
@@ -30141,13 +30690,14 @@ window.addEventListener('unhandledrejection', function (event) {
         : '';
       var curveNote = bundle.curves ? ' · ' + bundle.curves + ' 段曲线' : '';
       var sysNote = bundle.systems > 1 ? ' · ' + bundle.systems + ' 个系统' : '';
-      status('已导出 ' + bundle.bones + ' 个粒子骨骼' + sysNote + ' · ' + bundle.version.label +
-        ' · ' + bundle.frames + ' 关键帧' + curveNote + animNote +
+      status((checkOnly===true?'检查完成 ':'已导出 ') + bundle.bones + ' 个粒子骨骼' + sysNote + ' · ' + bundle.version.label +
+        ' · ' + bundle.frames + ' 关键帧' + curveNote + animNote + ' · '+(bundle.bytes.length/1024).toFixed(1)+' KiB' +
         (bundle.dropped ? '（超上限丢弃 ' + bundle.dropped + ' 个）' : ''));
     }).catch(function (err) {
       console.error('[导出 Spine]', err);
       status('导出失败：' + (err && err.message ? err.message : '未知错误'), 8000, true);
     }).then(function () {
+      editorView.inert=false;
       /* 收尾本身也必须兜住：seek / setPlaying 抛错不能把 spineBusy 卡死 */
       try {
         seek(savedTime);
@@ -30201,7 +30751,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!active) return;
       /* 左上角那颗骨骼数徽标现在能吃鼠标（为了出 title 提示），
          滚轮停在它上面时别顺手把画布缩放了 —— 用户是想看说明，不是想缩放。 */
-      if (dom.hud && event.target === dom.hud) return;
+      /* 左上角那行 HUD 2026-12-15 已删除，原来这里有一句「点是 HUD 就吞掉事件」，\n         随元素一起去掉了（面板本身是 pointer-events:none，不会挡事件）。 */
       event.preventDefault();
       if (event.ctrlKey || event.metaKey || !event.shiftKey) {
         zoomCentered(event.deltaY < 0 ? 1.12 : 1 / 1.12);
@@ -30357,7 +30907,7 @@ window.addEventListener('unhandledrejection', function (event) {
     stage.addEventListener('pointerdown', function (event) {
       if (!active) return;
       /* 骨骼数徽标盖在画布左上角，按下去不该开始平移视角（它上面的点击只是看提示） */
-      if (dom.hud && event.target === dom.hud) return;
+      /* 左上角那行 HUD 2026-12-15 已删除，原来这里有一句「点是 HUD 就吞掉事件」，\n         随元素一起去掉了（面板本身是 pointer-events:none，不会挡事件）。 */
       if (event.button !== 0 && event.button !== 1) return;
       /* 绘制轨道模式：先看有没有点到节点 / 控制柄，有就拖它，
          没有则落回平移视角（这样仍然可以边平移边画）。 */
@@ -31218,6 +31768,20 @@ window.addEventListener('unhandledrejection', function (event) {
          所以这一处处理就够 —— 以后任何行要加复位按钮都走这里，不必再写一段。
          ⚠️ 走 onFieldInput 同一条「写模型」的路子（而不是直接改对象），
             这样联动、重算、撤销点都会照常触发。 */
+      /* 拟合误差复位（2026-12-15 按用户要求）：它不是模型字段，所以单开一支，
+         不能走下面那套按模型路径的通用协议（原因见 HTML 里那段注释）。
+         复位后同时刷数字框和滑杆（滑杆走的是档位下标，用 Page 里同一张表映射）。 */
+      var pres = event.target.closest('[data-precision-reset]');
+      if (pres) {
+        var pTo = Number(pres.getAttribute('data-precision-reset'));
+        var pn = document.getElementById('fx-precision');
+        if (isFinite(pTo) && pn) {
+          pn.value = String(pTo);
+          pn.dispatchEvent(new Event('input', { bubbles: true }));
+          status('拟合误差已重置为 ' + pTo, 1600);
+        }
+        return;
+      }
       var nres = event.target.closest('[data-num-reset]');
       if (nres) {
         var nPath = nres.getAttribute('data-num-reset');
@@ -31594,7 +32158,8 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.panels = $('pt-panels');
     dom.stage = $('pt-stage');
     dom.canvas = $('pt-canvas');
-    dom.hud = $('pt-hud');
+    /* dom.hud 2026-12-15 已删除（左上角那行 HUD 的内容并进了性能面板）。
+       这里不再取它 —— 留着会一直赋 null，以后有人用 dom.hud 会静默什么都不做。 */
     dom.hudRight = $('pt-hud-right');
     dom.play = $('pt-play');
     dom.exportSpine = $('pt-export-spine');
@@ -31641,6 +32206,7 @@ window.addEventListener('unhandledrejection', function (event) {
     bindGroupFolds();
     bind();
     registerHistory();
+    bindExtras();
     syncBgButtons();
     renderList();
     syncControls();
@@ -31686,6 +32252,7 @@ window.addEventListener('unhandledrejection', function (event) {
        放进指纹没有意义（内容变了 url 一定变）。 */
     return JSON.stringify(systems.map(function (s) {
       return {
+        fx:s.fx,
         id: s.id, name: s.name, visible: s.visible,
         position: s.position, emission: s.emission, emitter: s.emitter,
         base: s.base, life: s.life, modifiers: s.modifiers,
@@ -31758,6 +32325,7 @@ window.addEventListener('unhandledrejection', function (event) {
     /* seek 会把每个系统从 0 重新推演到 snap.time，
        所以这里不需要（也不该）再单独 resetSim。 */
     seek(Math.max(0, Number(snap.time) || 0));
+    fxEl('report').textContent='';status('已恢复编辑状态');
   }
 
   function registerHistory() {
@@ -32195,7 +32763,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '2.99',
+    version: '3.0',
     enter: enter,
     leave: leave,
     getState: function () {
