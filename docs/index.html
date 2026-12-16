@@ -3304,6 +3304,13 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
    已经和新的两列布局冲突。已删除。 */
 /* 两颗开关（轴心 / 占比）在标题行右侧：整组推到最右，两颗之间留 10px。
    每颗 = 文字标注 + 胶囊开关，这样才分得清哪颗管什么。 */
+/* 两排（2026-12-16 按用户要求：序列 / 帧率 / 倒序放到轴心 / 占比下面）。
+   外层 `.pt-imgs-head` 竖排、每排各自横排。整块仍是同一张卡片，
+   点哪儿都能折叠（click 分支没变）。第二排的开关组也靠右，
+   和上面轴心 / 占比那组右对齐。 */
+.pt-imgs-head .pt-imgs-head-row {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
 .pt-imgs-head .pt-imgs-toggles {
   margin-left: auto; flex: none;
   display: flex; align-items: center; gap: 10px;
@@ -3363,7 +3370,10 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
    收起后只留这一行标题。做成一颗像按钮的整行色块 —— 用户反馈
    「展开关上的开关明显些」，所以给了底色、边框、更大的字号和三角。 */
 .pt-imgs-head {
-  display: flex; align-items: center; gap: 6px;
+  /* 2026-12-16 改成**两排**（按用户要求把序列 / 帧率 / 倒序放到轴心 / 占比下面）：
+     外层竖排、两排各自横排。整块仍是同一张卡片（padding / 边框 / 背景都在外层），
+     点哪儿都能折叠。 */
+  display: flex; flex-direction: column; align-items: stretch; gap: 5px;
   margin-bottom: 6px;
   padding: 5px 7px;
   border: 1px solid #333a47;
@@ -25283,24 +25293,51 @@ window.addEventListener('unhandledrejection', function (event) {
          （2026-12-14 按用户要求删掉标题行里那段「占比 100%」文字 ——
            连同它的容器 `#pt-imgs-sum` 一起删：那个 span 的唯一作用就是显示这段话，
            留着就是个永远空着、永远 display:none 的死元素。） */
+      /* 标题行（2026-12-16 改成**两排**，按用户要求「把单张序列 / 全程帧率 / 正序倒序
+         放到轴心 / 占比下面，新增一排」）：
+           第一排：▾ + 「粒子贴图」 + （右侧）轴心 / 占比
+           第二排：序列 / 帧率 / 倒序
+         两排各自是一个 flex 行（`.pt-imgs-head-row`），整块仍是**一个卡片**
+         （同一个 padding / 边框 / 背景，点哪儿都能折叠，见下面的 click 分支）。
+         ⚠️ 序列 / 帧率 / 倒序 这三颗在模型里是**每张贴图各自**的属性
+            （type / sequenceMode / sequenceLoopDir），而标题行没有「当前选中哪张图」
+            的概念，所以它们是**批量开关**：一次改全部贴图；
+            状态显示按「全部一致才显示那个值，否则按关」（见 syncImagesHead）。 */
       '<div class="pt-imgs-head" id="pt-imgs-head" role="button" tabindex="0" aria-expanded="true">' +
-        '<span class="pt-imgs-caret">▾</span>' +
-        '<span>粒子贴图</span>' +
-        /* 两颗开关（2026-12-07 按用户要求把原来那颗二合一拆开）：
-             · 轴心：显示 / 隐藏每张贴图的「轴心 X / Y」两行
-             · 占比：显示 / 隐藏「占比」那一行
-           默认都**关闭**；一张贴图都没有时两颗开关都是**不可选**状态（见 syncImagesHead）。
-           纯视图状态（imagesPivotShown / imagesPctShown 两个变量），不进模型、不进历史。
-           用 label 包住 + 文字标注，才分得清哪颗管什么。 */
-        '<span class="pt-imgs-toggles">' +
-          '<label class="pt-imgs-tg">' +
-            '<span class="pt-imgs-tg-cap">轴心</span>' +
-            '<span class="pt-switch"><input type="checkbox" data-imgs-pivot><i></i></span>' +
-          '</label>' +
-          '<label class="pt-imgs-tg">' +
-            '<span class="pt-imgs-tg-cap">占比</span>' +
-            '<span class="pt-switch"><input type="checkbox" data-imgs-pct><i></i></span>' +
-          '</label>' +
+        '<span class="pt-imgs-head-row">' +
+          '<span class="pt-imgs-caret">▾</span>' +
+          '<span>粒子贴图</span>' +
+          /* 两颗显示开关（2026-12-07 按用户要求把原来那颗二合一拆开）：
+               轴心：显示 / 隐藏每张贴图的「轴心 X / Y」两行
+               占比：显示 / 隐藏「占比」那一行
+             默认都**关闭**；一张贴图都没有时两颗都是**不可选**状态（见 syncImagesHead）。
+             纯视图状态（imagesPivotShown / imagesPctShown），不进模型、不进历史。 */
+          '<span class="pt-imgs-toggles">' +
+            '<label class="pt-imgs-tg">' +
+              '<span class="pt-imgs-tg-cap">轴心</span>' +
+              '<span class="pt-switch"><input type="checkbox" data-imgs-pivot><i></i></span>' +
+            '</label>' +
+            '<label class="pt-imgs-tg">' +
+              '<span class="pt-imgs-tg-cap">占比</span>' +
+              '<span class="pt-switch"><input type="checkbox" data-imgs-pct><i></i></span>' +
+            '</label>' +
+          '</span>' +
+        '</span>' +
+        '<span class="pt-imgs-head-row">' +
+          '<span class="pt-imgs-toggles pt-imgs-toggles-seq">' +
+            '<label class="pt-imgs-tg">' +
+              '<span class="pt-imgs-tg-cap">序列</span>' +
+              '<span class="pt-switch"><input type="checkbox" data-imgs-seq><i></i></span>' +
+            '</label>' +
+            '<label class="pt-imgs-tg">' +
+              '<span class="pt-imgs-tg-cap">帧率</span>' +
+              '<span class="pt-switch"><input type="checkbox" data-imgs-fps><i></i></span>' +
+            '</label>' +
+            '<label class="pt-imgs-tg">' +
+              '<span class="pt-imgs-tg-cap">倒序</span>' +
+              '<span class="pt-switch"><input type="checkbox" data-imgs-rev><i></i></span>' +
+            '</label>' +
+          '</span>' +
         '</span>' +
       '</div>' +
       '<div class="pt-imgs" id="pt-images"></div>' +
@@ -27605,16 +27642,6 @@ window.addEventListener('unhandledrejection', function (event) {
       '<button class="pt-img-seq-btn" type="button" data-img-seq-pick="' + i + '">选择</button>' +
       '<button class="pt-img-seq-btn" type="button" data-img-seq-clear="' + i + '">清除</button>' +
       '</span>';
-    /* 播放驱动：全程（铺满粒子一生）/ 帧率（固定帧率） */
-    rows += '<span class="pt-img-row pt-field">' +
-      '<span class="pt-img-cap">驱动</span>' +
-      '<span class="pt-img-boxgrp">' +
-        '<span class="pt-cycle-val pt-img-valbox" data-img-seq-mode-label="' + i + '">' +
-          (isFps ? '帧率' : '全程') + '</span>' +
-        '<button class="pt-cycle-arrow" type="button" data-img-seq-mode-toggle="' + i + '"' +
-          ' aria-label="序列帧播放驱动：全程铺满 / 固定帧率"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
-      '</span>' +
-      '</span>';
     /* 帧率：只在「帧率」驱动下出现（「全程」模式下没有帧率这回事） */
     if (isFps) {
       rows += '<span class="pt-img-row pt-field">' +
@@ -27633,19 +27660,12 @@ window.addEventListener('unhandledrejection', function (event) {
       '<button class="pt-img-reset" type="button" data-img-seq-playcount-reset="' + i + '"' +
         ' aria-label="播放次数重置为 1">↺</button>' +
       '</span>';
-    /* 循环 + 方向（参考站2 的 loop-reverse） */
+    /* 循环（2026-12-16：**方向**那一颗已按用户要求搬到标题行第二排做批量开关，
+       卡片里只剩循环本身的开关） */
     rows += '<span class="pt-img-row pt-field">' +
       '<span class="pt-img-cap">循环</span>' +
       '<label class="pt-switch pt-img-seq-sw"><input type="checkbox" data-img-seq-loop="' + i + '"' +
         (loopOn ? ' checked' : '') + ' aria-label="序列帧循环"><i></i></label>' +
-      (loopOn
-        ? '<span class="pt-img-boxgrp">' +
-            '<span class="pt-cycle-val pt-img-valbox" data-img-seq-dir-label="' + i + '">' +
-              ((String(im.sequenceLoopDir || '') === 'reverse') ? '倒序' : '正序') + '</span>' +
-            '<button class="pt-cycle-arrow" type="button" data-img-seq-dir-toggle="' + i + '"' +
-              ' aria-label="循环方向：正序 / 倒序"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
-          '</span>'
-        : '') +
       '</span>';
     /* 结束行为：只在**不循环**时出现（循环开着永远播不完） */
     if (!loopOn) {
@@ -27812,21 +27832,9 @@ window.addEventListener('unhandledrejection', function (event) {
               ' aria-label="移除这张贴图">✕</button>' +
           '</span>' +
            /* ===== 序列帧贴图（2026-12-16 按用户要求加）=====
-              设计照**参考站1** 的正交拆分（播放驱动 / 循环 / 结束各管各的），
-              并吸收参考站2 的「倒序循环」。字段见 images[i] 的默认值定义。
-              「模式」那一行的切换按钮走**专用属性**（data-img-seq-toggle），
-              不用 data-path —— 切模式要重建整张卡片，而且 type 不是
-              onFieldInput 认识的那种模型字段，所以单独收口在
-              bindImageCardEvents 里。参数块抽成 fImageSeqBlock，避免这一行长得没法读。 */
-           '<span class="pt-img-row pt-field">' +
-             '<span class="pt-img-cap">模式</span>' +
-             '<span class="pt-img-boxgrp">' +
-               '<span class="pt-cycle-val pt-img-valbox" data-img-seq-label="' + i + '">' +
-                 ((im.type === 'sequence') ? '序列帧' : '单张') + '</span>' +
-               '<button class="pt-cycle-arrow" type="button" data-img-seq-toggle="' + i + '"' +
-                 ' aria-label="贴图模式：切换单张 / 序列帧"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
-             '</span>' +
-           '</span>' +
+          /* 「模式（单张 / 序列帧）」那一行 2026-12-16 按用户要求**搬到标题行**了
+             （和「轴心 / 占比」同处，做成批量开关 + 一张新排的「序列 / 帧率 / 倒序」）。
+             卡片里只留这个**参数块**：type=sequence 时才出现。 */
            (im.type === 'sequence' ? fImageSeqBlock(im, i) : '') +
           /* 颜色一行：取色器 + ↺（重置为纯白） */
           '<span class="pt-img-row pt-field">' +
@@ -27968,6 +27976,22 @@ window.addEventListener('unhandledrejection', function (event) {
     var pctCb = head.querySelector('[data-imgs-pct]');
     if (pivotCb) { pivotCb.checked = !!imagesPivotShown; pivotCb.disabled = empty; }
     if (pctCb) { pctCb.checked = !!imagesPctShown; pctCb.disabled = (empty || soleOne); }
+    /* 第二排三颗（序列 / 帧率 / 倒序，2026-12-16）：
+       它们是「全部贴图」的批量开关，所以勾选状态按 **全部一致** 来定 ——
+       只要有一张不是那个值就不勾（否则会显示出一个「混合状态」的假象）。
+       没有贴图时整块不可选（和轴心 / 占比 一致）。 */
+    var seqCb = head.querySelector('[data-imgs-seq]');
+    var fpsCb = head.querySelector('[data-imgs-fps]');
+    var revCb = head.querySelector('[data-imgs-rev]');
+    if (seqCb || fpsCb || revCb) {
+      var allSeq = n > 0 && imgs.every(function (im) { return im.type === 'sequence'; });
+      var allFps = n > 0 && imgs.every(function (im) { return String(im.sequenceMode || '') === 'fps'; });
+      var allRev = n > 0 && imgs.every(function (im) { return String(im.sequenceLoopDir || '') === 'reverse'; });
+      if (seqCb) { seqCb.checked = allSeq; seqCb.disabled = empty; }
+      /* 「帧率」「倒序」只在有序列帧贴图时才有意义 —— 一张序列帧都没有就置灰 */
+      if (fpsCb) { fpsCb.checked = allFps; fpsCb.disabled = (empty || !allSeq); }
+      if (revCb) { revCb.checked = allRev; revCb.disabled = (empty || !allSeq); }
+    }
   }
 
   function setImagesCollapsed(on) {
@@ -33308,6 +33332,46 @@ window.addEventListener('unhandledrejection', function (event) {
        不再单独挂监听 —— buildProps 会在 bind 之前重建这一行，直接存元素引用
        会拿到被换掉的旧节点。 */
     dom.right.addEventListener('click', function (event) {
+      /* ===== 标题行第二排那三颗开关（序列 / 帧率 / 倒序，2026-12-16 加）=====
+         它们在模型里是**每张贴图各自**的属性，而标题行没有「当前选中哪张」，
+         所以是**批量开关**：点一下把**全部贴图**一起设成同一个值。
+         ⚠️ 必须放在「轴心 / 占比」和「折叠」两条分支**之前** ——
+            它们也嵌在可点的标题行里，不先拦就会顺手把列表折叠掉。 */
+      var tgSeq = event.target.closest ? event.target.closest('[data-imgs-seq]') : null;
+      var tgFps = event.target.closest ? event.target.closest('[data-imgs-fps]') : null;
+      var tgRev = event.target.closest ? event.target.closest('[data-imgs-rev]') : null;
+      if (tgSeq || tgFps || tgRev) {
+        var imgsT = sys().appearance.images;
+        if (!imgsT.length) return;              /* 空列表：不可选 */
+        if (tgSeq) {
+          /* 单张 ↔ 序列帧。切成序列帧时把**每张图自己**当第 1 帧塞进帧列表
+             （和卡片里那颗按钮同一套处理，见 onSeqImageClick）。 */
+          var toSeq = tgSeq.checked;
+          imgsT.forEach(function (im) {
+            im.type = toSeq ? 'sequence' : 'static';
+            if (toSeq && !(im.sequenceData || []).length && im.url) {
+              im.sequenceData = [{ name: im.name || 'frame1.png', url: im.url, w: 0, h: 0 }];
+            }
+          });
+          status(toSeq ? '全部贴图已切到序列帧模式' : '全部贴图已切回单张模式', 2000);
+        } else if (tgFps) {
+          var toFps = tgFps.checked;
+          imgsT.forEach(function (im) { im.sequenceMode = toFps ? 'fps' : 'lifetime'; });
+          status(toFps ? '序列帧驱动：固定帧率' : '序列帧驱动：全程铺满', 2000);
+        } else {
+          var toRev = tgRev.checked;
+          imgsT.forEach(function (im) { im.sequenceLoopDir = toRev ? 'reverse' : 'forward'; });
+          status(toRev ? '序列帧循环：倒序' : '序列帧循环：正序', 2000);
+        }
+        imagesSig = null;            /* 签名作废，逼列表按新状态重建 */
+        renderImages();
+        syncImagesHead();
+        spriteCacheReset();
+        scheduleResim();
+        draw();
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+        return;
+      }
       /* 标题行右侧的两颗开关（轴心 / 占比，2026-12-07）：
          它们嵌在可点的标题行里，所以必须先拦下来，否则点开关会顺手把列表折叠掉。
          没有贴图时是 disabled，这里也不再响应（`closest` 仍会命中 label，
