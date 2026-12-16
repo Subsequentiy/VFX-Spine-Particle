@@ -2464,6 +2464,27 @@ body.particle-active .sidebar { display: none !important; }
    （用户截图里位置行框 69px、强度行 64px 就是这个）。
    所以这里也用 `minmax(0, 1fr)`，和 `.pt-mode-field` 走同一套算法。 */
 .pt-field.pt-xy-field { grid-template-columns: 82px minmax(0, 1fr) 18px; }
+
+/* 缩放的 XY 联动锁（2026-12-16 按用户要求加在「缩放」字样前面）。
+   两态：`.is-locked` 时锁梁合上（path 的 d 换成闭合的短梁）且颜色变亮；
+   默认（不锁）锁梁是打开的斜梁，颜色是次要色。
+   用 CSS 换 path 的 d 不行（d 不是 CSS 属性），所以这里**用 transform 把锁梁
+   抬起来** —— 开锁 = 钥匙孔上方那段梁往上提 + 转个角，看着就是打开状态。 */
+.pt-scale-label { display: flex; align-items: center; gap: 4px; }
+.pt-scale-lock {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; padding: 0; flex: none;
+  border: 0; border-radius: 4px; background: transparent;
+  color: color-mix(in srgb, #7a8091 calc(var(--ui-accent-inv) * 100%), #000);
+  cursor: pointer;
+}
+.pt-scale-lock:hover { color: color-mix(in srgb, #cfd3dc calc(var(--ui-accent-inv) * 100%), #000); }
+.pt-scale-lock-icon { width: 13px; height: 13px; display: block; }
+/* 开锁态：锁梁斜着抬起来（把那段 path 往上平移 + 转一点） */
+.pt-scale-lock-shackle { transform-origin: 5.6px 7px; transform: translateY(-1.6px) rotate(-24deg); transition: transform .12s; }
+/* 闭锁态：锁梁合上、颜色变亮 */
+.pt-scale-lock.is-locked { color:color-mix(in srgb, var(--warn, #f0b862) calc(var(--ui-accent-inv) * 100%), #000); }
+.pt-scale-lock.is-locked .pt-scale-lock-shackle { transform: none; }
 /* 两个框在 161px 里平分：gap 必须和 `.pt-mode-field` 的 `.pt-mode-inputs` 一样是 5px，
    否则 78+4+78=160 会让第一个框往右挪 1px（flex-end 对齐时）。
    改完实测：框1 1682/78、框2 1765/78、右边缘 1843 —— 与「速度 / 强度」逐像素一致。 */
@@ -2567,7 +2588,15 @@ body.particle-active .sidebar { display: none !important; }
    和上下模块之间留一点间距，块内的行沿用全局 .pt-field 布局，自动对齐。
    折叠时的 data-when 由 updateVisibility 处理（总开关关掉整块隐藏）。 */
 .pt-collider-block { margin: 2px 0 6px; }
-.pt-collider-block .pt-fields { display: block; }
+/* ⚠️ `padding: 0` 是 2026-12-16 按用户要求补的（「碰撞的形状和响应模式的框
+   跟别的不一样大小，改成一样的」）——真正的病根是**双层内边距**：
+   这一块嵌在 `#pt-panels` 的 `.pt-fields`（自带 `padding: 9px 10px`）里，
+   它自己又是个 `.pt-fields`，于是左右各被吃掉 10px、内容宽从 273 变成 253。
+   而所有半宽行的列宽是按 `calc((100% - 82 - 12 - 18 - 5) / 2)` 算的 ——
+   100% 少了 20px，算出来就是 **68** 而不是标准的 **78**，右边缘也跟着从
+   1843 缩到 1833，于是碰撞体那一整块都比别处窄一圈。
+   去掉内层 padding 之后这一块和外部面板同宽，所有框回到 78 / 1843。 */
+.pt-collider-block .pt-fields { display: block; padding: 0; }
 .pt-track-btn.is-on {
   border-color: var(--accent); color: #ddd6fe;
   background: rgba(167, 139, 250, .16);
@@ -3976,7 +4005,11 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
               <input class="pt-range" type="range" id="fx-precision-range"
                 min="0" max="8" step="1" value="4" aria-label="拟合误差（滑杆）">
             </span>
-            <input class="pt-num" type="number" id="fx-precision"
+            <!-- `data-num-drag="0"`（2026-12-16 按用户要求）：这一格**排除**在
+                 「按住左右拖调值」之外 —— 拟合误差是导出精度，误拖一下整份导出的
+                 体积/精度就变了，而它又不像速度那样需要反复试。
+                 这个属性就是给这种情况留的开关（见 numDragEl）。 -->
+            <input class="pt-num" type="number" id="fx-precision" data-num-drag="0"
               min="0.05" max="4" step="0.05" value="1" aria-label="拟合误差倍率">
             <!-- 复位（2026-12-15 按用户要求）：值 = 1（默认的「均衡」档）。
                  ⚠️ **不能**走 `data-num-reset` 那套通用协议 —— 它按**模型路径**
@@ -14400,7 +14433,7 @@ window.addEventListener('unhandledrejection', function (event) {
   function isFrames(s) { return sysKind(s) === 'frames'; }
 
   function newSystem(index) {
-    return {
+    var out = {
       id: 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36),
       name: 'Particle System ' + (index + 1),
       /* 系统类型（2026-12-16 按用户要求加）：
@@ -14427,6 +14460,10 @@ window.addEventListener('unhandledrejection', function (event) {
          导出时写到父骨骼 _GEN 的 scaleX / scaleY 上，粒子骨骼仍只带局部数据。 */
       scaleX: 1,
       scaleY: 1,
+      /* 「缩放 XY 联动锁」（2026-12-16 按用户要求）：true = 锁上，改 X 或 Y 时
+         另一个也跟着变（等比缩放）；false = 各管各的（默认，和以前完全一致）。
+         老工程没有这个字段 → 兜底 false，行为和以前逐字节相同。 */
+      scaleLocked: false,
       /* 「粒子大小是否跟随缩放」（2026-12-14 按用户要求加）：
          true（默认）= 粒子位置和大小都跟着系统缩放一起放大 / 缩小；
          false = **只缩放位置**（粒子分布范围跟着变），粒子自身大小不变。
@@ -14964,15 +15001,25 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 播放帧率（每秒几帧）。默认 **30**（2026-12-16 按用户要求从 12 改成 30）——
            和工具的 SPINE_FPS / 录制帧率一致，序列帧播起来就是「一帧对一帧」。 */
         fps: 30,
-        /* 循环：开着播到底回到第 0 帧接着播；关掉播完停在最后一帧。 */
-        loop: true,
-        /* 缩放（按图片原始尺寸的倍率，长边为基准） */
+        /* 循环：开着播到底回到第 0 帧接着播；关掉播完停在最后一帧。
+           默认 **false**（2026-12-16 按用户要求从 true 改成 false）——
+           序列帧多数是「播一次就完」的特效（爆炸、打击），默认循环反而要每次去关。 */
+        loop: false,
+        /* 缩放（按图片原始尺寸的倍率，长边为基准）。
+           ⚠️ 界面上那一行 2026-12-16 已按用户要求删除（大小改用系统级缩放）；
+              这个字段只为读老工程保留，`frameDrawInfo` 已经不读它了。 */
         scale: 1,
         opacity: 1,
         /* 混合模式：和粒子一样 normal / add 两档 */
         blend: 'normal'
       }
     };
+    /* 随机种子每次都不同（2026-12-16 按用户要求「每次打开都不一样」）。
+       放在这里而不是写进上面那个对象字面量：`seed: Math.random()` 写死在里面
+       也能工作，但那样 `newSystem` 的默认值看起来是「常数」，读代码的人会以为
+       它是固定值。这里显式覆盖一句，意图更清楚。 */
+    out.base.seed = Math.floor(Math.random() * 1000000);
+    return out;
   }
 
   /* 序列帧系统（2026-12-16 按用户要求）：在「对象属性」列表里和粒子系统并列。
@@ -18033,6 +18080,16 @@ window.addEventListener('unhandledrejection', function (event) {
       });
   }
 
+  /* 碰撞体在「值格」里显示的名字（2026-12-16 加）。
+     和原来那个 `<select>` 的 option 文案同一套规则：有 name 用 name，
+     没有就按序号叫「碰撞体 N」—— 所以 `.name` 永远是用户输入的那个名字。 */
+  function colName(c) {
+    if (!c) return '';
+    if (c.name) return String(c.name);
+    var i = colliders.indexOf(c);
+    return '碰撞体 ' + (i >= 0 ? i + 1 : 1);
+  }
+
   function renderColliderPanel() {
     var box = $('pt-collider-fields');
     if (!box) return;
@@ -18046,23 +18103,30 @@ window.addEventListener('unhandledrejection', function (event) {
     var cur = selCollider();
     if (!cur) { colliderSel = colliders[0].id; cur = colliders[0]; }
     var idx = colliders.indexOf(cur);
-    var optHtml = '';
-    for (var i = 0; i < colliders.length; i++) {
-      optHtml += '<option value="' + escapeHtml(colliders[i].id) + '"' +
-        (colliders[i].id === cur.id ? ' selected' : '') + '>' +
-        escapeHtml(colliders[i].name || ('碰撞体 ' + (i + 1))) + '</option>';
-    }
     var P = 'colliders.' + idx + '.';
     var vis = P + 'enabled=true';
     var type = String(cur.type);
     var html =
-      /* 管理条：下拉占满剩余宽度，三颗按钮固定宽度、不压缩
-         （2026-12-11 修「复制按钮被挤没了」—— 以前它们会和下拉抢空间）。 */
+      /* 「当前碰撞体」改成「值格 + 行外 ▾」+ 新建 / 删除（2026-12-16 按用户要求）。
+         原来是一个原生 `<select>` 加 ＋ ⧉ ✕ 三颗按钮：
+           · 原生下拉的箭头在**框内**，和工具里其它「值格 + 行尾 ▾」的行不一致
+             （用户原话：「切换按钮放到框外」）；
+           · ⧉ 复制按用户要求**删除**。
+         现在照「当前轨道」那一行（pt-cycle-val + pt-cycle-arrow）做：
+         值格显示当前碰撞体名字、点行尾那颗 ▾ 切到下一个。
+         ⚠️ 用 fCycle 那套 `.pt-cycle-arrow`（内含 `.pt-mode-arrow` 三角），
+            不是 `.pt-mode-arrow` 本身 —— 后者是纯三角 span（0×0、不接收指针），
+            直接当按钮用会看不见也点不着。 */
+      '<div class="pt-field pt-mode-field pt-half-field pt-track-row pt-col-row">' +
+        '<span class="pt-label">当前碰撞体</span>' +
+        '<span class="pt-cycle-val pt-col-val" data-col-pick aria-label="当前碰撞体">' +
+          escapeHtml(colName(cur)) + '</span>' +
+        '<button class="pt-cycle-arrow" type="button" data-col-pick-arrow aria-label="当前碰撞体：切换到下一个">' +
+          '<span class="pt-mode-arrow"></span></button>' +
+      '</div>' +
       '<div class="pt-track-bar pt-col-bar">' +
-        '<select class="pt-select" data-col-pick="1" aria-label="当前碰撞体">' + optHtml + '</select>' +
-        '<button class="pt-track-btn" type="button" data-col-add="1">＋</button>' +
-        '<button class="pt-track-btn" type="button" data-col-dup="1">⧉</button>' +
-        '<button class="pt-track-btn danger" type="button" data-col-del="1">✕</button>' +
+        '<button class="pt-track-btn" type="button" data-col-add="1">＋ 新建</button>' +
+        '<button class="pt-track-btn danger" type="button" data-col-del="1">✕ 删除</button>' +
       '</div>' +
       /* ⚠️ 2026-12-11 按用户要求**删掉「启用」开关**：
          「碰撞体的启用 UI 和开关删掉，添加了即是启用」。
@@ -22044,8 +22108,10 @@ window.addEventListener('unhandledrejection', function (event) {
          滑杆 + 数字框，范围 **0~100**，默认 **100**（= 完全不透明，
          对应 Spine 里槽位颜色的 alpha 255）。只在「固定」模式下显示；
          以前 fixed 是把 tA 写死 =1、界面上没有可调项，用户只能看到「固定」。 */
-      fSliderNum('不透明度', 'modifiers.trail.opacityValue',
-        { min: 0, max: 100, step: 1, fixedMax: true,
+      /* 改成 `fNum`（2026-12-16 按用户要求「拖尾的不透明度删除滑杆」）——
+         只留「标签 + 数字框」，不再带滑杆。取值范围不变（0~100，默认 100）。 */
+      fNum('不透明度', 'modifiers.trail.opacityValue',
+        { min: 0, max: 100, step: 1,
           when: W + ';modifiers.trail.opacityMode=fixed', ariaName: '拖尾固定不透明度' }) +
       fTrailCurveBox('opacity', '拖尾透明度', W + ';modifiers.trail.opacityMode=curve', 0.05) +
       /* 颜色（2026-12-08 按用户要求改法）：
@@ -24561,7 +24627,16 @@ window.addEventListener('unhandledrejection', function (event) {
          放在「旋转」下面：位置 → 旋转 → 缩放，三行都是「摆放」参数，挨着最顺。
          `step: 0.01` 让它可以精调（缩放常常是 1.2 / 0.85 这种小数）。 */
       '<div class="pt-field pt-xy-field">' +
-      '<span class="pt-label">缩放</span>' +
+      /* 锁按钮放在「缩放」字样**前面**（2026-12-16 按用户要求）。
+         用内联 SVG 而不是 emoji —— 和工具里其它图标（↺ / ⧉ / ✕）的线性风格一致，
+         且 emoji 在不同系统上字形差异很大。开锁 / 闭锁两条路径靠 CSS 切换。 */
+      '<span class="pt-label pt-scale-label">' +
+      '<button class="pt-scale-lock" type="button" id="pt-scale-lock" data-scale-lock aria-label="锁定 XY 等比缩放">' +
+      '<svg class="pt-scale-lock-icon" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<rect x="3.5" y="7" width="9" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.2"></rect>' +
+      '<path class="pt-scale-lock-shackle" d="M5.6 7V4.8a2.4 2.4 0 0 1 4.8 0V7" fill="none" stroke="currentColor" stroke-width="1.2"></path>' +
+      '</svg>' +
+      '</button>缩放</span>' +
       '<span class="pt-inline">' +
       '<input class="pt-num" type="number" step="0.01" aria-label="系统缩放 X"' +
       ' data-path="scaleX" data-kind="num">' +
@@ -24646,10 +24721,12 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>' +
       '<div class="pt-field full"><div class="pt-frames-list" id="pt-frames-list"></div></div>' +
       '<div class="pt-field full"><span class="pt-hint" id="pt-frames-hint"></span></div>' +
-      /* 延迟 / 帧率 / 透明度三行都带复位 ↺（2026-12-16 按用户要求）。
-         走的是工具通用的 `data-num-reset` 协议（主点击委托里那支统一处理），
-         `data-reset-to` 写的是**模型值** —— 透明度模型存 0~1，
-         所以复位到 1 在界面上正好显示 100（pct 那套换算，见 syncPath）。 */
+      /* 参数行顺序（2026-12-16 按用户要求重排）：
+           混合模式 → 延迟 → 帧率 → 循环 → 透明度
+         延迟 / 帧率 / 透明度三行都带复位 ↺，走工具通用的 `data-num-reset` 协议
+         （主点击委托里那支统一处理），`data-reset-to` 写的是**模型值** ——
+         透明度模型存 0~1，所以复位到 1 在界面上正好显示 100（pct 那套换算）。 */
+      fCycle('混合模式', 'frames.blend', [['normal', '正常'], ['add', '相加']], null, true) +
       framesFieldRow('延迟', 'frames.delay', { step: 1, min: 0, resetTo: 0 }) +
       framesFieldRow('帧率', 'frames.fps', { step: 1, min: 0.1, max: 120, resetTo: 30 }) +
       /* 循环：用 `fCheck` 生成（2026-12-16 按用户要求「跟右边其他开关对齐」）——
@@ -24663,8 +24740,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 透明度：界面 0~100、模型 0~1（2026-12-16 按用户要求「改成 100 到 0」）。
          用 data-unit="pct" —— syncPath 写框值时乘 100、onFieldInput 读值时除以 100，
          两个方向都在别处统一处理，这里只要打上这个标记。 */
-      framesFieldRow('透明度', 'frames.opacity', { step: 1, min: 0, max: 100, resetTo: 1, unit: 'pct' }) +
-      fCycle('混合模式', 'frames.blend', [['normal', '正常'], ['add', '相加']], null, true);
+      framesFieldRow('透明度', 'frames.opacity', { step: 1, min: 0, max: 100, resetTo: 1, unit: 'pct' });
     renderFramesList();
   }
 
@@ -24701,6 +24777,17 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 粒子那几组（发射模式 / 基础属性 / 影响器）在序列帧系统上整块隐藏 */
     if (panels) panels.hidden = isFr;
     if (isFr) buildFramesPanel();
+    /* 缩放 XY 联动锁的图标状态（2026-12-16）：`is-locked` 只影响外观
+       （锁梁是否合上、颜色变金），实际联动逻辑在 onFieldInput 里。
+       放在这个「按系统类型刷界面」的函数里最省事 —— 切系统、点锁、
+       读工程后都会走到这里。 */
+    var lockBtn = document.getElementById('pt-scale-lock');
+    if (lockBtn) {
+      var lockedNow = !!sys().scaleLocked;
+      if (lockBtn.classList.contains('is-locked') !== lockedNow) {
+        lockBtn.classList.toggle('is-locked', lockedNow);
+      }
+    }
   }
 
   function buildPanels() {
@@ -25079,7 +25166,11 @@ window.addEventListener('unhandledrejection', function (event) {
       fModeRow('强度', 'modifiers.wind.strengthMode', 'modifiers.wind.strengthMin', 'modifiers.wind.strengthMax', { step: 10, fixedPath: 'modifiers.wind.strength', when: 'modifiers.wind.enabled=true', ariaName: '风力' }) +
       /* 风向（2026-12-11 按用户要求）：改成「切换按钮 + 滑杆」——
          按钮按 0 → 90 → 180 → 270 → 0 循环，滑杆可填 0~360 任意角度。 */
-      fAngleRow('方向', 'modifiers.wind.angle', { when: 'modifiers.wind.enabled=true', ariaName: '风向' }) +
+      /* 改成 `fNum` + ↺（2026-12-16 按用户要求「风的方向删除滑杆，输入框切换按钮
+         改为重置按钮」）：原来那一行是「滑杆 + 数字框 + ▾（按 90 度循环切换）」，
+         现在只留数字框和一颗 ↺（归 0）。 */
+      fNum('方向', 'modifiers.wind.angle', { min: 0, max: 360, step: 1,
+        when: 'modifiers.wind.enabled=true', ariaName: '风向', reset: 0 }) +
       /* 生命周期内风（2026-12-14 按用户要求加）：同上，曲线当倍率。
          风向那一行是「按钮 + 滑杆 + 数字框」，这里另起一行放曲线编辑块。 */
       fLifeCurve('windCurve', '生命周期内风', 10, {
@@ -25090,13 +25181,15 @@ window.addEventListener('unhandledrejection', function (event) {
          这里也配一条反向的置灰：速度曲线开着时，阻力这一行同样点不动。
          自动关掉另一半的逻辑在 enforceEmissionRules 里。 */
       fCheck('阻力', 'modifiers.drag.enabled', null, 'life.speed.on=false;modifiers.forcesOn!=true,life.speed.on=false;modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
-      fSliderNum('强度', 'modifiers.drag.strength', { min: 0, max: 10, step: 0.1, when: 'modifiers.drag.enabled=true', ariaName: '阻力强度', reset: 2 }) +
+      /* 改成 `fNum`（2026-12-16 按用户要求「阻力删除滑杆」）：只留标签 + 数字框 + ↺。
+         取值范围和复位值（2）原样保留。 */
+      fNum('强度', 'modifiers.drag.strength', { min: 0, max: 10, step: 0.1, when: 'modifiers.drag.enabled=true', ariaName: '阻力强度', reset: 2 }) +
       fCheck('噪波', 'modifiers.noise.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       /* 噪波强度（2026-11-14 第五十二轮，用户要求「噪波强度支持随机」）：
          改成和重力 / 风同一套「值 + ▾ 切固定随机」。 */
       fModeRow('强度', 'modifiers.noise.strengthMode', 'modifiers.noise.strengthMin', 'modifiers.noise.strengthMax', { step: 5, fixedPath: 'modifiers.noise.strength', when: 'modifiers.noise.enabled=true', ariaName: '噪波强度' }) +
-      fNum('范围', 'modifiers.noise.scale', { step: 5, min: 1, when: 'modifiers.noise.enabled=true', ariaName: '噪波范围' }) +
-      fNum('流速', 'modifiers.noise.speed', { step: 0.1, when: 'modifiers.noise.enabled=true', ariaName: '噪波流速' }) +
+      fNum('范围', 'modifiers.noise.scale', { step: 5, min: 1, when: 'modifiers.noise.enabled=true', ariaName: '噪波范围', reset: 100 }) +
+      fNum('流速', 'modifiers.noise.speed', { step: 0.1, when: 'modifiers.noise.enabled=true', ariaName: '噪波流速', reset: 1 }) +
       /* 「使用贴图力场控制扰动」总开关（2026-12-07 按用户要求新增）：
          它管着下面整块力场 UI（预览开关 / 上传区 / 缩放 / 力场强度）——
          关着时那一整块都不显示，打开才出现。默认关。
@@ -25199,8 +25292,11 @@ window.addEventListener('unhandledrejection', function (event) {
           fCycle('曲线侧向', 'modifiers.forces.<SEL>.absorbSide',
             [['up', '上'], ['down', '下'], ['both', '上下']],
             A + ';modifiers.forces.<SEL>.absorbPath=curve', true) +
-          fSliderNum('弧度', 'modifiers.forces.<SEL>.absorbBulge',
-            { min: 0, max: 2, step: 0.05,
+          /* 改成 `fNum` + 金色（2026-12-16 按用户要求「弧度改成金色，删除滑杆」）。
+             `gold: true` 走的是工具统一那套金色（var(--warn, #f0b862)），
+             和「拖尾（实验性）」「复用骨骼（实验性）」用的是同一个颜色。 */
+          fNum('弧度', 'modifiers.forces.<SEL>.absorbBulge',
+            { min: 0, max: 2, step: 0.05, gold: true,
               when: A + ';modifiers.forces.<SEL>.absorbPath=curve',
               ariaName: '吸附曲线弧度', reset: 0.5 });
       })() +
@@ -26013,6 +26109,14 @@ window.addEventListener('unhandledrejection', function (event) {
     }
 
     pathSet(sys(), path, val);
+    /* 「缩放 XY 联动锁」（2026-12-16 按用户要求）：锁上时改一个轴，另一个跟着变。
+       ⚠️ 直接在**模型**上写、不派发事件 —— 否则会再走一遍 onFieldInput，
+          两条路互相触发就死循环了。写完显式刷一次另一个轴的框即可。 */
+    if ((path === 'scaleX' || path === 'scaleY') && sys().scaleLocked) {
+      var otherPath = (path === 'scaleX') ? 'scaleY' : 'scaleX';
+      pathSet(sys(), otherPath, val);
+      syncPath(otherPath);
+    }
 
     /* ⚠️ 把**同一个 path 的其它控件**也刷一遍（2026-12-10 加）。
        起因：新增的「滑杆 + 数字框」是**两个控件共用一个 path**
@@ -32437,17 +32541,16 @@ window.addEventListener('unhandledrejection', function (event) {
         if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
         return;
       }
-      if (event.target.closest && event.target.closest('[data-col-dup]')) {
-        var cc0 = selCollider();
-        if (cc0) {
-          var dup = JSON.parse(JSON.stringify(cc0));
-          dup.id = 'col' + Date.now().toString(36) + (++colliderSeq);
-          dup.name = (cc0.name || '碰撞体') + ' 副本';
-          colliders.push(dup);
-          colliderSel = dup.id;
+      /* 「当前碰撞体」行尾 ▾：切到下一个（2026-12-16 加）。
+         原来是原生 `<select>` 的下拉选择；按用户要求换成「值格 + 行外 ▾」后，
+         点 ▾ 按列表顺序循环切下一个 —— 和「当前轨道」那颗箭头同一套语义。 */
+      if (event.target.closest && event.target.closest('[data-col-pick-arrow]')) {
+        if (colliders.length > 1) {
+          var ci = colliders.findIndex(function (c) { return c.id === colliderSel; });
+          if (ci < 0) ci = 0;
+          colliderSel = colliders[(ci + 1) % colliders.length].id;
           renderColliderPanel();
           draw();
-          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
         }
         return;
       }
@@ -32581,6 +32684,20 @@ window.addEventListener('unhandledrejection', function (event) {
           pn.dispatchEvent(new Event('input', { bubbles: true }));
           status('拟合误差已重置为 ' + pTo, 1600);
         }
+        return;
+      }
+      /* 缩放 XY 联动锁（2026-12-16 按用户要求）：点一下切锁定 / 不锁定。
+         锁上时先让两个轴对齐（取 X 的当前值）—— 否则「锁上但两轴不一样」，
+         用户一拖会突然跳成同一个值，看着像自己乱动了。 */
+      var slock = event.target.closest('[data-scale-lock]');
+      if (slock) {
+        var sLocked = !sys().scaleLocked;
+        pathSet(sys(), 'scaleLocked', sLocked);
+        if (sLocked) pathSet(sys(), 'scaleY', pathGet(sys(), 'scaleX'));
+        syncPath('scaleX'); syncPath('scaleY');
+        if (typeof syncSysKindUI === 'function') syncSysKindUI();
+        draw();
+        status(sLocked ? '缩放已锁定：X / Y 联动' : '缩放已解锁：X / Y 各自独立', 2000);
         return;
       }
       var nres = event.target.closest('[data-num-reset]');
@@ -33084,6 +33201,11 @@ window.addEventListener('unhandledrejection', function (event) {
         position: s.position, emission: s.emission, emitter: s.emitter,
         base: s.base, life: s.life, modifiers: s.modifiers,
         timeline: s.timeline, blend: s.appearance.blend,
+        /* 系统级缩放三件（2026-12-16 补）：scaleX / scaleY / scaleLocked 原来
+           **不在撤销指纹里** —— 改缩放不进撤销栈（Ctrl+Z 退不回去），是既有缺口。
+           顺手补上，顺便让「锁定 / 解锁」这一步也能撤销。 */
+        scaleX: s.scaleX, scaleY: s.scaleY, scaleLocked: s.scaleLocked,
+        rotation: s.rotation,
         /* 序列帧（2026-12-16）：kind / frames 都进撤销指纹 ——
            不加的话改「延迟 / 帧率 / 循环」不会进撤销栈（Ctrl+Z 退不回去）。 */
         kind: s.kind, frames: s.frames,
