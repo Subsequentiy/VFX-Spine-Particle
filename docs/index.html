@@ -2161,6 +2161,20 @@ body.particle-active .sidebar { display: none !important; }
 }
 /* 图片列表的标题行（可点展开 / 收起，2026-12-16 按用户要求加）。
    和列表行同样的高度观感，右侧一颗 ▸ / ▾ 表示当前状态。 */
+/* 粒子贴图的序列帧参数行（2026-12-16）：行内的按钮 / 数字框 / 开关。
+   这些行和「混合模式 / 颜色 / 透明度」共用 `.pt-img-row` 的五列网格，
+   所以元素按列落位、右边缘天然对齐。 */
+.pt-img-seq-btn {
+  grid-column: 2 / 4;
+  height: 20px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: 5px;
+  background: #1b1e25; color: var(--text-2);
+  font-size: 10.5px; cursor: pointer;
+}
+.pt-img-seq-btn:hover { background: #232732; color: color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
+.pt-img-seq-num { grid-column: 2; width: 100%; height: 20px; font-size: 10.5px; }
+.pt-img-seq-sw { grid-column: 2; justify-self: start; }
+
 .pt-frames-list-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 4px 6px; border-radius: 6px;
@@ -4106,6 +4120,9 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   <!-- 序列帧系统的选图框（2026-12-16）：单独一个 input，multiple 多选，
        用户在资源管理器里框选一串图即可。accept 放宽到常见位图格式。 -->
   <input type="file" id="pt-frames-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" multiple hidden>
+  <!-- 粒子贴图的「序列帧」帧导入（2026-12-16）：多选，按文件名数字排序后
+       追加到当前那张贴图的 sequenceData。data-seq-frame-target 记着是第几张图。 -->
+  <input type="file" id="pt-seq-frame-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" multiple hidden>
   <input type="file" id="pt-bg-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" hidden>
   <!-- 噪波「贴图力场」专用（2026-12-07）：单独一个 input，绝不能和粒子贴图 /
        背景图那两个混用，否则选来的灰度图会被当成一张粒子贴图参与抽样。 -->
@@ -16226,6 +16243,21 @@ window.addEventListener('unhandledrejection', function (event) {
       : (Number(b.rotMin) || 0);
 
     var imgIdx = pickImage(rng);
+    /* 序列帧贴图的错帧偏移（2026-12-16）：只有**贴图确实开了序列帧 + 错帧**时
+       才算一个值，而且用 hash2（按发射序号哈希）而不是 rng() ——
+       理由见粒子对象里 seqOffset 那段注释（不能扰动随机序列）。 */
+    var seqOff = 0;
+    if (imgIdx >= 0) {
+      var seqIm = s.appearance.images[imgIdx];
+      if (seqIm && seqIm.type === 'sequence' && seqIm.sequenceOffsetEnable) {
+        var seqTotal = (seqIm.sequenceData || []).length;
+        if (seqTotal > 0) {
+          var seqMax = Number(seqIm.sequenceOffsetMax);
+          if (!isFinite(seqMax) || seqMax <= 0) seqMax = seqTotal;
+          seqOff = Math.floor(hash2(sim.emitSeq, Number(b.seed) || 0) * seqMax) % seqTotal;
+        }
+      }
+    }
     var baseSize = GLOW_SIZE;
     /* 贴图不能直接压进正方形：基准尺寸取长边，另一条边按原始长宽比缩，
        否则 1295×453 这种长条火焰会被横向压扁、变成又窄又高的一团。
@@ -16317,6 +16349,15 @@ window.addEventListener('unhandledrejection', function (event) {
       nx: rng() * 6,
       ny: rng() * 6,
       img: imgIdx,
+      /* 序列帧贴图的**错帧**偏移（2026-12-16）。
+         ⚠️ 这里**故意不抽 rng()** —— 只在贴图开了「错帧」时才需要一个值，
+            而 rng 是在 spawnOne 里按固定顺序取的；多抽一个会把后面
+            gravRand / nx / ny 全部往后挪一位，等于给每个已经调好的效果
+            重新洗牌（那份导出指纹也会变）。所以照 spinRand 的做法，
+            用「本周期第几次发射 + 种子」做哈希 —— 均匀、可复现、不碰随机序列。
+         取值是 0 时（没开错帧 / 没开序列帧）这个字段不参与任何计算，
+         行为与加它之前逐字节相同。 */
+      seqOffset: seqOff,
       baseSize: baseSize,
       aw: aw, ah: ah,
       /* 本周期里的第几次发射。两个周期同序号的粒子参数完全一样，
@@ -17462,6 +17503,18 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function textureOf(entry) {
     if (!entry) return null;
+    /* 序列帧贴图（2026-12-16）：这里返回**第 0 帧**的图。
+       为什么不做逐帧导出：Spine 的附件是按 slot 切换的，一个 slot 只有一条
+       attachment 轨道；让「每颗粒子各走各的帧」需要「每颗粒子一个 slot
+       + 一条逐帧 attachment 轨道」，导出量会按「粒子数 × 帧数」爆掉。
+       所以导出侧统一取首帧（画布预览完整支持逐帧），并在导出报告里说明。
+       ⚠️ 只改这一处就够：导出拿贴图尺寸/像素都走 textureOf（见 spineTexInfo）。 */
+    if (entry.type === 'sequence') {
+      var list = entry.sequenceData || [];
+      var first = list[0];
+      var it = first && first.url ? frameImgFor(first.url) : null;
+      if (it) return (entry.preparedFirst || (entry.preparedFirst = prepareTexture(it)));
+    }
     if (!entry.prepared) entry.prepared = prepareTexture(entry.img);
     return entry.prepared;
   }
@@ -17813,6 +17866,62 @@ window.addEventListener('unhandledrejection', function (event) {
      默认全是 1，所以「颜色开关没开」或「没动过不透明度」时，结果和以前逐字节相同。 */
   function lifeColorAlpha(cfg, u) { return lifeColorSample(cfg, u).a; }
 
+  /* ==================================================================
+     粒子贴图的「序列帧」模式（2026-12-16 按用户要求加）
+     ==================================================================
+     照**参考站1** 的正交拆分设计（播放驱动 / 循环 / 结束各管各的，组合更自由），
+     另外吸收参考站2 的「倒序循环」。字段见 images[i] 的默认值定义。
+
+     两个播放驱动：
+       · `lifetime`（默认）：序列帧**铺满粒子一生** —— 进度 = (age/life) × 播放次数，
+         索引 = 进度 × 总帧数。做爆炸 / 闪光最省事，**不用算帧率**。
+       · `fps`：按固定帧率走 —— 索引 = age × fps（再按播放次数 / 循环 / 结束处理）。
+     参考站2 只有 fps 这一种（它把常见组合穷举成 4 个枚举），参考站1 有这个维度。
+
+     返回 -1 表示「这一帧不显示」（不循环 + 结束=隐藏）。
+
+     ⚠️ **错帧**（sequenceOffsetEnable）是「一堆粒子各播各的」的关键 ——
+        没有它，所有粒子同时出生就同时显示同一帧，看起来像一个整体在闪，
+        完全没有「序列帧当粒子贴图」的感觉。参考站1 是勾选+上限，参考站2 是
+        `sequenceStart` 枚举 + 运行时 `sequenceStartOffset`，我们用前者的形式。
+     ⚠️ 错帧的随机数**只在开启时才抽**（见 spawnOne）—— 否则会给所有已有工程
+        的随机序列凭空多抽一个数，把每个调好的效果都重新洗牌（那份指纹也会变）。 */
+  function imgSeqIndex(im, p) {
+    if (!im || im.type !== 'sequence') return -1;
+    var list = im.sequenceData || [];
+    var total = list.length;
+    if (!total) return -1;
+    var playCount = Math.max(0.1, Number(im.sequencePlayCount) || 1);
+    var loop = im.sequenceLoop !== false;
+    var endMode = (String(im.sequenceEnd || '') === 'hide') ? 'hide' : 'hold';
+    var idx;
+    if (String(im.sequenceMode || '') === 'fps') {
+      var fps = Math.max(0.1, Number(im.sequenceFps) || 30);
+      var played = p.age * fps;                 /* 已经播了多少帧 */
+      if (!loop && played >= total * playCount) {
+        return (endMode === 'hide') ? -1 : (total - 1);
+      }
+      idx = Math.floor(played) % total;
+    } else {
+      /* lifetime：把整个生命周期摊给「播放次数 × 全部帧数」 */
+      var life = Math.max(1e-6, Number(p.life) || 1);
+      var prog = (p.age / life) * playCount;
+      if (!loop && prog >= 1) {
+        return (endMode === 'hide') ? -1 : (total - 1);
+      }
+      idx = Math.floor(prog * total) % total;
+    }
+    /* 倒序循环（参考站2 的 loop-reverse）：循环开着时把索引反过来走 */
+    if (loop && String(im.sequenceLoopDir || '') === 'reverse') {
+      idx = total - 1 - idx;
+    }
+    /* 错帧：把每颗粒子的起始帧往后错开 */
+    var off = Number(p.seqOffset);
+    if (isFinite(off) && off) idx = ((idx + Math.floor(off)) % total + total) % total;
+
+    return (idx >= 0 && idx < total) ? idx : -1;
+  }
+
   function spriteFor(s, p, color) {
     /* 量化 + 有上限缓存：见 spriteCache 那段注释。颜色连续变化时
        这里每帧命中同一批量化色，不再无限新建 canvas。 */
@@ -17822,6 +17931,35 @@ window.addEventListener('unhandledrejection', function (event) {
       return glowSprite(color);
     }
     var img = s.appearance.images[p.img];
+
+    /* 序列帧贴图（2026-12-16）：按当前帧换成那一张图。
+       -1 = 这一帧不该显示（不循环 + 结束=隐藏）→ 返回 null，调用方 `if (!spr) continue`
+       会跳过这颗（和透明到 0 的效果一样）。
+       缓存的 key 要带上**帧序号** —— 只带 img.id 的话同一张贴图的不同帧会互相覆盖，
+       画面会永远停在第一次算出来的那一帧。 */
+    if (img.type === 'sequence') {
+      var si = imgSeqIndex(img, p);
+      if (si < 0) return null;
+      var fr = (img.sequenceData || [])[si];
+      if (!fr || !fr.url) return glowSprite(color);
+      var seqKey = img.id + '|S' + si + '|' + color;
+      if (!spriteCache[seqKey]) {
+        /* ⚠️ 必须先过 `prepareTexture` 再 tint（2026-12-16 踩的坑）：
+           `tint()` 里新建 canvas 用的是 `source.width` / `source.height` ——
+           而这里拿到的是**原始 Image 元素**，它的 `width`/`height` 属性是
+           **HTML 属性（常常是 0）**，真尺寸要读 `naturalWidth`/`naturalHeight`。
+           所以直接 `tint(image)` 会得到一个 0×0 的 canvas，画什么都是一片空：
+           画布上看着就是「粒子还在（白块），但序列帧不显示」。
+           `prepareTexture` 正是做这件事的（它读 naturalWidth/naturalHeight，
+           并且顺带把不透明背景抠成透明），单张图那条路也是先过它再 tint。 */
+        var rawSeq = frameImgFor(fr.url);
+        if (!rawSeq) return glowSprite(color);
+        var seqTex = prepareTexture(rawSeq);
+        if (!seqTex) return glowSprite(color);
+        spriteCacheSet(seqKey, tint(seqTex, color));
+      }
+      return spriteCache[seqKey];
+    }
     var key = img.id + '|' + color;
     if (!spriteCache[key]) {
       var tex = textureOf(img);
@@ -20320,6 +20458,19 @@ window.addEventListener('unhandledrejection', function (event) {
   function spriteSourceFor(s, p) {
     if (p.img < 0 || !s.appearance.images[p.img]) return defaultSpriteSource();
     var img = s.appearance.images[p.img];
+    /* 序列帧贴图（2026-12-16）：**这条是 WebGL 路径**，和 2D 的 `spriteFor` 两条路
+       各走各的 —— 只给 2D 加的话，画布默认走 WebGL，序列帧就完全不会动
+       （实测：`spriteFor` 一次都没被调用，日志全是 0，浪费了一轮排查）。
+       这里返回的就是**已解码的 Image 元素**：glLayer.quad → textureFor 会按它
+       自己缓存 GL 纹理（按对象身份缓存，所以每帧换一个 Image 就自动换一张纹理）。
+       -1（不循环 + 结束=隐藏）返回 null，调用方 `if (!imgSrc) continue` 跳过这颗。 */
+    if (img.type === 'sequence') {
+      var siG = imgSeqIndex(img, p);
+      if (siG < 0) return null;
+      var frG = (img.sequenceData || [])[siG];
+      if (!frG || !frG.url) return defaultSpriteSource();
+      return frameImgFor(frG.url) || defaultSpriteSource();
+    }
     var tex = textureOf(img);
     return tex || defaultSpriteSource();
   }
@@ -27159,6 +27310,29 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 贴图整体透明度（2026-12-14）：老工程没有这个字段 → 按 1（不透明）补 */
           colorAlpha: (im && im.colorAlpha != null && isFinite(Number(im.colorAlpha)))
             ? Math.max(0, Math.min(1, Number(im.colorAlpha))) : 1,
+          /* ==== 序列帧贴图字段（2026-12-16 按用户要求加）====
+             ⚠️ 这里是个**白名单**（逐字段重建对象，而不是 spread），所以每加一个字段
+                都必须在这里列上 —— 否则读工程时会被悄悄丢掉。
+             老工程没有这些字段 → 全部按默认值补（type = 'static'），行为和以前一致。
+             帧列表的 url 也不存（和单张贴图同一策略：工程只存名字级清单）。 */
+          type: (im && im.type === 'sequence') ? 'sequence' : 'static',
+          sequenceData: (im && Array.isArray(im.sequenceData))
+            ? im.sequenceData.map(function (f, fi) {
+                return {
+                  name: (f && f.name) || ('frame' + (fi + 1) + '.png'),
+                  url: '', w: (f && Number(f.w)) || 0, h: (f && Number(f.h)) || 0
+                };
+              }) : [],
+          sequenceMode: (im && im.sequenceMode === 'fps') ? 'fps' : 'lifetime',
+          sequenceFps: (im && im.sequenceFps != null && isFinite(Number(im.sequenceFps)))
+            ? Math.max(0.1, Number(im.sequenceFps)) : 30,
+          sequenceLoop: (im && im.sequenceLoop === false) ? false : true,
+          sequenceLoopDir: (im && im.sequenceLoopDir === 'reverse') ? 'reverse' : 'forward',
+          sequenceEnd: (im && im.sequenceEnd === 'hide') ? 'hide' : 'hold',
+          sequencePlayCount: (im && im.sequencePlayCount != null && isFinite(Number(im.sequencePlayCount)))
+            ? Math.max(0.1, Number(im.sequencePlayCount)) : 1,
+          sequenceOffsetEnable: !!(im && im.sequenceOffsetEnable),
+          sequenceOffsetMax: (im && Number(im.sequenceOffsetMax)) || 0,
           url: '',          /* 空 = 还没认领到像素，渲染时走默认白块 */
           img: null
         };
@@ -27406,6 +27580,145 @@ window.addEventListener('unhandledrejection', function (event) {
   /* Images                                                             */
   /* ------------------------------------------------------------------ */
 
+  /* ==================================================================
+     粒子贴图的「序列帧」参数块（2026-12-16 按用户要求加）
+     ==================================================================
+     只在 `im.type === 'sequence'` 时由 renderImages 调用。
+     每一行都是 `.pt-img-row pt-field` 的**五列网格**（标签 / 主控件 / 值框 34px /
+     单位·箭头 / 复位 18px）—— 和「混合模式 / 颜色 / 透明度 / 占比 / 轴心」同一套，
+     所以整张卡片的行天然对齐（用户第 3、4 条要求过这个）。
+     控件全部走**专用属性**（data-img-seq-*），不走 data-path：
+     这些值是「每张图自己的」，而通用写模型路径有几条（按 index 的路径也能写），
+     走专用属性才能把这些交互（改完要重建卡片 / 重算模拟）收到一处。 */
+  function fImageSeqBlock(im, i) {
+    var list = im.sequenceData || [];
+    var n = list.length;
+    var fps = Number(im.sequenceFps) || 30;
+    var pc = Number(im.sequencePlayCount) || 1;
+    var offMax = Number(im.sequenceOffsetMax) || n;
+    var isFps = String(im.sequenceMode || '') === 'fps';
+    var loopOn = im.sequenceLoop !== false;
+    var rows = '';
+    /* 帧列表：张数 + 导入 / 清除 */
+    rows += '<span class="pt-img-row pt-field">' +
+      '<span class="pt-img-cap">帧（' + n + '）</span>' +
+      '<button class="pt-img-seq-btn" type="button" data-img-seq-pick="' + i + '">选择</button>' +
+      '<button class="pt-img-seq-btn" type="button" data-img-seq-clear="' + i + '">清除</button>' +
+      '</span>';
+    /* 播放驱动：全程（铺满粒子一生）/ 帧率（固定帧率） */
+    rows += '<span class="pt-img-row pt-field">' +
+      '<span class="pt-img-cap">驱动</span>' +
+      '<span class="pt-img-boxgrp">' +
+        '<span class="pt-cycle-val pt-img-valbox" data-img-seq-mode-label="' + i + '">' +
+          (isFps ? '帧率' : '全程') + '</span>' +
+        '<button class="pt-cycle-arrow" type="button" data-img-seq-mode-toggle="' + i + '"' +
+          ' aria-label="序列帧播放驱动：全程铺满 / 固定帧率"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
+      '</span>' +
+      '</span>';
+    /* 帧率：只在「帧率」驱动下出现（「全程」模式下没有帧率这回事） */
+    if (isFps) {
+      rows += '<span class="pt-img-row pt-field">' +
+        '<span class="pt-img-cap">帧率</span>' +
+        '<input class="pt-num pt-img-seq-num" type="number" min="0.1" max="240" step="1"' +
+          ' data-img-seq-fps="' + i + '" value="' + fps + '" aria-label="序列帧帧率">' +
+        '<button class="pt-img-reset" type="button" data-img-seq-fps-reset="' + i + '"' +
+          ' aria-label="帧率重置为 30">↺</button>' +
+        '</span>';
+    }
+    /* 播放次数（参考站1 的 sequencePlayCount，**支持小数**：1.5 = 播一次半） */
+    rows += '<span class="pt-img-row pt-field">' +
+      '<span class="pt-img-cap">次数</span>' +
+      '<input class="pt-num pt-img-seq-num" type="number" min="0.1" max="20" step="0.1"' +
+        ' data-img-seq-playcount="' + i + '" value="' + pc + '" aria-label="序列帧播放次数">' +
+      '<button class="pt-img-reset" type="button" data-img-seq-playcount-reset="' + i + '"' +
+        ' aria-label="播放次数重置为 1">↺</button>' +
+      '</span>';
+    /* 循环 + 方向（参考站2 的 loop-reverse） */
+    rows += '<span class="pt-img-row pt-field">' +
+      '<span class="pt-img-cap">循环</span>' +
+      '<label class="pt-switch pt-img-seq-sw"><input type="checkbox" data-img-seq-loop="' + i + '"' +
+        (loopOn ? ' checked' : '') + ' aria-label="序列帧循环"><i></i></label>' +
+      (loopOn
+        ? '<span class="pt-img-boxgrp">' +
+            '<span class="pt-cycle-val pt-img-valbox" data-img-seq-dir-label="' + i + '">' +
+              ((String(im.sequenceLoopDir || '') === 'reverse') ? '倒序' : '正序') + '</span>' +
+            '<button class="pt-cycle-arrow" type="button" data-img-seq-dir-toggle="' + i + '"' +
+              ' aria-label="循环方向：正序 / 倒序"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
+          '</span>'
+        : '') +
+      '</span>';
+    /* 结束行为：只在**不循环**时出现（循环开着永远播不完） */
+    if (!loopOn) {
+      rows += '<span class="pt-img-row pt-field">' +
+        '<span class="pt-img-cap">结束</span>' +
+        '<span class="pt-img-boxgrp">' +
+          '<span class="pt-cycle-val pt-img-valbox" data-img-seq-end-label="' + i + '">' +
+            ((String(im.sequenceEnd || '') === 'hide') ? '消失' : '保持') + '</span>' +
+          '<button class="pt-cycle-arrow" type="button" data-img-seq-end-toggle="' + i + '"' +
+            ' aria-label="播完后：保持末帧 / 消失"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
+        '</span>' +
+        '</span>';
+    }
+    /* 错帧（参考站1 的 sequenceOffsetEnable + Max）：序列帧当粒子贴图的关键。
+       不开的话所有粒子同时出生就同时显示同一帧，看着像一个整体在闪。 */
+    rows += '<span class="pt-img-row pt-field">' +
+      '<span class="pt-img-cap">错帧</span>' +
+      '<label class="pt-switch pt-img-seq-sw"><input type="checkbox" data-img-seq-offset-enable="' + i + '"' +
+        (im.sequenceOffsetEnable ? ' checked' : '') + ' aria-label="序列帧错帧"><i></i></label>' +
+      (im.sequenceOffsetEnable
+        ? '<input class="pt-num pt-img-seq-num" type="number" min="1" max="999" step="1"' +
+            ' data-img-seq-offset-max="' + i + '" value="' + offMax + '" aria-label="错帧范围（帧）">'
+        : '') +
+      '</span>';
+    return rows;
+  }
+
+  /* 给「粒子贴图的序列帧」导入帧（2026-12-16 按用户要求加）。
+     和序列帧系统那套（addFramesImages）同一个路数：createObjectURL + Image 解码、
+     按文件名**数字排序**（frame2 排在 frame10 前面）、先按已知顺序占好槽位再填 ——
+     这样帧顺序始终跟文件名一致，不受解码快慢影响。
+     ⚠️ 解码好的 Image 顺手塞进 frameImgCache（spriteFor 的序列帧分支就是查它），
+        否则要等下一帧才显示。 */
+  function addSeqFramesToImage(imgIdx, files) {
+    var target = sys();
+    var im = target.appearance.images[imgIdx];
+    if (!im) return;
+    var picked = Array.prototype.slice.call(files || [])
+      .filter(function (f) { return /^image\//.test(f.type); });
+    if (!picked.length) return;
+    picked.sort(function (a, b) {
+      return String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' });
+    });
+    var pending = picked.length;
+    var slots = [];
+    picked.forEach(function (file, i) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      slots[i] = { name: file.name, url: url, w: 0, h: 0 };
+      img.onload = function () {
+        slots[i].w = img.width; slots[i].h = img.height;
+        frameImgCache[url] = img;            /* 立刻能画 */
+        doneOne();
+      };
+      img.onerror = function () { doneOne(); };
+      img.src = url;
+    });
+    function doneOne() {
+      if (--pending > 0) return;
+      /* 系统 / 贴图可能已经被删掉了，落不回原处就放弃 */
+      if (systems.indexOf(target) < 0) { status('序列帧已导入，但系统已被删除', 4000, true); return; }
+      var im2 = target.appearance.images[imgIdx];
+      if (!im2) { status('序列帧已导入，但那张贴图已被移除', 4000, true); return; }
+      var list = im2.sequenceData || (im2.sequenceData = []);
+      var added = 0;
+      slots.forEach(function (it) { if (it) { list.push(it); added++; } });
+      /* 错帧上限默认跟帧数走（参考站1 也是「上限默认 = 帧数」） */
+      if (!(Number(im2.sequenceOffsetMax) > 0)) im2.sequenceOffsetMax = list.length;
+      refreshSeqImage(imgIdx);
+      status('已加入 ' + added + ' 帧（共 ' + list.length + ' 帧）');
+    }
+  }
+
   function renderImages() {
     if (!dom.images) return;
     var imgs = sys().appearance.images;
@@ -27415,7 +27728,18 @@ window.addEventListener('unhandledrejection', function (event) {
     /* syncControls 每次改参数都会走到这里。内容没变就别重建 innerHTML ——
        重建会把每个 <img> 的 src 重新赋一遍，浏览器要重新解码 + 重绘缩略图，
        面板看着会闪一下，纯属白干。 */
-    var sig = imgs.map(function (im) { return im.id + '|' + im.name + '|' + im.url; }).join('\n');
+    /* 签名要包含**序列帧的状态**（2026-12-16）：不加的话，导入帧 / 切模式 /
+       开关循环都不会重建卡片 —— 界面看着「点了没反应」。
+       url 仍然只取主图的（帧的 url 变化由帧数 + 名字覆盖）。 */
+    var sig = imgs.map(function (im) {
+      return im.id + '|' + im.name + '|' + im.url +
+        '|T' + (im.type || 'static') +
+        '|N' + ((im.sequenceData || []).length) +
+        '|' + (im.sequenceMode || '') + '|' + (im.sequenceFps || '') +
+        '|' + (im.sequenceLoop === false ? 0 : 1) + '|' + (im.sequenceLoopDir || '') +
+        '|' + (im.sequenceEnd || '') + '|' + (im.sequencePlayCount || '') +
+        '|' + (im.sequenceOffsetEnable ? 1 : 0) + '|' + (im.sequenceOffsetMax || '');
+    }).join('\n');
     if (sig === imagesSig) return;
     imagesSig = sig;
     var multi = imgs.length > 1;
@@ -27487,6 +27811,23 @@ window.addEventListener('unhandledrejection', function (event) {
             '<button class="pt-img-x" type="button" data-img-remove="' + i + '"' +
               ' aria-label="移除这张贴图">✕</button>' +
           '</span>' +
+           /* ===== 序列帧贴图（2026-12-16 按用户要求加）=====
+              设计照**参考站1** 的正交拆分（播放驱动 / 循环 / 结束各管各的），
+              并吸收参考站2 的「倒序循环」。字段见 images[i] 的默认值定义。
+              「模式」那一行的切换按钮走**专用属性**（data-img-seq-toggle），
+              不用 data-path —— 切模式要重建整张卡片，而且 type 不是
+              onFieldInput 认识的那种模型字段，所以单独收口在
+              bindImageCardEvents 里。参数块抽成 fImageSeqBlock，避免这一行长得没法读。 */
+           '<span class="pt-img-row pt-field">' +
+             '<span class="pt-img-cap">模式</span>' +
+             '<span class="pt-img-boxgrp">' +
+               '<span class="pt-cycle-val pt-img-valbox" data-img-seq-label="' + i + '">' +
+                 ((im.type === 'sequence') ? '序列帧' : '单张') + '</span>' +
+               '<button class="pt-cycle-arrow" type="button" data-img-seq-toggle="' + i + '"' +
+                 ' aria-label="贴图模式：切换单张 / 序列帧"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
+             '</span>' +
+           '</span>' +
+           (im.type === 'sequence' ? fImageSeqBlock(im, i) : '') +
           /* 颜色一行：取色器 + ↺（重置为纯白） */
           '<span class="pt-img-row pt-field">' +
             '<span class="pt-img-cap">颜色</span>' +
@@ -28144,7 +28485,28 @@ window.addEventListener('unhandledrejection', function (event) {
             color: '#ffffff',
             colorAlpha: 1,
             url: url,
-            img: img
+            img: img,
+            /* ==== 序列帧贴图（2026-12-16 按用户要求加，照参考站1 的正交拆分设计）====
+               type：'static'（默认，单张）/ 'sequence'（序列帧）
+               其余字段只在 sequence 时有意义。默认值刻意和参考站1 对齐：
+                 sequenceMode   'lifetime'（铺满粒子一生）/ 'fps'（固定帧率）
+                 sequenceFps    30
+                 sequenceLoop   true
+                 sequenceLoopDir 'forward'（参考站2 的 loop-reverse = 'reverse'）
+                 sequenceEnd    'hold'（不循环时播完：保持末帧 / 'hide' 隐藏）
+                 sequencePlayCount 1（支持小数，1.5 = 播一次半）
+                 sequenceOffsetEnable false + sequenceOffsetMax = 帧数（错帧）
+                 sequenceData   []（帧列表 [{name,url,w,h}]） */
+            type: 'static',
+            sequenceData: [],
+            sequenceMode: 'lifetime',
+            sequenceFps: 30,
+            sequenceLoop: true,
+            sequenceLoopDir: 'forward',
+            sequenceEnd: 'hold',
+            sequencePlayCount: 1,
+            sequenceOffsetEnable: false,
+            sequenceOffsetMax: 0
           });
           batch.set(slots[slots.length-1],order);
           const sorted=slots.filter(im=>batch.has(im)).sort((a,b)=>batch.get(a)-batch.get(b));
@@ -28191,7 +28553,168 @@ window.addEventListener('unhandledrejection', function (event) {
     }
   }
 
+  /* ==================================================================
+     序列帧贴图的点击处理（2026-12-16 按用户要求加）
+     ==================================================================
+     返回 true = 已处理（调用方直接 return，不再走「透明度 / 占比 / 轴心…」那几条）。
+     没命中就返回 false / undefined，让原来的分支照旧跑。 */
+  function onSeqImageClick(event) {
+    var t = event.target;
+    if (!t || !t.closest) return false;
+    var imgs = sys().appearance.images;
+
+    /* 切「单张 / 序列帧」（模式行的 ▾） */
+    var tg = t.closest('[data-img-seq-toggle]');
+    if (tg) {
+      var ti = parseInt(tg.getAttribute('data-img-seq-toggle'), 10);
+      var tim = imgs && imgs[ti];
+      if (tim) {
+        tim.type = (tim.type === 'sequence') ? 'static' : 'sequence';
+        /* 第一次切成序列帧时，把当前单张图**当成第一帧**塞进帧列表 ——
+           用户选的那张图通常就是想用它当序列帧的第 1 帧；空列表看着像没反应。 */
+        if (tim.type === 'sequence' && !(tim.sequenceData || []).length && tim.url) {
+          tim.sequenceData = [{ name: tim.name || 'frame1.png', url: tim.url, w: 0, h: 0 }];
+        }
+        refreshSeqImage(ti);
+        status(tim.type === 'sequence' ? '贴图已切到序列帧模式' : '贴图已切回单张模式', 2000);
+      }
+      return true;
+    }
+
+    /* 导入帧（多选） */
+    var pk = t.closest('[data-img-seq-pick]');
+    if (pk) {
+      var pi2 = parseInt(pk.getAttribute('data-img-seq-pick'), 10);
+      if (dom.seqFrameInput) {
+        dom.seqFrameInput.setAttribute('data-seq-frame-target', String(pi2));
+        dom.seqFrameInput.click();
+      }
+      return true;
+    }
+
+    /* 清除帧 */
+    var cl = t.closest('[data-img-seq-clear]');
+    if (cl) {
+      var ci = parseInt(cl.getAttribute('data-img-seq-clear'), 10);
+      var cim = imgs && imgs[ci];
+      if (cim && (cim.sequenceData || []).length) {
+        cim.sequenceData = [];
+        refreshSeqImage(ci);
+        status('已清除序列帧图片', 2000);
+      }
+      return true;
+    }
+
+    /* 播放驱动：全程（lifetime）/ 帧率（fps） */
+    var md = t.closest('[data-img-seq-mode-toggle]');
+    if (md) {
+      var mi = parseInt(md.getAttribute('data-img-seq-mode-toggle'), 10);
+      var mim = imgs && imgs[mi];
+      if (mim) {
+        mim.sequenceMode = (String(mim.sequenceMode || '') === 'fps') ? 'lifetime' : 'fps';
+        refreshSeqImage(mi);
+      }
+      return true;
+    }
+
+    /* 帧率重置 */
+    var fr = t.closest('[data-img-seq-fps-reset]');
+    if (fr) {
+      var fi2 = parseInt(fr.getAttribute('data-img-seq-fps-reset'), 10);
+      var fim2 = imgs && imgs[fi2];
+      if (fim2) { fim2.sequenceFps = 30; refreshSeqImage(fi2); }
+      return true;
+    }
+
+    /* 次数重置 */
+    var pr2 = t.closest('[data-img-seq-playcount-reset]');
+    if (pr2) {
+      var pci = parseInt(pr2.getAttribute('data-img-seq-playcount-reset'), 10);
+      var pcim = imgs && imgs[pci];
+      if (pcim) { pcim.sequencePlayCount = 1; refreshSeqImage(pci); }
+      return true;
+    }
+
+    /* 循环方向：正序 / 倒序（参考站2 的 loop-reverse） */
+    var dr = t.closest('[data-img-seq-dir-toggle]');
+    if (dr) {
+      var di = parseInt(dr.getAttribute('data-img-seq-dir-toggle'), 10);
+      var dim = imgs && imgs[di];
+      if (dim) {
+        dim.sequenceLoopDir = (String(dim.sequenceLoopDir || '') === 'reverse') ? 'forward' : 'reverse';
+        refreshSeqImage(di);
+      }
+      return true;
+    }
+
+    /* 结束行为：保持 / 消失 */
+    var en = t.closest('[data-img-seq-end-toggle]');
+    if (en) {
+      var ei = parseInt(en.getAttribute('data-img-seq-end-toggle'), 10);
+      var eim = imgs && imgs[ei];
+      if (eim) {
+        eim.sequenceEnd = (String(eim.sequenceEnd || '') === 'hide') ? 'hold' : 'hide';
+        refreshSeqImage(ei);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /* 序列帧的数字框 / 开关（2026-12-16）：由 dom.images 的 change 委托分流过来。
+     返回 true = 已处理（调用方直接 return，不再走别的分支）。 */
+  function onSeqImageFieldChange(el) {
+    var imgs = sys().appearance.images;
+    function num(attr) {
+      var m = el.getAttribute(attr);
+      if (m == null) return null;
+      var i = parseInt(m, 10);
+      return (imgs && imgs[i]) ? { i: i, im: imgs[i] } : null;
+    }
+    var hit = null, apply = null;
+    if ((hit = num('data-img-seq-fps'))) {
+      var v = Number(el.value);
+      if (isFinite(v) && v > 0) apply = function () { hit.im.sequenceFps = v; };
+    } else if ((hit = num('data-img-seq-playcount'))) {
+      var v2 = Number(el.value);
+      if (isFinite(v2) && v2 > 0) apply = function () { hit.im.sequencePlayCount = v2; };
+    } else if ((hit = num('data-img-seq-offset-max'))) {
+      var v3 = Number(el.value);
+      if (isFinite(v3) && v3 > 0) apply = function () { hit.im.sequenceOffsetMax = v3; };
+    } else if ((hit = num('data-img-seq-loop'))) {
+      var on = !!el.checked;
+      apply = function () { hit.im.sequenceLoop = on; };
+    } else if ((hit = num('data-img-seq-offset-enable'))) {
+      var on2 = !!el.checked;
+      apply = function () { hit.im.sequenceOffsetEnable = on2; };
+    }
+    if (!apply) return false;
+    apply();
+    refreshSeqImage(hit.i);
+    return true;
+  }
+  /* 序列帧参数改完之后统一收口：清缓存 → 重算 → 重画 → 重建卡片 → 记历史。
+     ⚠️ 必须清 spriteCache 的**序列帧那一份**：缓存键带帧序号，但参数变了
+        （比如换了帧列表 / 换了驱动）之后旧键还在，画面会停在旧的一帧。 */
+  function refreshSeqImage(idx) {
+    spriteCacheReset();
+    /* 导出侧缓存的「首帧像素」（textureOf 里的 preparedFirst）也要失效 ——
+       换了帧列表之后首帧可能已经不是原来那张，不失效会导出旧的图。 */
+    var ims = sys().appearance && sys().appearance.images;
+    if (ims && ims[idx]) { try { delete ims[idx].preparedFirst; } catch (e) { ims[idx].preparedFirst = null; } }
+    renderImages();
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
   function onImagesClick(event) {
+    /* ===== 序列帧贴图的点击（2026-12-16 按用户要求加）=====
+       全部走**专用属性**（data-img-seq-*），放在最前面：它们和下面那些
+       （透明度 / 占比 / 轴心 / 颜色 / 移除）没有交集，先判就不会漏。
+       改完统一走 refreshSeqImage()：重算模拟 + 重画 + 重建卡片 + 记历史。 */
+    var seqHit = onSeqImageClick(event);
+    if (seqHit) return;
     /* 透明度重置（2026-12-14 按用户要求）：把这张贴图的透明度回 100%（不透明）。 */
     var ar = event.target.closest('[data-img-alpha-reset]');
     if (ar && !ar.disabled) {
@@ -32377,7 +32900,13 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!el || !el.matches) return;
       if (el.matches('[data-img-alpha-range],[data-img-alpha-num]')) {
         onImagesAlphaChange(event);
+        return;
       }
+      /* 序列帧的数字框 / 开关（2026-12-16）：帧率、播放次数、错帧范围、
+         循环开关、错帧开关。改完统一走 refreshSeqImage。
+         ⚠️ 用 change 而不是 input：这几个值改一次要重算整条时间轴 + 重建卡片，
+            逐字符触发会卡（和「占比」同一个理由）。 */
+      if (onSeqImageFieldChange(el)) { /* 已处理 */ }
     });
     /* 滚轮不要改数值（2026-12-04）：贴图卡片在右栏里、用户经常是滚面板，
        鼠标划过一个 number 输入框就会把占比改掉，而且改的是「重算整条时间轴」
@@ -33338,6 +33867,14 @@ window.addEventListener('unhandledrejection', function (event) {
         dom.framesInput.value = '';
       });
     }
+    /* 粒子贴图的序列帧导入（2026-12-16）：data-seq-frame-target 记着第几张图 */
+    if (dom.seqFrameInput) {
+      dom.seqFrameInput.addEventListener('change', function () {
+        var ti = parseInt(dom.seqFrameInput.getAttribute('data-seq-frame-target') || '-1', 10);
+        if (dom.seqFrameInput.files && dom.seqFrameInput.files.length) addSeqFramesToImage(ti, dom.seqFrameInput.files);
+        dom.seqFrameInput.value = '';
+      });
+    }
     dom.imgInput.addEventListener('change', function () {
       if (dom.imgInput.files && dom.imgInput.files.length) addImages(dom.imgInput.files);
       dom.imgInput.value = '';
@@ -33428,6 +33965,7 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.del = $('pt-del');
     dom.imgInput = $('pt-img-input');
     dom.framesInput = $('pt-frames-input');
+    dom.seqFrameInput = $('pt-seq-frame-input');
     dom.bgPick = $('pt-bg-pick');
     dom.bgToggle = $('pt-bg-toggle');
     dom.bgClear = $('pt-bg-clear');
