@@ -3144,6 +3144,24 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   position: relative; width: 26px; height: 26px;
   cursor: help;
 }
+/* 帧数（2026-12-16 按用户要求：删掉「帧（16）」那一行，改成在**缩略图上方**
+   直接显示一个数字，图 2 红框那个位置）。
+   ⚠️ 它是缩略图的**兄弟**、不是缩略图的内容 —— 一开始我塞进 `.pt-img-thumb` 里、
+     用 flex 竖排，结果 26px 的缩略图被上面那行字挤到只剩 13px 高（缩略图缩了一半）。
+   这里用 `align-self: start` 把它顶到卡片左边那一列的**顶部**：
+   缩略图自己是 `align-items: center` 居中的，两者同处一格但一上一下，互不遮挡。 */
+.pt-img-frames {
+  /* ⚠️ `grid-row: 1` 必须写死：缩略图和控件块都是**显式定位**（`grid-row: 1`），
+     CSS Grid 会先安置它们、再自动排剩下的 —— 只写 `grid-column: 1` 的话，
+     (1,1) 已被缩略图占了，这块数字就被挤到**第二行**（实测跑到了缩略图下面）。
+     写死行号之后它和缩略图同处一格：数字 `align-self: start` 顶到卡片最上面，
+     缩略图是 `align-items: center` 居中的，一上一下互不遮挡。 */
+  grid-column: 1; grid-row: 1; align-self: start; justify-self: center;
+  height: 12px; line-height: 12px; font-size: 10px;
+  color: color-mix(in srgb, #9aa0ae calc(var(--ui-accent-inv) * 100%), #000);
+  text-align: center; font-family: var(--mono, monospace);
+  pointer-events: none;
+}
 .pt-img-thumb img {
   width: 100%; height: 100%; object-fit: contain;
   background: #000; border-radius: 4px; display: block;
@@ -3162,7 +3180,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
    这样「每行末尾一颗按钮」在整张卡片里排成一竖列，卡片右侧也不再空出 16px。 */
 .pt-img-x {
   grid-column: 5; justify-self: end;
-  width: 18px; height: 18px; padding: 0;
+  width: 18px; height: 25px; padding: 0;
   border: 1px solid color-mix(in srgb, rgba(242, 139, 130, .45) calc(var(--ui-accent-inv) * 100%), rgba(0, 0, 0, .45));
   border-radius: 4px; background: transparent;
   color: #f28b82; font-size: 11px; line-height: 1; cursor: pointer;
@@ -3192,7 +3210,14 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
      实测列宽落到 22px —— 而「混合模式」需要 38px，于是被截断成「混...」。
      固定 44px 之后：44 + 1fr + 34 + 18 + 18 + 间距 12 = 126 + 1fr，
      侧栏 224px 时滑杆那一列还有 98px，够用。 */
-  grid-template-columns: 44px 14px minmax(0, 1fr) 54px 18px;
+  /* ⚠️ 列宽 2026-12-16 按用户要求调整：
+       第 1 列 44 → **58px**：让「起始序列帧」五个字完整显示（44px 时被截成
+         「起始序...」，用户报「文字没有显示全」）。
+       第 4 列 54 → **78px**：和主面板「粒子数量」的框**一样大**（78×25，
+         用户报「把输入框改成跟粒子数量的框一样大一样的位置」）。
+       代价：第 3 列（滑杆）从 82px 缩到 46px。这一列只有「占比 / 轴心」两行的
+         滑杆在用，而它们是**开关打开才出现**的可选项，所以可以接受。 */
+  grid-template-columns: 58px 12px minmax(0, 1fr) 78px 18px;
   column-gap: 3px; align-items: center;
   white-space: nowrap; min-width: 0;
 }
@@ -3201,6 +3226,17 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 .pt-img-side .pt-img-row.pt-field {
   padding: 0; border: 0; background: none;
 }
+/* **所有行统一 25px 高**（2026-12-16 按用户要求「文字上下间的空隙比较大」）：
+   以前各行高矮不一 —— 数值行 18px、循环行 25px（开关自带上下 3px 外边距）、
+   纯提示行只有 12px —— 于是相邻文字的基线间距一会儿 20px、一会儿 27px，
+   看着就是「空隙忽大忽小」。统一成 25px（和主面板「粒子数量」那行同高）
+   之后，行距处处一致。`min-height` 而不是 `height`：万一某行内容更高，
+   宁可撑开也不要压扁。 */
+.pt-img-side .pt-img-row { min-height: 25px; }
+/* 开关在卡片里**不要再加那 3px 上下外边距** —— 那条规则是给主面板的
+   独立行用的（那里几颗胶囊开关会贴在一起）；卡片行已经由上面的
+   min-height 定高，再加外边距就把行撑到 31px、正是「空隙大」的来源。 */
+.pt-img-side .pt-img-row > .pt-switch { margin: 0; }
 /* 标签统一占第 1 列 */
 .pt-img-side .pt-img-row > .pt-img-cap {
   grid-column: 1; overflow: hidden; text-overflow: ellipsis;
@@ -3210,25 +3246,29 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 .pt-img-side .pt-img-row > .pt-img-axis { grid-column: 2; justify-self: start; }
 /* 主控件（滑杆）占第 3 列 */
 .pt-img-side .pt-img-row > .pt-range { grid-column: 3; }
-/* **所有「框」都占第 4 列**（54px）—— 用户要的「大小位置对齐」的核心：
-   占比 / 轴心 / 透明度的数字框、颜色的取色器、混合模式的（值格 + ▾）组，全在这一列。
-   54 = 34（值格 / 数字框实际可见宽度）+ 2 + 18（▾），所以值格和数字框仍然一样宽。 */
+/* **所有「框」都占第 4 列**（78px，2026-12-16 加宽到和「粒子数量」的框同宽）：
+   占比 / 轴心 / 次数 / 透明度的数字框、颜色的取色器、混合模式 / 结束 /
+   起始序列帧的值格，全在这一列 —— 用户要的「大小位置对齐」的核心。 */
 .pt-img-side .pt-img-row > .pt-num,
 .pt-img-side .pt-img-row > .pt-color,
-.pt-img-side .pt-img-row > .pt-img-boxgrp { grid-column: 4; width: 100%; }
+.pt-img-side .pt-img-row > .pt-cycle-val { grid-column: 4; width: 100%; }
+/* 行尾那颗 ▾ 占**第 5 列**（2026-12-16 按用户要求「把切换按钮放到输入框后」）：
+   以前 ▾ 是塞在值格那一列里的（`.pt-img-boxgrp` 组内 flex），
+   值格因此只剩 34px；现在值格吃满第 4 列 78px、▾ 单独一格 18px，
+   和「每行末尾一颗按钮」（↺ / ✕）落在同一竖列。 */
+.pt-img-side .pt-img-row > .pt-cycle-arrow {
+  grid-column: 5; justify-self: end; width: 18px; height: 25px;
+}
 /* 复位 ↺ / 移除 ✕ 占第 5 列（最右）—— 紧跟输入框，中间不再夹着 `%` 那类徽标 */
 .pt-img-side .pt-img-row > .pt-img-reset,
 .pt-img-side .pt-img-row > .pt-img-x { grid-column: 5; justify-self: end; }
-/* 混合模式那一行：值格和 ▾ 用一组包起来，整组占第 4 列，
-   组内 flex —— 值格吃掉剩余宽度（= 54 - 2 - 18 = 34px，和数字框同宽），▾ 固定 18px。 */
-.pt-img-side .pt-img-row > .pt-img-boxgrp { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.pt-img-side .pt-img-boxgrp > .pt-cycle-val { flex: 1 1 auto; min-width: 0; width: auto; }
-.pt-img-side .pt-img-boxgrp > .pt-cycle-arrow { flex: 0 0 18px; }
+
 /* 这一行里的值框：高度统一 18px，宽度由第 3 列（34px）给出。
    ⚠️ `.pt-cycle-val` 自己带 `width:100%`、`.pt-color` 有旧规则 26px ——
       都要被上面的列宽/100% 盖住，否则「大小位置对齐」做不到。 */
 .pt-img-side .pt-img-row .pt-cycle-val {
-  height: 18px; line-height: 16px; padding: 0 2px; font-size: 9.5px;
+  /* 高 18 → 25、字号 9.5 → 11（2026-12-16：和「粒子数量」的框同大） */
+  height: 25px; line-height: 23px; padding: 0 4px; font-size: 11px;
   border-radius: 4px; min-width: 0; text-align: center;
   background: #14171d; border: 1px solid var(--line-soft); color: var(--text);
   cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -3246,12 +3286,12 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 }
 .pt-img-side .pt-img-row .pt-cycle-arrow:hover { background: #1b2029; }
 .pt-img-side .pt-img-row .pt-color {
-  height: 18px; padding: 0; min-width: 0;
+  height: 25px; padding: 0; min-width: 0;
   border: 1px solid var(--line-soft); border-radius: 4px; background: #14171d;
 }
 /* 颜色行的 ↺ 和透明度框（2026-12-14） */
 .pt-img-side .pt-img-row .pt-img-reset {
-  width: 18px; height: 18px;
+  width: 18px; height: 25px;
   border: 1px solid var(--line-soft); border-radius: 4px;
   background: #14171d; color: var(--muted); cursor: pointer;
   font-size: 11px; line-height: 1; padding: 0;
@@ -3259,7 +3299,8 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 .pt-img-side .pt-img-row .pt-img-reset:hover { background: #1b2029; color: var(--text); }
 .pt-img-side .pt-img-row .pt-img-unit { color: var(--muted); font-size: 9.5px; text-align: center; }
 .pt-img-side .pt-num {
-  height: 18px; padding: 0 2px; font-size: 9.5px; text-align: right;
+  /* 高 18 → 25、字号 9.5 → 11（2026-12-16：和「粒子数量」的框同大：78×25 / 11px） */
+  height: 25px; padding: 0 4px; font-size: 11px; text-align: right;
   border-radius: 4px; flex: none;
 }
 .pt-img-side .pt-img-pct-num { width: 34px; }
@@ -27626,16 +27667,9 @@ window.addEventListener('unhandledrejection', function (event) {
                         范围取满帧数）。所以那个「范围 1~999」的不再需要，删掉了。 */
     var startMode = (String(im.sequenceStart || '') === 'random') ? 'random' : 'first';
     var rows = '';
-    /* 帧数（2026-12-16 按用户要求删掉「选择」按钮）：这行现在只显示**帧数**，
-       是个纯提示。帧从哪来 —— 用「＋ 添加粒子贴图（可多选）」加图，
-       再在标题行开关「序列」，就会把那些图合成 / 再合成一个序列。 */
-    rows += '<span class="pt-img-row pt-field">' +
-      '<span class="pt-img-cap">帧（' + n + '）</span>' +
-      '</span>';
-    /* 「帧率」这一行 2026-12-16 按用户要求**删掉**（连同标题行那颗「帧率」开关）：
-       帧率固定 **30**（和工具的时间轴帧率一致），不再可调 ——
-       目标帧率 = 时间轴帧率时，序列帧播起来就是「一帧对一帧」。
-       `sequenceFps` 字段仍留在模型里（默认 30），老工程里存过别的值也照旧生效。 */
+    /* 「帧（N）」那一行 2026-12-16 按用户要求**删掉**：帧数改成在缩略图上方
+       直接显示一个数字（见 renderImages 里的 `.pt-img-frames`），
+       不再白占一整行、也不再让行距看着不齐。 */
     /* 播放次数（参考站1 的 sequencePlayCount，**支持小数**：1.5 = 播一次半） */
     rows += '<span class="pt-img-row pt-field">' +
       '<span class="pt-img-cap">次数</span>' +
@@ -27651,29 +27685,25 @@ window.addEventListener('unhandledrejection', function (event) {
       '<label class="pt-switch pt-img-seq-sw"><input type="checkbox" data-img-seq-loop="' + i + '"' +
         (loopOn ? ' checked' : '') + ' aria-label="序列帧循环"><i></i></label>' +
       '</span>';
-    /* 结束行为：只在**不循环**时出现（循环开着永远播不完） */
+    /* 结束行为：只在**不循环**时出现（循环开着永远播不完）。
+       值格第 4 列、▾ 第 5 列 —— 和「混合模式 / 起始序列帧」同一套（见它们的注释）。 */
     if (!loopOn) {
       rows += '<span class="pt-img-row pt-field">' +
         '<span class="pt-img-cap">结束</span>' +
-        '<span class="pt-img-boxgrp">' +
-          '<span class="pt-cycle-val pt-img-valbox" data-img-seq-end-label="' + i + '">' +
-            ((String(im.sequenceEnd || '') === 'hide') ? '消失' : '保持') + '</span>' +
-          '<button class="pt-cycle-arrow" type="button" data-img-seq-end-toggle="' + i + '"' +
-            ' aria-label="播完后：保持末帧 / 消失"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
-        '</span>' +
+        '<span class="pt-cycle-val" data-img-seq-end-label="' + i + '">' +
+          ((String(im.sequenceEnd || '') === 'hide') ? '消失' : '保持') + '</span>' +
+        '<button class="pt-cycle-arrow" type="button" data-img-seq-end-toggle="' + i + '"' +
+          ' aria-label="播完后：保持末帧 / 消失"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
         '</span>';
     }
     /* 「起始序列帧」（2026-12-16 按用户要求把「错帧」改成这个，照参考站2）。
-       一个二态值格：首帧 / 随机。走专用属性 `data-img-seq-start` +
-       箭头 `[data-img-seq-start-toggle]`（和「混合模式」那颗同一个写法）。 */
+       值格占第 4 列、▾ 占第 5 列（2026-12-16 按用户要求「把切换按钮放到输入框后」）。 */
     rows += '<span class="pt-img-row pt-field">' +
       '<span class="pt-img-cap">起始序列帧</span>' +
-      '<span class="pt-img-boxgrp">' +
-        '<span class="pt-cycle-val pt-img-valbox" data-img-seq-start-label="' + i + '">' +
-          (startMode === 'random' ? '随机' : '首帧') + '</span>' +
-        '<button class="pt-cycle-arrow" type="button" data-img-seq-start-toggle="' + i + '"' +
-          ' aria-label="起始序列帧：首帧 / 随机"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
-      '</span>' +
+      '<span class="pt-cycle-val" data-img-seq-start-label="' + i + '">' +
+        (startMode === 'random' ? '随机' : '首帧') + '</span>' +
+      '<button class="pt-cycle-arrow" type="button" data-img-seq-start-toggle="' + i + '"' +
+        ' aria-label="起始序列帧：首帧 / 随机"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
       '</span>';
     return rows;
   }
@@ -27728,6 +27758,13 @@ window.addEventListener('unhandledrejection', function (event) {
          · 占比 / 轴心 X / 轴心 Y 都**加一条滑块**，同时保留数字框手动输入 ——
            滑块用来快速找手感，数字框用来填精确值 */
       html += '<div class="pt-img" data-img="' + i + '">' +
+        /* 序列帧的**帧数**（2026-12-16 按用户要求：删掉「帧（16）」那一行，
+           改成在缩略图**上方**直接显示数字 16，图 2 红框那个位置）。
+           只在序列帧贴图上出现数字；单张贴图时这个 span 是空的（不显示东西），
+           但位置留着，所以两种卡片的缩略图位置一致、不会参差。 */
+        '<span class="pt-img-frames" aria-label="序列帧帧数">' +
+          (im.type === 'sequence' ? String((im.sequenceData || []).length) : '') +
+        '</span>' +
         '<span class="pt-img-thumb">' +
           '<img src="' + im.url + '" alt="">' +
           '<i class="pt-img-pivot-dot" data-pivot-dot="' + i + '"' +
@@ -27754,21 +27791,23 @@ window.addEventListener('unhandledrejection', function (event) {
                 我第一版写成了 `pt-mode-arrow` —— 那是**三角内部 span** 的样式类
                 （`width:0;height:0` + **`pointer-events:none`**），
                 按钮会变成一个点不到也看不见的 0×0 三角。 */
+          /* 移除按钮的**新位置**（2026-12-16 按用户要求「把 ✕ 放到混合模式的切换键上面」）：
+             单独占卡片**最上面一行**、贴右对齐 —— 正好在「混合模式」那颗 ▾ 的正上方。
+             这一行只有 ✕，没有标签。 */
           '<span class="pt-img-row pt-field">' +
-            '<span class="pt-img-cap">混合模式</span>' +
-            /* 值格 + ▾ 包成一组：整组占「框」那一列（54px），
-               组内 flex 让值格正好 34px、和数字框同宽（见 CSS 的 .pt-img-boxgrp）。 */
-            '<span class="pt-img-boxgrp">' +
-              '<span class="pt-cycle-val pt-img-valbox" data-cycle-val="appearance.images.' + i + '.blend"' +
-                ' data-cycle-opts="normal:正常,add:相加">' +
-                ((im.blend === 'add') ? '相加' : '正常') + '</span>' +
-              '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="appearance.images.' + i + '.blend"' +
-                ' aria-label="贴图混合模式：切换到下一个"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
-            '</span>' +
-            /* 移除这张贴图的 ✕（2026-12-14 从卡片右上角搬到这里）：
-               占第 5 列，和其余各行的 ↺ 排在同一竖列上。 */
             '<button class="pt-img-x" type="button" data-img-remove="' + i + '"' +
               ' aria-label="移除这张贴图">✕</button>' +
+          '</span>' +
+          /* 混合模式：值格占第 4 列（78px，和「粒子数量」的框同宽）、▾ 占第 5 列
+             （2026-12-16 按用户要求「把切换按钮放到输入框后」；以前 ▾ 是塞在
+             值格那一列里、值格只剩 34px）。 */
+          '<span class="pt-img-row pt-field">' +
+            '<span class="pt-img-cap">混合模式</span>' +
+            '<span class="pt-cycle-val" data-cycle-val="appearance.images.' + i + '.blend"' +
+              ' data-cycle-opts="normal:正常,add:相加">' +
+              ((im.blend === 'add') ? '相加' : '正常') + '</span>' +
+            '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="appearance.images.' + i + '.blend"' +
+              ' aria-label="贴图混合模式：切换到下一个"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
           '</span>' +
            /* ===== 序列帧贴图（2026-12-16 按用户要求加）=====
           /* 「模式（单张 / 序列帧）」那一行 2026-12-16 按用户要求**搬到标题行**了
@@ -27778,7 +27817,7 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 颜色一行：取色器 + ↺（重置为纯白） */
           '<span class="pt-img-row pt-field">' +
             '<span class="pt-img-cap">颜色</span>' +
-            '<input class="pt-color pt-img-valbox" type="color" data-path="appearance.images.' + i + '.color"' +
+            '<input class="pt-color" type="color" data-path="appearance.images.' + i + '.color"' +
               ' value="' + escapeHtml(/^#[0-9a-fA-F]{6}$/.test(String(im.color || '')) ? im.color : '#ffffff') + '"' +
               ' aria-label="贴图颜色">' +
             '<button class="pt-img-reset" type="button" data-img-color-reset="' + i + '"' +
@@ -33870,20 +33909,14 @@ window.addEventListener('unhandledrejection', function (event) {
         onModeToggle(toggle);
         return;
       }
-      /* 值那一格不再响应点击（2026-12-07 按用户要求，见 fCycle 的注释）：
-         它现在是 <span>，点了什么都不做 —— 切换只走行尾那颗 ▾。
-         以前这一支是「点值格 = 切下一个」，容易误触（想选文字就切了值）。 */
+      /* 值那一格不响应点击（只显示、不可点）。
+         ⚠️ 2026-12-14 曾对**贴图卡片**开过一个例外（`appearance.images.*` 的值格可点，
+           理由是「那一格窄、用户第一反应是点文字」）——
+            2026-12-16 用户明确要求**去掉这个功能**（「混合模式现在点击图中红框文字就能
+            切换，把这功能去掉」），所以例外已删除：现在所有值格都只显示，
+            切换一律走行尾那颗 ▾。 */
       var cycle = event.target.closest('[data-cycle-val]');
       if (cycle) {
-        /* ⚠️ 2026-12-14 局部例外：贴图卡片里的「混合」值格**可以点**。
-           用户 2026-12-07 要求过「值格纯显示、只走行尾 ▾」（怕误触），
-           那条规则在右栏的独立行里是对的；但贴图卡片里这一格只有 29px 宽、
-           旁边的 ▾ 又小，用户第一反应就是点文字（实测「贴图混合模式没法修改」
-           就是点了值格没反应）。所以只对 `appearance.images.*` 这一组放开，
-           其它行保持原样。 */
-        if (/^appearance\.images\./.test(cycle.getAttribute('data-cycle-val') || '')) {
-          onCycleToggle(cycle);
-        }
         return;
       }
       /* 轨道选择行的行尾 ▾（2026-12-08 按用户要求新增）：
