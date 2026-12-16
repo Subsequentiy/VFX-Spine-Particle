@@ -3411,7 +3411,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v3.1</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v3.2</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3539,7 +3539,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v3.1</span>
+          <span class="version">v3.2</span>
         </div>
       </div>
     </aside>
@@ -14497,9 +14497,11 @@ window.addEventListener('unhandledrejection', function (event) {
       scaleX: 1,
       scaleY: 1,
       /* 「缩放 XY 联动锁」（2026-12-16 按用户要求）：true = 锁上，改 X 或 Y 时
-         另一个也跟着变（等比缩放）；false = 各管各的（默认，和以前完全一致）。
-         老工程没有这个字段 → 兜底 false，行为和以前逐字节相同。 */
-      scaleLocked: false,
+         另一个也跟着变（等比缩放）；false = 各管各的。
+         默认 **true（锁上）**（2026-12-16 二次按用户要求改）—— 等比缩放是绝大多数
+         情况下的意图，默认锁上省得每次都去点一下。
+         老工程没有这个字段 → 落到这里也就是 true（等于「默认锁上」）。 */
+      scaleLocked: true,
       /* 「粒子大小是否跟随缩放」（2026-12-14 按用户要求加）：
          true（默认）= 粒子位置和大小都跟着系统缩放一起放大 / 缩小；
          false = **只缩放位置**（粒子分布范围跟着变），粒子自身大小不变。
@@ -33827,7 +33829,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '3.1',
+    version: '3.2',
     enter: enter,
     leave: leave,
     getState: function () {
