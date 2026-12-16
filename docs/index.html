@@ -31731,12 +31731,26 @@ window.addEventListener('unhandledrejection', function (event) {
               fiS++;
               tS += frameDur;
             }
-            /* 这一段的收尾：段末还没摘就摘掉（和下面那条 closed 逻辑同一个目的） */
-            if (sg.closed && !(nextSg && nextSg.from <= sg.to + 1e-6)) {
+            /* 这一段的收尾：**一定要在段末把附件摘掉**（2026-12-16 按用户要求
+               「最后消失的时候没有帧」—— 末帧 `_15` 从 0.9333 一直挂到动画结束 1.0，
+               中间没有任何「消失」的关键帧，粒子看着就是「一直亮到结束」）。
+               ⚠️ 原来这里只在 `sg.closed`（粒子已死）时才摘 —— 可这份工程里
+                  粒子的死亡时刻正好落在动画末尾，**没有收尾关键帧**（实测导出的
+                  最后一个关键帧就是 0.9333 的 `_15`，之后一直到 1.0 什么都没有）。
+                  现在改为**无条件**在段末补一个空附件（`name: null` = 隐藏），
+                  这样粒子的消失就有明确的帧了。
+               ⚠️ 去重：如果段末时刻正好等于最后一个关键帧的时刻（量化撞格），
+                  不能重复 push（Spine 对同一时刻的多个关键帧取哪一个是没保证的）。 */
+            {
+              /* 只在**这一段就是最后一截**时收尾：后面还有一段接着播（首尾接缝 /
+                 复用骨骼绕回）时不能摘 —— 否则下一段的第一个关键帧会因为
+                 「同一时刻已有 key」被去重掉，接缝处直接闪一下空白。 */
+              var isLastSegS = !(nextSg && nextSg.from <= sg.to + 1e-6);
               var tEndS = snapT(sg.to);
               var tailS = attach[attach.length - 1];
-              if ((!tailS || tailS.name != null) && tEndS > lastSnap + 1e-9) {
+              if (isLastSegS && (!tailS || tailS.name != null) && tEndS > lastSnap + 1e-9) {
                 attach.push({ time: spineTime(tEndS), name: null });
+                lastSnap = tEndS;
               }
             }
             continue;
