@@ -2998,9 +2998,9 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   max-height: calc(100% - 18px); overflow: hidden;
 }
 .pt-perf-row { display: flex; justify-content: space-between; gap: 18px; }
-/* 数值比标签**再亮一档**的金（同一个色族的浅色）：两者都金，但靠明度 + 粗体
-   拉开层次，标签不会和数字糊成一片。 */
-.pt-perf-row > b { font-weight: 700; color: #ffd9a0; }
+/* 数值颜色 2026-12-16 按用户要求**回到默认**（图 2 红框里那些数字）：
+   那一列改回原来的浅灰白，标签仍是金色 —— 层次还在，但数值不会整片发黄。 */
+.pt-perf-row > b { font-weight: 700; color: color-mix(in srgb, #e6e9f0 calc(var(--ui-accent-inv) * 100%), #000); }
 /* 超 240 根上限 / 帧率低于 30：这两行标**偏红的橙**。
    ⚠️ 这里必须和上面的金色拉开距离 —— 基线全是金之后，再用原来的 #ffb454
       就几乎看不出告警（它本来也是金橙系）。 */
@@ -4154,7 +4154,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
                      所以单开一支专用分支（见主点击委托里的 [data-precision-reset]）。 -->
             <button class="pt-pos-reset" type="button" id="fx-precision-reset"
               data-precision-reset="1"
-              aria-label="拟合误差重置为 1" title="重置为 1（均衡 ×1）">
+              aria-label="拟合误差重置为 1">
               <span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span>
             </button>
           </div>
@@ -22104,22 +22104,14 @@ window.addEventListener('unhandledrejection', function (event) {
           ? ('≈' + info.pooled)
           : String(info.bones);
         put('perf-bones', shown);
-        var bRow = document.getElementById('perf-bones');
-        if (bRow && bRow.parentNode) {
-          bRow.parentNode.title = info.pooled != null
-            ? '复用前 ' + info.bones + ' 根 → 复用后约 ' + info.pooled + ' 根（估算：'
-              + '按「同时在活的最大粒子数」算，寿命取上限所以偏保守）。'
-              + '精确值请点「检查导出」。'
-            : '';
-        }
+        /* 这一行的悬停提示 2026-12-16 按用户要求**删掉**（改由面板自己显示数字）。 */
       } else {
         put('perf-bones', String(info.bones));
         /* 非复用时这一行的提示是**超上限**那条（`info.tip`）。
            ⚠️ 两种提示**互斥**：`over` 的定义是 `!pooling && dropped > 0`，
               所以复用开着时不可能有「丢弃」，不用担心两者要拼在一起。
            （这里原来在下面还重复赋了一次 title，把上面设的覆盖掉，已删除。） */
-        var bRow2 = document.getElementById('perf-bones');
-        if (bRow2 && bRow2.parentNode) bRow2.parentNode.title = info.tip || '';
+        /* 超上限那条提示也删了（同上，2026-12-16 按用户要求删掉悬停提示）。 */
       }
       /* 「缩放」那一行 2026-12-16 按用户要求**删掉**（DOM 里的
          `#perf-zoom-row` 连同这里的显隐逻辑一起去掉）——
@@ -23567,9 +23559,10 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!lifeSel || lifeSel.key === key) lifeSel = null;
       row.classList.add('pt-pt-idle');
       if (tag) tag.textContent = '未选点';
-      if (iu) { iu.disabled = true; iu.readOnly = false; iu.value = ''; iu.title = '先在曲线上点一个点，再改它的时间位置'; }
-      if (iv) { iv.disabled = true; iv.value = ''; iv.title = '先在曲线上点一个点，再改它的数值'; }
-      if (del) { del.disabled = true; del.title = '先在曲线上点一个点'; }
+      /* 三条悬停提示 2026-12-16 按用户要求删掉（置灰本身已经说明了「要先选点」） */
+      if (iu) { iu.disabled = true; iu.readOnly = false; iu.value = ''; }
+      if (iv) { iv.disabled = true; iv.value = ''; }
+      if (del) { del.disabled = true; }
       return;
     }
     row.classList.remove('pt-pt-idle');
@@ -25297,7 +25290,7 @@ window.addEventListener('unhandledrejection', function (event) {
       '<div class="pt-field pt-half-field" data-when="emitter.type=edge">' +
       '<span class="pt-label">轮廓图片</span>' +
       '<input class="pt-num pt-edge-file" type="text" readonly id="pt-edge-name"' +
-      ' aria-label="轮廓图片（双击选择图片）" title="双击选择图片"' +
+      ' aria-label="轮廓图片（双击选择图片）"' +
       ' style="text-align:right;cursor:pointer">' +
       '<button class="pt-pos-reset" type="button" id="pt-edge-clear" data-edge-clear' +
       ' aria-label="清除轮廓">' +
@@ -25565,7 +25558,7 @@ window.addEventListener('unhandledrejection', function (event) {
             '<span class="pt-label">选择</span>' +
             '<span class="pt-force-picks">' + pick + '</span>' +
             '<button class="pt-force-add" type="button" data-force-add="1"' +
-              (canAdd ? '' : ' disabled') + ' title="添加力场（最多 ' + MAX_FORCES + ' 个）">＋</button>' +
+              (canAdd ? '' : ' disabled') + '>＋</button>' +
             '<button class="pt-force-del" type="button" data-force-del="1"' +
               (F.length > 1 ? '' : ' disabled') + '>−</button>' +
           '</div>';
@@ -27853,8 +27846,10 @@ window.addEventListener('unhandledrejection', function (event) {
                 现在（2026-12-16）按用户要求**只在非序列时**加回来。 */
           (im.type === 'sequence' ? '' :
             '<span class="pt-img-row pt-field">' +
-              '<span class="pt-img-name" title="' + escapeHtml(String(im.name || '')) + '">' +
-                escapeHtml(String(im.name || '')) + '</span>' +
+              '<span class="pt-img-name">' +
+                /* 2026-12-16 按用户要求：显示文件名但**不显示 `.png` 后缀**
+                   （用户原话「粒子贴图的名字不在显示 .png」）。 */
+                escapeHtml(String(im.name || '').replace(/\.[A-Za-z0-9]+$/, '')) + '</span>' +
             '</span>') +
           /* 混合模式：值格占第 4 列（78px，和「粒子数量」的框同宽）、▾ 占第 5 列
              （2026-12-16 按用户要求「把切换按钮放到输入框后」；以前 ▾ 是塞在
@@ -27958,7 +27953,12 @@ window.addEventListener('unhandledrejection', function (event) {
 
   /* 贴图列表的折叠状态（2026-12-05）。纯视图状态：不进工程、不进历史，
      切系统也保持 —— 用户收起来是为了「少滚一点」，不该被别的操作又弹回来。 */
-  var imagesCollapsed = false;
+  /* 2026-12-16 按用户要求「导入粒子贴图后粒子贴图默认关上」：默认**折叠**。
+     导入贴图成功后也会再折一次（见 addImages 的收尾）—— 十几张图的卡片一展开
+     就把右栏撑得很长、参数行全被推下去。要展开点标题行那颗 ▸ 就行。
+     ⚠️ 只在**有贴图**时才生效（`syncImagesHead` 里 `collapsed = imagesCollapsed && n > 0`），
+        空列表强制展开，否则「＋ 添加粒子贴图」那颗按钮会被藏起来、没入口。 */
+  var imagesCollapsed = true;
 
   /* 占比 / 轴心那几行是否显示（2026-12-07 按用户要求拆成**两颗独立开关**，
      默认都**关**）。同样是纯视图状态：不进工程、不进历史。
@@ -28580,6 +28580,11 @@ window.addEventListener('unhandledrejection', function (event) {
           for(let index=0;index<slots.length;index++)if(batch.has(slots[index]))slots[index]=sorted[cursor++];
         }
         spriteCacheReset();
+        /* 2026-12-16 按用户要求「导入粒子贴图后粒子贴图默认关上」：
+           每次导入完成后就地折起来（用户可能手动展开过，所以每次导入都再折一次）。
+           `syncImagesHead()` 里只有「有贴图」才真的折（空列表强制展开，
+           否则「＋添加粒子贴图」那颗按钮会被藏掉）。 */
+        imagesCollapsed = true;
         renderImages();
         /* 新贴图可能被粒子引用，重算一遍，别等下一次改参数才出现 */
         scheduleResim();
@@ -30503,7 +30508,15 @@ window.addEventListener('unhandledrejection', function (event) {
         base: Math.max(img.width, img.height), src: it.url
       });
       textures.push(tname);
-      var attName = tree + '_F' + i;
+      /* 附件名 = **这一帧自己的贴图名**（2026-12-16 按用户要求「导出序列帧时不要给我图
+         改名字」）。
+         ⚠️ 原来这里写的是 `tree + '_F' + i`（形如 `Frame Sequence 2_F0`）——
+            那是**凭空造的名字**：用户导入的帧文件本来叫 `xuanhuanhuo_6_00.png`
+            这种，导出后却变成 `Frame Sequence 2_F0`，Spine 里对不上自己的图。
+            改成 `tname` 之后，附件名 / 区域名 / path 三者一致，
+            而且就是用户文件名的原样（`spineTexName` 只去掉扩展名 + 过滤非法字符）。
+         ⚠️ 同名撞车由 `texNamer` 统一处理（第二张同名的补 `_2`），这里不自己拼。 */
+      var attName = tname;
       attNames.push(attName);
       var w = spineR4(img.width * ssc[0]);
       var h = spineR4(img.height * ssc[1]);
@@ -32449,7 +32462,10 @@ window.addEventListener('unhandledrejection', function (event) {
         '爆发模式请把「粒子数量」调大，持续模式请把「发射速率」或「持续时间」调大。', 9000, true);
       return;
     }
-    if(checkOnly!==true && systems.some(s=>s.visible!==false && (!s.appearance.images.length||s.appearance.images.some(im=>!im.img))) && !confirm('有系统未加载贴图，将引用默认 glow。JSON 不含图片，请另存 glow.png 并放入 Spine 图片目录。继续导出？'))return;
+    /* 「有系统未加载贴图，将引用默认 glow…继续导出？」那个 confirm 2026-12-16 按
+       用户要求**去掉**（「如图 1 这个以后不再提示」）—— 导出流程本来就对这个情况
+       有兜底（贴图没像素时用内建白块 / glow 顶替），每次弹一个框只是打断操作。
+       `checkOnly`（「检查导出」按钮）那一步也不弹。 */
     spineBusy = true;
     var wasPlaying = playing;
     /* 上一次拖动可能还压着一次没落的 seek：先落定再记时间，恢复时才回到用户看到的帧 */
@@ -33299,6 +33315,20 @@ window.addEventListener('unhandledrejection', function (event) {
     document.addEventListener('pointermove', onNumDragMove, { passive: false });
     document.addEventListener('pointerup', onNumDragUp);
     document.addEventListener('pointercancel', onNumDragUp);
+    /* **压掉浏览器原生的「请输入一个有效的值…」气泡**（2026-12-16 按用户要求，
+       图 3 那个「最接近的两个有效值为 0.91 和 1.01」就是它）。
+       根因：`<input type="number">` 带着 `step` / `min`，用户（或拖动）填进一个
+       **不是 step 整数倍**的值时，这一个框就是 `:invalid`，浏览器会在它旁边弹出
+       那段系统提示（我们的拖动手感允许落在一个 step 之间，例如 1.0 落在
+       min=0.01、step=0.1 的格点上）。
+       ⚠️ 为什么不用 `step="any"`：`step` 同时是**拖动改值的步长**
+          （`onNumDragDown` 读它算 unit），改成 any 会让拖动退化成每 2px +1，
+          手感全变。所以在 `invalid` 事件上 `preventDefault()` —— 事件一被取消，
+          浏览器就不弹那段系统提示，**输入框的行为、校验状态、拖动步长都不动**。
+       ⚠️ 挂**捕获阶段**：`invalid` 不冒泡，只有捕获能收到所有框的。 */
+    document.addEventListener('invalid', function (e) {
+      if (e && e.target && e.target.tagName === 'INPUT') e.preventDefault();
+    }, true);
   }
 
   function bind() {
