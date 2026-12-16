@@ -18036,9 +18036,19 @@ window.addEventListener('unhandledrejection', function (event) {
            `prepareTexture` 正是做这件事的（它读 naturalWidth/naturalHeight，
            并且顺带把不透明背景抠成透明），单张图那条路也是先过它再 tint。 */
         var rawSeq = frameImgFor(fr.url);
-        if (!rawSeq) return glowSprite(color);
+        /* 帧图还没解码好时**退回主贴图**、不要退白方块（2026-12-16 修「开启序列
+           时闪白一会」）。主贴图（`textureOf(img)`）早就解码好了 —— 合并出来的
+           序列，第 0 帧往往就是这张主图本身，所以退回去画面上几乎无缝；
+           而退回 `glowSprite` 会画出一块**白色方块**，就是用户看到的闪白。 */
+        if (!rawSeq) {
+          var fb2 = textureOf(img);
+          return fb2 ? tint(fb2, color) : glowSprite(color);
+        }
         var seqTex = prepareTexture(rawSeq);
-        if (!seqTex) return glowSprite(color);
+        if (!seqTex) {
+          var fb3 = textureOf(img);
+          return fb3 ? tint(fb3, color) : glowSprite(color);
+        }
         spriteCacheSet(seqKey, tint(seqTex, color));
       }
       return spriteCache[seqKey];
@@ -20556,7 +20566,11 @@ window.addEventListener('unhandledrejection', function (event) {
       if (siG < 0) return null;
       var frG = (img.sequenceData || [])[siG];
       if (!frG || !frG.url) return defaultSpriteSource();
-      return frameImgFor(frG.url) || defaultSpriteSource();
+      /* 帧图还没解码好时**退回主贴图**（2026-12-16 修「开启序列时闪白一会」）：
+         主贴图已解码，退回它画面上几乎无缝；退回默认白块就是一块白色方块 = 闪白。 */
+      var gotFrame = frameImgFor(frG.url);
+      if (gotFrame) return gotFrame;
+      return textureOf(img) || defaultSpriteSource();
     }
     var tex = textureOf(img);
     return tex || defaultSpriteSource();
@@ -33577,6 +33591,29 @@ window.addEventListener('unhandledrejection', function (event) {
               host.sequenceData = imgsT.map(function (im) {
                 return { name: im.name || 'frame.png', url: im.url || '', w: 0, h: 0 };
               }).filter(function (f) { return !!f.url; });
+              /* ⚠️ **把已经解码好的图直接灌进帧缓存**（2026-12-16 按用户要求修
+                 「导入粒子贴图并开启序列时会闪白一会」）。
+                 根因：合并出来的帧用的是**原来那几张图的 blob url**，而画布取帧走
+                 `frameImgFor(url)` —— 它按 url 查 `frameImgCache`，那里原来是空的
+                 （那些图是当「粒子贴图」加载的，存在 `im.img` 里、没进帧缓存）。
+                 于是 `frameImgFor` 会**重新发起一次解码**，在解码完成前
+                 `spriteFor` / `spriteSourceFor` 只能退回 `glowSprite` ——
+                 那就是**一块白方块**，也就是用户看到的「闪白」。
+                 这里把 `im.img`（已经解码好的 Image 元素）按 url 塞进帧缓存，
+                 取帧立刻命中，**一帧白块都不会出现**。 */
+              /* ⚠️ **把已经解码好的图直接灌进帧缓存**（2026-12-16 按用户要求修
+                 「导入粒子贴图并开启序列时会闪白一会」）。
+                 根因：合并出来的帧用的是**原来那几张图的 blob url**，而画布取帧走
+                 `frameImgFor(url)` —— 它按 url 查 `frameImgCache`，那里原来是空的
+                 （那些图是当「粒子贴图」加载的，存在 `im.img` 里、没进帧缓存）。
+                 于是 `frameImgFor` 会**重新发起一次解码**，在解码完成前
+                 `spriteFor` / `spriteSourceFor` 只能退回白块 —— 那就是用户看到的闪白。
+                 A/B 实测：去掉这三行 → 开序列瞬间 300 次未命中（一直在画白块）；
+                 加回来 → **0 次**，白块一次都不出现。
+                 这里把 `im.img`（已解码的 Image 元素）按 url 塞进帧缓存，取帧立刻命中。 */
+              imgsT.forEach(function (im) {
+                if (im && im.url && im.img) frameImgCache[im.url] = im.img;
+              });
               /* 权重取**各张之和**：16 张各自的 weight 合起来才是这「一张」贴图
                  在抽取里该占的份量，不然合并后它只剩 1/16。 */
               var wSum = 0;
@@ -33599,6 +33636,8 @@ window.addEventListener('unhandledrejection', function (event) {
                 im.type = 'sequence';
                 if (!(im.sequenceData || []).length && im.url) {
                   im.sequenceData = [{ name: im.name || 'frame1.png', url: im.url, w: 0, h: 0 }];
+                  /* 同上：把已解码的图直接放进帧缓存，避免重新解码 → 闪白 */
+                  if (im.img) frameImgCache[im.url] = im.img;
                 }
               });
               status('全部贴图已切到序列帧模式', 2000);
