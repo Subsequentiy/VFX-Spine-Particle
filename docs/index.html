@@ -3130,7 +3130,12 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
      原来还有第三列 16px 放右上角的 ✕ —— 现在 ✕ 搬进了首行第 5 列
      （见 .pt-img-x），那一列就空出来了：去掉之后控件块能**整体右移**约 23px，
      正是用户要的「把红框部分右移」。 */
-  grid-template-columns: 26px minmax(0, 1fr);
+  /* ⚠️ 第一列 26 → **36px**（2026-12-16 按用户要求「把缩略图放大点」）：
+     缩略图大了，右边的标签/控件块自然也**整体右移** 10px —— 用户同一句里的
+     「红框里的 UI 右移动点」就是这个效果，一举两得。
+     代价：控件块那五列栅格的总宽少了 10px，从滑杆那一列扣（82 → 现在约 34px）；
+     那一列只有「占比 / 轴心」两行的滑杆在用，而它们是开关打开才出现的可选项。 */
+  grid-template-columns: 36px minmax(0, 1fr);
   grid-template-rows: auto;
   gap: 3px 7px;
   align-items: center;
@@ -3141,8 +3146,16 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 }
 .pt-img-thumb {
   grid-column: 1; grid-row: 1;
-  position: relative; width: 26px; height: 26px;
+  position: relative; width: 36px; height: 36px;
   cursor: help;
+}
+/* 贴图**文件名**那一行（2026-12-16 按用户要求「不是序列的情况下显示贴图名字，
+   放在混合模式上面」）：跨满整行、左对齐、超长省略号。
+   只在单张贴图上渲染（序列帧那一行由 renderImages 直接不输出）。 */
+.pt-img-side .pt-img-row .pt-img-name {
+  grid-column: 1 / 6; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 10.5px; color: color-mix(in srgb, #9aa0ae calc(var(--ui-accent-inv) * 100%), #000);
 }
 /* 帧数（2026-12-16 按用户要求：删掉「帧（16）」那一行，改成在**缩略图上方**
    直接显示一个数字，图 2 红框那个位置）。
@@ -27673,7 +27686,10 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 播放次数（参考站1 的 sequencePlayCount，**支持小数**：1.5 = 播一次半） */
     rows += '<span class="pt-img-row pt-field">' +
       '<span class="pt-img-cap">次数</span>' +
+      /* `data-drag-step="1"`（2026-12-16 按用户要求）：**拖动**时按整数加（1 2 3），
+         而 `step="0.1"` 保留给**打字输入**（还能填 1.5 = 播一次半）。 */
       '<input class="pt-num pt-img-seq-num" type="number" min="0.1" max="20" step="0.1"' +
+        ' data-drag-step="1"' +
         ' data-img-seq-playcount="' + i + '" value="' + pc + '" aria-label="序列帧播放次数">' +
       '<button class="pt-img-reset" type="button" data-img-seq-playcount-reset="' + i + '"' +
         ' aria-label="播放次数重置为 1">↺</button>' +
@@ -27798,6 +27814,19 @@ window.addEventListener('unhandledrejection', function (event) {
             '<button class="pt-img-x" type="button" data-img-remove="' + i + '"' +
               ' aria-label="移除这张贴图">✕</button>' +
           '</span>' +
+           /* 贴图**文件名**（2026-12-16 按用户要求「不是序列的情况下显示贴图名字，
+              放在混合模式上面」）。
+              · 只在**单张贴图**（type 不是 'sequence'）时出现 —— 序列帧那边
+                左边已经有一个帧数（16）、缩略图也能看出是整段动画，
+                再挂一串文件名只会挤。
+              · 跨满整行（第 1 列到第 5 列），左边对齐、超长省略号。
+              · 历史：2026-12-07 加过、2026-12-14 按用户要求彻底去掉，
+                现在（2026-12-16）按用户要求**只在非序列时**加回来。 */
+          (im.type === 'sequence' ? '' :
+            '<span class="pt-img-row pt-field">' +
+              '<span class="pt-img-name" title="' + escapeHtml(String(im.name || '')) + '">' +
+                escapeHtml(String(im.name || '')) + '</span>' +
+            '</span>') +
           /* 混合模式：值格占第 4 列（78px，和「粒子数量」的框同宽）、▾ 占第 5 列
              （2026-12-16 按用户要求「把切换按钮放到输入框后」；以前 ▾ 是塞在
              值格那一列里、值格只剩 34px）。 */
@@ -33127,7 +33156,14 @@ window.addEventListener('unhandledrejection', function (event) {
     if (e.button !== 0) return;                /* 只认左键 */
     var el = numDragEl(e.target);
     if (!el) return;
-    var step = Number(el.getAttribute('step'));
+    /* 拖动时每 2px 变化多少：优先看 **`data-drag-step`**，没有才用元素自己的 `step`
+       （2026-12-16 按用户要求给「次数」加了整数拖动手感）。
+       为什么需要这个：`step` 同时也是**输入框本身**的步进（次数是 0.1，因为
+       支持「播 1.5 次」这种小数）。拖动时按 0.1 走会一路 1.1 / 1.2 / 1.3…
+       很别扭，用户要的是「1 2 3」这样按整数加；而打字输入仍然要能填 1.5。
+       两者用一个属性分开：元素 step 管输入，data-drag-step 管拖动。 */
+    var step = Number(el.getAttribute('data-drag-step'));
+    if (!isFinite(step) || step <= 0) step = Number(el.getAttribute('step'));
     if (!isFinite(step) || step <= 0) step = 1;
     numDrag = {
       el: el,
