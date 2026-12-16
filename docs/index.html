@@ -15965,10 +15965,19 @@ window.addEventListener('unhandledrejection', function (event) {
       ? randRange(rng, b.lifeMin, b.lifeMax)
       : (Number(b.lifeMin) || 0);
     life = Math.max(0.02, life);
+    /* 大小（2026-12-16 修）：原来这里写的是
+         `scale = (Number(b.scale) || 1);  scale = Math.max(0.01, scale);`
+       —— **两处一起把 0 吃掉了**：`0 || 1` 得到 1（0 是 falsy），
+       再被 `Math.max(0.01, …)` 抬到 0.01。于是用户把「大小」填成 0，
+       粒子按 1 倍大小照样画出来（用户报「大小生命0时，画面还是有」）。
+       现在照「生命」那次修复（见上面 life 那段注释）的同一套写法：
+       **没有合法值就是 0**（`|| 0`），下限也改成 0 —— 「大小 0」就是真的不画。
+       ⚠️ 不画是靠绘制侧那句 `if (dw < 0.3 && dh < 0.3) continue;` 生效的，
+          所以模型里的 0 不需要额外特殊处理（不会出现除零 / NaN）。 */
     var scale = b.scaleMode === 'random'
       ? randRange(rng, b.scaleMin, b.scaleMax)
-      : (Number(b.scale) || 1);
-    scale = Math.max(0.01, scale);
+      : (Number(b.scale) || 0);
+    scale = Math.max(0, scale);
     /* 大小分离 XY（2026-11-03 第二十四轮）：关着时 sy 就是 scale 本身 ——
        画布和导出两处读到的值和以前逐字节相同。开着才多抽一个随机数，
        而且只在开着的时候抽，不会把已有的随机序列往后挪。 */
@@ -15976,8 +15985,8 @@ window.addEventListener('unhandledrejection', function (event) {
     if (b.scaleXY) {
       scaleY = b.scaleYMode === 'random'
         ? randRange(rng, b.scaleYMin, b.scaleYMax)
-        : (Number(b.scaleY) || 1);
-      scaleY = Math.max(0.01, scaleY);
+        : (Number(b.scaleY) || 0);
+      scaleY = Math.max(0, scaleY);
     }
     var rot = b.rotMode === 'random'
       ? randRange(rng, b.rotMin, b.rotMax)
@@ -18996,7 +19005,10 @@ window.addEventListener('unhandledrejection', function (event) {
        lifeSF 是粒子本体的生命期大小系数（sf[0]，没分离 XY 时 x/y 相同）——
        只乘 p.scale（初始大小）是不够的：粒子随生命缩小/放大时拖尾不动，
        看起来就是「跟随没生效」。（2026-12-08 按用户反馈修） */
-    var pScale = Number(p.scale) || 1;
+    /* `|| 1` 改成 `|| 0`（2026-12-16 与 spawnOne 的「大小 0」修复配套）：
+       粒子大小为 0 时画布上粒子本体已经不出图了，拖尾的「跟随」宽度
+       也必须跟着是 0 —— 否则会留下一条本体没了、拖尾还在的孤线。 */
+    var pScale = Number(p.scale) || 0;
     var sf0 = (lifeSF && lifeSF.length) ? Number(lifeSF[0]) : 1;
     if (!isFinite(sf0)) sf0 = 1;
     return baseW * pScale * Math.max(0, sf0);
@@ -28790,8 +28802,15 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 大小分离 XY（2026-11-03 第二十四轮）：sc 是 X、sc2 是 Y。
            Y 缺省（没分离）时直接拷 X 那一份 —— 和以前单值的时候逐字节相同；
            分离之后 Y 吃自己的倍率和缩放曲线的 Y 分量（和画布同一套算法）。 */
-        var scx = spineR4(Math.max(0, (Number(p.scale) || 1) * sf[0]));
-        var scy = p.sy == null ? scx : spineR4(Math.max(0, (Number(p.sy) || 1) * sf[1]));
+        /* || 1 改成 || 0（2026-12-16 与 spawnOne 的修复配套）：粒子「大小 0」时
+           画布已经不画了，导出这边也必须跟着是 0 —— 否则画布没有、导出的动画里却有，
+           两边对不上。 */
+        var scx = spineR4(Math.max(0, (Number(p.scale) || 0) * sf[0]));
+        /* ⚠️ `|| 1` → `|| 0`（2026-12-16）：未分离 XY 时 spawnOne 里 p.sy = p.scale，
+           所以「大小 0」时 p.sy 是 **0**（不是 null），走不进上面那个 ? scx 分支，
+           于是 `0 || 1` 又把它变成 1 —— 导出里 scaleX=0 而 scaleY=1，
+           粒子在 Spine 里变成一条「零宽但有高度」的线。改成 0 之后 XY 一起为 0。 */
+        var scy = p.sy == null ? scx : spineR4(Math.max(0, (Number(p.sy) || 0) * sf[1]));
         /* 拖尾快照（2026-12-08）：用和预览**完全相同**的 trailGeometry 算，
            保证导出的带子和画布上看到的一模一样。
            结构：[x0,y0,w0, x1,y1,w1, ...] 展平存 —— JSON 里比一堆对象小一个量级。
@@ -28867,8 +28886,8 @@ window.addEventListener('unhandledrejection', function (event) {
              肉眼看不出，换来的是每条轨道末尾少一个折点。 */
           if (rec.keys.length >= 2 && lastK.t > rec.end - 1 / SPINE_FPS - 1e-6) rec.keys.pop();
           var sfEnd = lifeScale(life.scale, 1);
-          var scxEnd = spineR4(Math.max(0, (Number(p.scale) || 1) * sfEnd[0]));
-          var scyEnd = p.sy == null ? scxEnd : spineR4(Math.max(0, (Number(p.sy) || 1) * sfEnd[1]));
+          var scxEnd = spineR4(Math.max(0, (Number(p.scale) || 0) * sfEnd[0]));
+          var scyEnd = p.sy == null ? scxEnd : spineR4(Math.max(0, (Number(p.sy) || 0) * sfEnd[1]));   /* 同上一处，2026-12-16 */
           /* 收尾帧的位置 / 旋转取粒子死亡那一刻的真实值（第三十五轮，用户拿参考
              动画问「他的粒子移动 缩放 颜色为啥能在最后一帧」）：粒子被从 sim 里
              摘掉之前 p.x / p.y / p.rot 停在它最后一次积分的位置，就是这个粒子
