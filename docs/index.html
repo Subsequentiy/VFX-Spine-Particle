@@ -3881,22 +3881,25 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
              它的内容（骨骼数 / 存活粒子 / FPS / 缩放倍数 / 超上限警告）全部并进
              这张面板，不再有两处重复信息；「PERFORMANCE」标题也按要求去掉。
              ⚠️ 数值全部来自**真实统计**，不估算：
-               骨骼       —— 导出时会产生多少粒子骨骼（超 240 上限时标橙并注明丢多少）
-               FPS        —— tick() 里数 requestAnimationFrame 回调（只在播放时统计）
-               帧耗时     —— 一帧「推进 + 绘制」实际花了多少毫秒
-               粒子       —— 各系统存活粒子之和
-               绘制调用   —— WebGL 真正的 drawElements 次数（在 flush 里数），
-                             2D 路径则是 drawImage 次数
-               贴图       —— 当前用到的贴图数量（每系统的贴图 + 拖尾贴图 + 背景）
-               缩放       —— 视图缩放倍数（=1 时不显示这一行） -->
+                Bone       —— 导出时会产生多少粒子骨骼（超 240 上限时标橙并注明丢多少）
+                FPS        —— tick() 里数 requestAnimationFrame 回调（只在播放时统计）
+                Frame Time —— 一帧「推进 + 绘制」实际花了多少毫秒
+                Particles  —— 各系统存活粒子之和
+                Triangle   —— 每帧提交的三角形数（WebGL 是 drawElements 的 count/3，
+                              2D 按 drawImage 次数 × 2）
+                Textures   —— 当前用到的贴图数量（每系统的贴图 + 拖尾贴图 + 背景）
+                （2026-12-16 按用户要求：标签改成 Bone / Frame Time / Particles /
+                  Textures，删掉「绘制调用」和「缩放」两行，新增 Triangle。） -->
         <div class="pt-perf" id="pt-perf">
-          <div class="pt-perf-row"><span>骨骼</span><b id="perf-bones">–</b></div>
+          <!-- 2026-12-16 按用户要求改：骨格→Bone、帧耗时→Frame Time、粒子→Particles、
+               贴图→Textures；**删掉「绘制调用」**；**删掉「缩放」**（那行本来就是
+               hidden 的调试行）；**新增「Triangle」**（每帧提交的三角形数）。 -->
+          <div class="pt-perf-row"><span>Bone</span><b id="perf-bones">–</b></div>
           <div class="pt-perf-row"><span>FPS</span><b id="perf-fps">–</b></div>
-          <div class="pt-perf-row"><span>帧耗时</span><b id="perf-frame">–</b></div>
-          <div class="pt-perf-row"><span>粒子</span><b id="perf-particles">–</b></div>
-          <div class="pt-perf-row"><span>绘制调用</span><b id="perf-draws">–</b></div>
-          <div class="pt-perf-row"><span>贴图</span><b id="perf-textures">–</b></div>
-          <div class="pt-perf-row" id="perf-zoom-row" hidden><span>缩放</span><b id="perf-zoom">–</b></div>
+          <div class="pt-perf-row"><span>Frame Time</span><b id="perf-frame">–</b></div>
+          <div class="pt-perf-row"><span>Particles</span><b id="perf-particles">–</b></div>
+          <div class="pt-perf-row"><span>Triangle</span><b id="perf-tris">–</b></div>
+          <div class="pt-perf-row"><span>Textures</span><b id="perf-textures">–</b></div>
         </div>
       </div>
       <!-- 时间轴（2026-11-03 第二十七轮，参考用户给的图 7）：左边系统列表，
@@ -20036,8 +20039,9 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.globalAlpha = d.op;
     ctx.globalCompositeOperation = (d.blend === 'add') ? 'lighter' : 'source-over';
     ctx.drawImage(d.img, -d.w / 2, -d.h / 2, d.w, d.h);
-    /* 2D 路径的「绘制调用」计数（性能面板）：和粒子的 drawImage 同一口径 */
-    perfDraws++;
+    /* 2D 路径的「三角形数」（性能面板，2026-12-16 由绘制调用改成）：一次
+       drawImage 约等于 2 个三角，和 WebGL 的 quad 同口径。 */
+    perfTris += 2;
     ctx.restore();
   }
 
@@ -20173,10 +20177,10 @@ window.addEventListener('unhandledrejection', function (event) {
       var pvX = attIm ? clamp(Number(attIm.pivotX) || 0, -1, 1) : 0;
       var pvY = attIm ? clamp(Number(attIm.pivotY) || 0, -1, 1) : 0;
       ctx.drawImage(spr, -dw / 2 - pvX * dw / 2, -dh / 2 + pvY * dh / 2, dw, dh);
-        /* 2D 路径的「绘制调用」= 一次次 drawImage（2026-12-15，性能面板用）。
-           WebGL 那边数的是 drawElements（见 glLayer.flush），两者口径一致：
-           都是「真正提交一次绘制」的次数。 */
-        perfDraws++;
+        /* 2D 路径的「三角形数」（2026-12-16 由绘制调用改成，性能面板用）：
+           一次 drawImage 约等于 2 个三角；WebGL 那边是 drawElements 的 count/3
+           （见 glLayer.flush），两侧都是**每帧提交的三角形总数**，口径一致。 */
+        perfTris += 2;
       ctx.restore();
     }
     ctx.globalCompositeOperation = 'source-over';
@@ -20201,9 +20205,12 @@ window.addEventListener('unhandledrejection', function (event) {
        全部重写成 GL，改动面大很多，而收益是 0 —— 参考站的手柄也还是 2D。
        离屏层的合成顺序 = 参考站的绘制顺序，最终画面等价。
      ------------------------------------------------------------------ */
-  /* 性能监控用的计数器（2026-12-15）。`perfDraws` 每帧开始时由 draw() 清零，
-     glLayer.flush 里累加；2D 路径则数 drawImage（见 countDrawImage）。 */
-  var perfDraws = 0;
+  /* 性能监控用的计数器（2026-12-15）。`perfTris` 每帧开始时由 draw() 清零，
+     glLayer.flush 里按 drawElements 的 count/3 累加；2D 路径则按 drawImage 次数 × 2。
+     2026-12-16 按用户要求把性能面板那一行从「绘制调用」换成 **Triangle** ——
+     三角形数才是跨 API 可比、且直接对应 GPU 负担的那个量（一次 drawImage
+     在 2D 里约等于 2 个三角，和 WebGL 的 quad 一致）。 */
+  var perfTris = 0;
   var glLayer = (function () {
     var cv = null, gl = null, prog = null, ok = false, tried = false;
     var loc = {};
@@ -20421,10 +20428,10 @@ window.addEventListener('unhandledrejection', function (event) {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, iArr.subarray(0, iCount), gl.DYNAMIC_DRAW);
       gl.drawElements(gl.TRIANGLES, iCount, gl.UNSIGNED_SHORT, 0);
-      /* 真实的绘制调用计数（2026-12-15，性能面板用）：一次 drawElements = 一次
-         GPU 绘制。放在 flush 里数最准 —— quad / mesh 只是往缓冲里塞顶点，
+      /* 三角形计数（2026-12-16，性能面板用）：`iCount` 是索引个数，每 3 个一个
+         三角形。放在 flush 里数最准 —— quad / mesh 只是往缓冲里塞顶点，
          真正提交给 GPU 的是这一句。 */
-      perfDraws++;
+      perfTris += (iCount / 3) | 0;      /* 一个三角形 3 个索引 */
       vCount = 0; iCount = 0;
     }
 
@@ -21990,15 +21997,16 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!dom.canvas || !dom.canvas.width) return;
     var ctx = dom.canvas.getContext('2d');
     var t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
-    /* 每帧清零绘制计数（2026-12-15，性能面板）。2D 的 drawImage 和 WebGL 的
-       drawElements 都往这一个变量里加，所以一次 draw() 结束时它就是这一帧的总绘制调用数。 */
-    perfDraws = 0;
+    /* 每帧清零三角形计数（2026-12-16 从「绘制调用」改成三角形数）。2D 的 drawImage
+       和 WebGL 的 drawElements 都往这一个变量里加，所以一次 draw() 结束时它就是
+       这一帧提交的三角形总数。 */
+    perfTris = 0;
     renderScene(ctx, dom.canvas.width, dom.canvas.height, { grid: true });
     if (t0) {
       var ms = performance.now() - t0;
       /* 指数滑动平均，避免数字每帧乱跳（0.15 差不多是 6~7 帧的窗口） */
       perfFrameMs = perfFrameMs ? perfFrameMs * 0.85 + ms * 0.15 : ms;
-      perfLastDraws = perfDraws;
+      perfLastTris = perfTris;
       updatePerfPanel();
     }
   }
@@ -22008,11 +22016,12 @@ window.addEventListener('unhandledrejection', function (event) {
        FPS      —— tick() 里的 fpsView（数 requestAnimationFrame 回调，只在播放时更新）
        帧耗时   —— 上面 draw() 的耗时，指数滑动平均
        粒子     —— 各系统存活粒子之和
-       绘制调用 —— 一次 draw() 内的 drawImage（2D）/ drawElements（WebGL）次数
-       贴图     —— 当前参与渲染的贴图张数（各系统的贴图 + 拖尾贴图 + 背景图，去重）
+       Triangle —— 一次 draw() 内提交的三角形数（WebGL: drawElements count/3；
+                    2D: drawImage 次数 × 2）
+       Textures —— 当前参与渲染的贴图张数（各系统的贴图 + 拖尾贴图 + 背景图，去重）
      ⚠️ 不在每一帧都写 DOM（那样本身就会拖慢渲染）：只在数值**变了**的时候写，
         并且最多每 200ms 刷一次。 */
-  var perfFrameMs = 0, perfLastDraws = 0, perfTextures = 0, perfLastPaint = 0;
+  var perfFrameMs = 0, perfLastTris = 0, perfTextures = 0, perfLastPaint = 0;
   function countPerfTextures() {
     var seen = {};
     var n = 0;
@@ -22050,7 +22059,7 @@ window.addEventListener('unhandledrejection', function (event) {
     put('perf-fps', fpsView > 0 ? String(fpsView) : '–');
     put('perf-frame', perfFrameMs ? perfFrameMs.toFixed(1) + ' ms' : '–');
     put('perf-particles', String(alive));
-    put('perf-draws', String(perfLastDraws));
+    put('perf-tris', String(perfLastTris));
     perfTextures = countPerfTextures();
     put('perf-textures', String(perfTextures));
     /* 「骨骼」和「缩放」两行（2026-12-15 从左上角 HUD 并进来的）：
@@ -22089,12 +22098,9 @@ window.addEventListener('unhandledrejection', function (event) {
         var bRow2 = document.getElementById('perf-bones');
         if (bRow2 && bRow2.parentNode) bRow2.parentNode.title = info.tip || '';
       }
-      var zoomRow = document.getElementById('perf-zoom-row');
-      if (zoomRow) {
-        var hasZoom = !!info.zoom;
-        if (zoomRow.hidden === hasZoom) zoomRow.hidden = !hasZoom;
-        if (hasZoom) put('perf-zoom', info.zoom);
-      }
+      /* 「缩放」那一行 2026-12-16 按用户要求**删掉**（DOM 里的
+         `#perf-zoom-row` 连同这里的显隐逻辑一起去掉）——
+         它本来就是「=1 时不显示」的调试行，平时根本看不到。 */
     }
     /* 低于 30 标黄：说明这个配置已经压到常用动画帧率以下了 */
     box.classList.toggle('is-slow', fpsView > 0 && fpsView < 30);
