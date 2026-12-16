@@ -30329,7 +30329,14 @@ window.addEventListener('unhandledrejection', function (event) {
      各有自己的贴图表（第三十二轮）。id 是全局唯一的，所以直接扫全部系统。 */
   function textureInfo(key) {
     if (key === 'glow') return { base: GLOW_SIZE, w: GLOW_SIZE, h: GLOW_SIZE, name: 'glow', src: '' };
+    /* 序列帧贴图的「帧 key」：`img:<id>#F<n>`（2026-12-16 加）。
+       为什么需要它：序列帧要**逐帧导出**成 Spine 的附件轨道，而每个附件都
+       指向一张具体贴图 —— 所以每一帧都得有自己的 key / 贴图名 / region 附件。
+       没有 `#F` 后缀时按整张贴图（= 首帧）处理，行为和以前完全一致。 */
     var id = key.slice(4);
+    var frameIdx = -1;
+    var fh = id.indexOf('#F');
+    if (fh >= 0) { frameIdx = parseInt(id.slice(fh + 2), 10); id = id.slice(0, fh); }
     var im = null;
     for (var si = 0; si < systems.length && !im; si++) {
       var ims = (systems[si].appearance && systems[si].appearance.images) || [];
@@ -30338,7 +30345,18 @@ window.addEventListener('unhandledrejection', function (event) {
       }
     }
     if (!im) return { base: GLOW_SIZE, w: GLOW_SIZE, h: GLOW_SIZE, name: 'glow', src: '' };
-    var tex = textureOf(im) || im.img;
+    /* 指定了帧：用那一帧的图，贴图名也带上帧号（texNamer 按名字 + src 判重，
+       不带帧号的话 16 帧会被当成同一张图、只出一张 png）。 */
+    var frameTex = null, frameName = '', frameSrc = '';
+    if (frameIdx >= 0 && im.type === 'sequence') {
+      var fr = (im.sequenceData || [])[frameIdx];
+      if (fr && fr.url) {
+        frameTex = frameImgFor(fr.url);
+        frameName = (fr.name || ('F' + frameIdx)).replace(/\.[a-zA-Z0-9]+$/, '');
+        frameSrc = fr.url;
+      }
+    }
+    var tex = frameTex || textureOf(im) || im.img;
     /* 像素还没到位（导入工程后只剩名字，要等用户重新拖同名图认回来）：
        退回内建白块，和画布上 spriteFor 的处理保持一致。
        以前这里返 null，整条轨道就被跳过；结果是「画布上看得见粒子、
@@ -30352,12 +30370,13 @@ window.addEventListener('unhandledrejection', function (event) {
        但内容不同的图合成一张 png，其中一个系统就贴错图了。 */
     return {
       base: Math.max(1, Math.max(w, h) * (Number(im.scale) || 1)),
-      w: w, h: h, name: im.name,
+      w: w, h: h,
+      name: frameIdx >= 0 ? (frameName || im.name) : im.name,
       /* 轴心（2026-12-05）：导出 region 附件时要换算成 x/y 偏移，
          让它和画布上「绕轴心旋转」的观感一致。0 表示居中。 */
       pivotX: imagePivotOf(im).x,
       pivotY: imagePivotOf(im).y,
-      src: im.url || tex.currentSrc || tex.src || ''
+      src: frameIdx >= 0 ? (frameSrc || im.url || '') : (im.url || tex.currentSrc || tex.src || '')
     };
   }
 
@@ -30615,14 +30634,49 @@ window.addEventListener('unhandledrejection', function (event) {
         var tk = anims[ax].baked.texKeys;
         for (var ty = 0; ty < tk.length; ty++) if (allTex.indexOf(tk[ty]) < 0) allTex.push(tk[ty]);
       }
+      /* 序列帧贴图要**逐帧展开**（2026-12-16）：原来只登记整张贴图（= 首帧），
+         于是导出的 png、region 附件、动画都只有首帧 —— 用户报「导出的和预览
+         不一样」就是这个。
+         展开规则：`img:<id>` → `img:<id>#F0`, `#F1`, … `#F(n-1)`。
+         ⚠️ 只在**错帧关闭**时展开 —— 错帧开着时每颗粒子起始帧不同，
+            Spine 一个 slot 只有一条附件轨道，表达不了，那种情况仍用首帧
+            （并在导出报告里说明）。 */
+      var seqFrameKeys = {};        /* 原 key -> [帧 key, ...] */
+      var expandedTex = [];
+      allTex.forEach(function (k) {
+        var imSeq = null;
+        if (k.indexOf('img:') === 0) {
+          var sid = k.slice(4);
+          for (var ssi = 0; ssi < s.appearance.images.length && !imSeq; ssi++) {
+            if (s.appearance.images[ssi].id === sid) imSeq = s.appearance.images[ssi];
+          }
+        }
+        var canSeq = imSeq && imSeq.type === 'sequence' && !imSeq.sequenceOffsetEnable &&
+          (imSeq.sequenceData || []).length > 1;
+        if (canSeq) {
+          var keys = [];
+          for (var fi = 0; fi < imSeq.sequenceData.length; fi++) keys.push(k + '#F' + fi);
+          seqFrameKeys[k] = keys;
+          keys.forEach(function (kk) { expandedTex.push(kk); });
+        } else {
+          expandedTex.push(k);
+        }
+      });
       var textures = [];
       var texIndex = {};
-      for (var i = 0; i < allTex.length; i++) {
-        var info = textureInfo(allTex[i]);
+      /* `texIndex` 同时登记「整张贴图的 key」和「帧 key」：
+         整个贴图的 key 指到**首帧**那一格（保证 boneOf 里原有的查表照旧能用）。 */
+      for (var i = 0; i < expandedTex.length; i++) {
+        var info = textureInfo(expandedTex[i]);
         if (!info) continue;
-        texIndex[allTex[i]] = textures.length;
+        texIndex[expandedTex[i]] = textures.length;
         textures.push(info);
       }
+      Object.keys(seqFrameKeys).forEach(function (k) {
+        if (texIndex[k] == null && texIndex[seqFrameKeys[k][0]] != null) {
+          texIndex[k] = texIndex[seqFrameKeys[k][0]];
+        }
+      });
       /* 拖尾自己的贴图（2026-12-08）：要在**收集纹理清单时**就登记进来，
          否则它的 png 不会被导出（网格附件的 path 指向一个没有 atlas 区域的名字）。
          图还没解码出来时先跳过，本次导出退回粒子贴图。 */
@@ -30762,6 +30816,29 @@ window.addEventListener('unhandledrejection', function (event) {
            由 imgBlend() 回落到系统级那一档，导出结果与以前逐字节相同。 */
         boneOf[tr0.gid] = { bone: bn, slot: bn, att: texName[ti0], tex: textures[ti0],
           blend: imgBlend(tr0.imgIdx != null && tr0.imgIdx >= 0 ? s.appearance.images[tr0.imgIdx] : null, s) };
+        /* 序列帧逐帧导出（2026-12-16）：把该贴图的全部帧附件名 + 每帧的
+           tex info 一起记进 boneOf，后面 attachment 轨道要用它们逐帧切。
+           `seqFrames` 为空 = 这张不是（或不能）逐帧导出的贴图 → 走原来的单附件逻辑。 */
+        var seqKeysG = seqFrameKeys[tr0.tex];
+        if (seqKeysG && seqKeysG.length > 1) {
+          var imSeqG = (tr0.imgIdx != null && tr0.imgIdx >= 0) ? s.appearance.images[tr0.imgIdx] : null;
+          var attBase = texName[ti0];
+          boneOf[tr0.gid].seqFrames = seqKeysG.map(function (kk, ki) {
+            var info2 = textureInfo(kk);
+            var nm = attBase + '_F' + ki;
+            boneOf[tr0.gid]['seqInfo' + ki] = info2;
+            return { name: nm, info: info2 };
+          });
+          boneOf[tr0.gid].seqCfg = {
+            total: seqKeysG.length,
+            mode: String(imSeqG && imSeqG.sequenceMode || 'lifetime'),
+            fps: Math.max(0.1, Number(imSeqG && imSeqG.sequenceFps) || 30),
+            playCount: Math.max(0.1, Number(imSeqG && imSeqG.sequencePlayCount) || 1),
+            loop: !(imSeqG && imSeqG.sequenceLoop === false),
+            dir: String(imSeqG && imSeqG.sequenceLoopDir || ''),
+            end: String(imSeqG && imSeqG.sequenceEnd || 'hold')
+          };
+        }
         order.push(tr0.gid);
       }
       if (!order.length) return null;
@@ -30960,6 +31037,23 @@ window.addEventListener('unhandledrejection', function (event) {
            骨骼**下方** h/2 处，上边缘才贴住原点。所以是 −attPivotY（不是 +）。 */
         if (Math.abs(attPivotY) > 1e-6) att.y = spineR4(-attPivotY * attH / 2);
         skinAtt[info.slot][info.att] = att;
+        /* 序列帧：**每一帧一个 region 附件**（2026-12-16）。
+           名字是 `<贴图名>_F<帧号>`，宽高/轴心都按**那一帧自己**的尺寸算
+           （序列帧各帧尺寸常常不一样）。attachment 轨道后面会逐帧切这些名字。 */
+        if (info.seqFrames && info.seqFrames.length > 1) {
+          info.seqFrames.forEach(function (sf2) {
+            var si2 = sf2.info;
+            var tm2 = Math.max(1, Math.max(si2.w || 1, si2.h || 1));
+            var w2 = spineR4(si2.base * ((si2.w || tm2) / tm2));
+            var h2 = spineR4(si2.base * ((si2.h || tm2) / tm2));
+            var a2 = { type: 'region', width: w2, height: h2, path: sf2.name };
+            var px2 = clamp(Number(si2.pivotX) || 0, -1, 1);
+            var py2 = clamp(Number(si2.pivotY) || 0, -1, 1);
+            if (Math.abs(px2) > 1e-6) a2.x = spineR4(-px2 * w2 / 2);
+            if (Math.abs(py2) > 1e-6) a2.y = spineR4(-py2 * h2 / 2);
+            skinAtt[info.slot][sf2.name] = a2;
+          });
+        }
       });
 
       /* ===== 拖尾导出（2026-12-08）：为每颗粒子建「骨骼链 + 蒙皮网格」 =====
@@ -31567,6 +31661,51 @@ window.addEventListener('unhandledrejection', function (event) {
             var nextSg = it.segs[si + 1];
             var at = spineTime(sg.from);
             var head = attach[attach.length - 1];
+            /* 序列帧贴图：**在粒子在世的这一段里逐帧插关键帧**
+               （2026-12-16，用户报「导出的和预览不一样」）。
+               帧时长怎么算：
+                 · fps 驱动 → 1 / fps（固定）
+                 · lifetime 驱动 → 段时长 / (帧数 × 播放次数)
+                   （段时长 sg.to - sg.from 就是这颗粒子的存活时长，
+                     和预览里 `age / life` 的口径一致；life 是随机的也没关系，
+                     每颗粒子按自己的段长算）
+               循环时帧号取模；倒序反向取；不循环 + 结束=消失时最后补一个空附件。
+               错帧开着时 boneOf[gid].seqFrames 根本不存在（没展开），
+               所以这里自然退回「一个附件挂到底」的老逻辑。 */
+          var seqF = info.seqFrames;
+          if (seqF && seqF.length > 1 && info.seqCfg) {
+            var cfgS = info.seqCfg;
+            var segLen = Math.max(1e-6, sg.to - sg.from);
+            var frameDur = (cfgS.mode === 'fps')
+              ? (1 / cfgS.fps)
+              : (segLen / (cfgS.total * cfgS.playCount));
+            var tS = sg.from;
+            var fiS = 0;
+            var guardS = 0;
+            while (tS <= sg.to + 1e-6 && guardS++ < 4096) {
+              var idxS = fiS % cfgS.total;
+              if (!cfgS.loop && fiS >= cfgS.total * cfgS.playCount) {
+                /* 播完了：保持末帧 或 摘掉附件 */
+                if (cfgS.end === 'hide') { attach.push({ time: spineTime(tS), name: null }); }
+                break;
+              }
+              if (cfgS.dir === 'reverse') idxS = cfgS.total - 1 - idxS;
+              var nmS = seqF[idxS].name;
+              var headS = attach[attach.length - 1];
+              if (!headS || headS.name !== nmS || Math.abs(headS.time - spineTime(tS)) > 1e-6) {
+                attach.push({ time: spineTime(tS), name: nmS });
+              }
+              if (cfgS.mode !== 'fps' && !cfgS.loop && fiS + 1 >= cfgS.total * cfgS.playCount) break;
+              fiS++;
+              tS += frameDur;
+            }
+            /* 这一段的收尾：段末还没摘就摘掉（和下面那条 closed 逻辑同一个目的） */
+            if (sg.closed && !(nextSg && nextSg.from <= sg.to + 1e-6)) {
+              var tailS = attach[attach.length - 1];
+              if (!tailS || tailS.name != null) attach.push({ time: spineTime(sg.to), name: null });
+            }
+            continue;
+          }
             if (!head || head.name !== info.att || Math.abs(head.time - at) > 1e-6) {
               attach.push({ time: at, name: info.att });
             }
