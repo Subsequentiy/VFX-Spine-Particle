@@ -2845,10 +2845,11 @@ body.particle-active .sidebar { display: none !important; }
    ⚠️ 注意 `.pt-hud` 本身**不能删**：右侧消息区还靠它拿到绝对定位等基础样式。 */
 .pt-hud.right { left: auto; right: 9px; pointer-events: none; cursor: default; }
 
-/* 「按住左右拖」调值的数字框（2026-12-16 按用户要求，先只给「速度」）。
-   光标用 ew-resize（左右箭头）—— 一眼能看出这一格能横着拖。 */
-.pt-num[data-num-drag] { cursor: ew-resize; }
-.pt-num[data-num-drag]:focus { cursor: text; }   /* 聚焦后要能打字，光标回调成文本 */
+/* 「按住左右拖」调值的数字框（2026-12-16 按用户要求，已下放到右栏全部数值框）。
+   光标用 ew-resize（左右箭头）—— 一眼能看出这一格能横着拖。
+   排除：`data-num-drag="0"` 的框仍然给普通文本光标。 */
+#pt-right input[type="number"]:not([data-num-drag="0"]) { cursor: ew-resize; }
+#pt-right input[type="number"]:not([data-num-drag="0"]):focus { cursor: text; }  /* 聚焦后要能打字 */
 /* 正在拖的时候：整页禁止选中文本（否则拖出一片蓝色的选区） */
 body.is-num-dragging { user-select: none; cursor: ew-resize; }
 /* ---- 性能监控面板（2026-12-15 按用户要求，画布左上角） ----
@@ -31517,10 +31518,17 @@ window.addEventListener('unhandledrejection', function (event) {
   var NUM_DRAG_PX = 2;          /* 每 2px 变化一个 step */
   var NUM_DRAG_THRESHOLD = 3;   /* 位移超过 3px 才算「拖拽」，否则当普通点击 */
 
+  /* 哪些数值框可以拖（2026-12-16 从「只给速度」下放到**全部数值**）：
+     凡是右栏里的 `input[type=number]` 都可以，不再需要逐个标 `data-num-drag`
+     （那个属性保留着，值写成 `0` 可以**显式排除**某一格）。
+     ⚠️ 委托挂在 `dom.right`（`#pt-right`）上，所以范围天然就是**粒子编辑器右栏**；
+        网格 / VFX / UV 三个视图的数值框不在这里，它们各自是另一套工具面板，
+        本轮没动（要的话再说）。 */
   function numDragEl(target) {
     if (!target || target.tagName !== 'INPUT') return null;
-    if (!target.hasAttribute || !target.hasAttribute('data-num-drag')) return null;
+    if (String(target.type || '').toLowerCase() !== 'number') return null;
     if (target.disabled || target.readOnly) return null;
+    if (target.getAttribute('data-num-drag') === '0') return null;
     return target;
   }
   function onNumDragDown(e) {
@@ -31556,8 +31564,14 @@ window.addEventListener('unhandledrejection', function (event) {
       document.body.classList.add('is-num-dragging');
     }
     e.preventDefault();                                 /* 不要选中文本 */
+    /* 每 2px 变化多少：`step` 本身，但**下限 0.01** ——
+       step 小到 0.001 的框（右栏里有 1 个）如果按 step 走，拖 2000px 才 +1，
+       根本拖不动。抬到 0.01 之后，0~1 这种范围拖 200px 刚好走完。
+       对 step >= 0.01 的框（绝大多数）**完全没有影响**，还是「每 2px 一个 step」，
+       所以「速度按整数增加」的手感一个字没变。 */
+    var unit = Math.max(numDrag.step, 0.01);
     var steps = Math.round(dx / NUM_DRAG_PX);
-    var v = numDrag.base + steps * numDrag.step;
+    var v = numDrag.base + steps * unit;
     if (numDrag.min != null && isFinite(numDrag.min)) v = Math.max(numDrag.min, v);
     if (numDrag.max != null && isFinite(numDrag.max)) v = Math.min(numDrag.max, v);
     /* 规整到 step 的整数倍（step=1 时就是整数），并抹掉浮点尾巴
@@ -31578,9 +31592,18 @@ window.addEventListener('unhandledrejection', function (event) {
     el.classList.remove('is-num-dragging');
     document.body.classList.remove('is-num-dragging');
     numDrag = null;
-    /* 松手时补一次历史结算：拖拽期间的 input 会被 160ms 窗口合并，
-       这里主动 touch 一下，保证「一段拖拽 = 一条历史」立刻就位。 */
-    if (moved && window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    /* 松手时补派一次 change：有些控件的数字框**只监听 change**（例如贴图卡片里的
+       「占比 / 轴心」数字框，见 dom.images 上那几个 change 监听），
+       拖拽中只发 input 的话它们不响应、要等松手才生效。
+       放在这里补一次，两边就都覆盖到了。
+       ⚠️ 顺序：先 change 再 touch —— change 会让那些控件写模型，
+          走完再结算历史，这一条才包含最终值。 */
+    if (moved) {
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      /* 再补一次历史结算：拖拽期间的 input 会被 160ms 窗口合并，
+         这里主动 touch 一下，保证「一段拖拽 = 一条历史」立刻就位。 */
+      if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    }
   }
   function bindNumDrag() {
     /* pointerdown 委托在右栏（元素是每次 rebuild 面板时重建的，不能逐行绑） */
