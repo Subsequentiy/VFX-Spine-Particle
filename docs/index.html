@@ -31715,6 +31715,16 @@ window.addEventListener('unhandledrejection', function (event) {
             var lastSnap = -1;
             while (tS <= sg.to + 1e-6 && guardS++ < 4096) {
               var idxS = fiS % cfgS.total;
+              /* ⚠️ **段末那一格如果是「新一轮的第 0 帧」，不写**（2026-12-16 按用户要求）：
+                 用户报「粒子在最后都透明缩小消失了，为啥最后一帧又回到了第一帧
+                 （循环的情况下这样是对的，但问题是粒子死亡了）」。
+                 根因：循环开着时 `idxS = fiS % total` 会在 fiS = total 时绕回 0，
+                 而那一刻正好落在段末（粒子死亡 / 动画到头），于是附件轨道最后一个
+                 关键帧变成 `_00` —— 粒子一边淡出缩没、一边又被贴回首帧。
+                 「循环」这件事由脚本自己的循环完成（播到末尾回到 0），**不需要在段末
+                 再显式写一组**；段末该做的是下面那块收尾（摘掉附件）。
+                 只有 fiS > 0 才判：第一帧的 idxS 本来就是 0，不能把它拦掉。 */
+              if (idxS === 0 && fiS > 0 && sg.to - tS <= 1e-6) break;
               if (!cfgS.loop && fiS >= cfgS.total * cfgS.playCount) {
                 if (cfgS.end === 'hide') {
                   var tHide = snapT(tS);
