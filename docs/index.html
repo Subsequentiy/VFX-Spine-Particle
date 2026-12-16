@@ -3094,6 +3094,20 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   background: #141720;
   overflow: hidden;
 }
+/* 「画布底色」那张卡片（2026-12-16 按用户要求补底）：
+   它是唯一一张**不带折叠头**的卡片，包在 `.pt-card` 里、里面只有一个
+   `.pt-fields` —— 而 `.pt-card` 本身只有 `position: relative`，没有底色和边框，
+   于是这一行孤零零浮在面板背景上，和其它区块（都是 `.pt-fold`，带
+   `#141720` 底 + 1px 边框 + 9px 圆角）明显不是一套。
+   这里把同一套外壳补给它（底色 / 边框 / 圆角 / 下边距都和 `.pt-fold` 对齐），
+   里面 `.pt-fields` 的 padding 已经是 9px 10px、和折叠体一致，不用再调。 */
+.pt-card.pt-card-bare {
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  margin-bottom: 8px;
+  background: #141720;
+  overflow: hidden;
+}
 .pt-fold > summary {
   list-style: none;
   display: flex; align-items: center; gap: 7px;
@@ -3966,7 +3980,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
                 · 行尾 ▾（`data-cycle-arrow`）点一下切到下一个，和「发射方向」那类行一致
               底色**不进模型**（是纯界面状态），所以值格和箭头都由 buildPanels
               那段专门的小逻辑去刷，不走 syncControls 的 data-path 那套。 -->
-      <div class="pt-card" id="pt-bg-card">
+      <div class="pt-card pt-card-bare" id="pt-bg-card">
         <div class="pt-fields">
           <div class="pt-field pt-mode-field pt-cycle-field pt-half-field" id="pt-bg-field">
             <span class="pt-label">画布底色</span>
