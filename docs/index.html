@@ -2845,6 +2845,12 @@ body.particle-active .sidebar { display: none !important; }
    ⚠️ 注意 `.pt-hud` 本身**不能删**：右侧消息区还靠它拿到绝对定位等基础样式。 */
 .pt-hud.right { left: auto; right: 9px; pointer-events: none; cursor: default; }
 
+/* 「按住左右拖」调值的数字框（2026-12-16 按用户要求，先只给「速度」）。
+   光标用 ew-resize（左右箭头）—— 一眼能看出这一格能横着拖。 */
+.pt-num[data-num-drag] { cursor: ew-resize; }
+.pt-num[data-num-drag]:focus { cursor: text; }   /* 聚焦后要能打字，光标回调成文本 */
+/* 正在拖的时候：整页禁止选中文本（否则拖出一片蓝色的选区） */
+body.is-num-dragging { user-select: none; cursor: ew-resize; }
 /* ---- 性能监控面板（2026-12-15 按用户要求，画布左上角） ----
    2026-12-15 二次调整：左上角那行 HUD 已删除，面板**接管整个左上角**
    （所以 `top` 从 34px 挪到 8px），字号 / 行距 / 内边距都放大一档
@@ -21631,6 +21637,10 @@ window.addEventListener('unhandledrejection', function (event) {
       if (opts.step != null) attrs += ' step="' + opts.step + '"';
       if (opts.min != null) attrs += ' min="' + opts.min + '"';
       if (opts.max != null) attrs += ' max="' + opts.max + '"';
+      /* 「按住左右拖」调值（2026-12-16 按用户要求，先只给「速度」试）：
+         生成时打个标记，交互逻辑统一在 bindNumDrag 里按这个属性委托。
+         下放到其它行时只要给那一行传 `numDrag: true` 即可。 */
+      if (opts.numDrag) attrs += ' data-num-drag="1"';
       return '<input class="pt-num" type="number" aria-label="' + aria + '"' +
         (when ? ' data-when="' + when + '"' : '') + attrs + '>';
     }
@@ -24586,7 +24596,7 @@ window.addEventListener('unhandledrejection', function (event) {
          留着可点只会让人以为它还在起作用。offWhen 存的是「什么时候能用」，
          这里写成「漩涡没开」—— 开了就整行 pt-off + 控件 disabled。
          值照常显示，方便关掉漩涡之后恢复原样。 */
-      fModeRow('速度', 'base.speedMode', 'base.speedMin', 'base.speedMax', { step: 1, offWhen: 'modifiers.swirl.enabled!=true;modifiers.forcesOn!=true,modifiers.swirl.enabled!=true;modifiers.forces.<SEL>.mode!=absorb' }) +
+      fModeRow('速度', 'base.speedMode', 'base.speedMin', 'base.speedMax', { step: 1, numDrag: true, min: 0, offWhen: 'modifiers.swirl.enabled!=true;modifiers.forcesOn!=true,modifiers.swirl.enabled!=true;modifiers.forces.<SEL>.mode!=absorb' }) +
       fModeRow('生命', 'base.lifeMode', 'base.lifeMin', 'base.lifeMax', { step: 0.1, min: 0.02, max: TIMELINE_MAX }) +
       /* 「大小」固定 / 随机各有各的默认值（1 / 0.5~1），固定值走单独的
          base.scale 字段，所以这里要把 fixedPath 指过去。
@@ -31480,8 +31490,110 @@ window.addEventListener('unhandledrejection', function (event) {
     }, { passive: true });
   }
 
+  /* ==================================================================
+     数值框「按住左键左右拖」调值（2026-12-16 按用户要求）
+     ==================================================================
+     用户原话：「给粒子基础属性的速度增加（鼠标点住数值左拉减少右拉增加，按整数增加）
+     先实验这一个可以的话，再下放到其他」。
+
+     行为：
+       · 左拉 → 减小；右拉 → 增大
+       · 每 `NUM_DRAG_PX`（2px）变化**一个 step**（速度的 step = 1，所以就是「按整数增加」）
+       · 拖动中实时生效（画面跟着变），松手时记一条历史
+
+     ⚠️ 几个必须处理的坑：
+       1. **不能把「点一下想打字」也吃掉**：只有位移超过 `NUM_DRAG_THRESHOLD`
+          才开始拖拽；没超过就完全不管，浏览器照常聚焦、能输入。
+       2. **拖起来要主动 `blur()`**：`syncPath` 有一条保护 ——
+          「正在输入的数字框不回写」（见 syncPath 里那句 `el === document.activeElement`）。
+          拖拽时框是聚焦的，不 blur 的话数字**不会跟着动**（模型变了、框还停在旧值）。
+       3. **事件挂在 document 上而不是元素上**：拖拽很容易把指针拖出那个小小的
+          输入框（甚至拖出窗口），挂元素上中途就收不到 move 了。
+       4. **拖拽期间要 `preventDefault`**：否则会变成选中数字文本，拖出一片蓝色。
+
+     怎么扩展：给要支持的行加 `data-num-drag`（`fModeRow` 传 `numDrag: true`
+     就会打上），本函数按属性委托，不用逐行写逻辑。 */
+  var numDrag = null;
+  var NUM_DRAG_PX = 2;          /* 每 2px 变化一个 step */
+  var NUM_DRAG_THRESHOLD = 3;   /* 位移超过 3px 才算「拖拽」，否则当普通点击 */
+
+  function numDragEl(target) {
+    if (!target || target.tagName !== 'INPUT') return null;
+    if (!target.hasAttribute || !target.hasAttribute('data-num-drag')) return null;
+    if (target.disabled || target.readOnly) return null;
+    return target;
+  }
+  function onNumDragDown(e) {
+    if (numDrag) return;                       /* 已经在拖了，忽略 */
+    if (e.button !== 0) return;                /* 只认左键 */
+    var el = numDragEl(e.target);
+    if (!el) return;
+    var step = Number(el.getAttribute('step'));
+    if (!isFinite(step) || step <= 0) step = 1;
+    numDrag = {
+      el: el,
+      x0: e.clientX,
+      base: Number(el.value) || 0,
+      step: step,
+      min: el.hasAttribute('min') ? Number(el.getAttribute('min')) : null,
+      max: el.hasAttribute('max') ? Number(el.getAttribute('max')) : null,
+      moved: false,
+      pid: e.pointerId
+    };
+    /* ⚠️ 这里**故意不** preventDefault：没拖动时这一下要能正常聚焦 / 输入。 */
+  }
+  function onNumDragMove(e) {
+    if (!numDrag || e.pointerId !== numDrag.pid) return;
+    var el = numDrag.el;
+    if (!el.isConnected) { onNumDragUp(e); return; }   /* 面板被重建了，收尾 */
+    var dx = e.clientX - numDrag.x0;
+    if (!numDrag.moved) {
+      if (Math.abs(dx) < NUM_DRAG_THRESHOLD) return;   /* 还没到阈值，当点击处理 */
+      numDrag.moved = true;
+      /* 关键：blur 掉，否则 syncPath 的「正在输入不回写」保护会让数字不动 */
+      el.blur();
+      el.classList.add('is-num-dragging');
+      document.body.classList.add('is-num-dragging');
+    }
+    e.preventDefault();                                 /* 不要选中文本 */
+    var steps = Math.round(dx / NUM_DRAG_PX);
+    var v = numDrag.base + steps * numDrag.step;
+    if (numDrag.min != null && isFinite(numDrag.min)) v = Math.max(numDrag.min, v);
+    if (numDrag.max != null && isFinite(numDrag.max)) v = Math.min(numDrag.max, v);
+    /* 规整到 step 的整数倍（step=1 时就是整数），并抹掉浮点尾巴
+       （0.1 这种 step 累加会出 0.30000000000000004） */
+    v = Math.round(v / numDrag.step) * numDrag.step;
+    v = Number(v.toFixed(6));
+    var txt = String(v);
+    if (el.value === txt) return;
+    el.value = txt;
+    /* 派发 input：走原有的 onFieldInput（写模型 + 联动 + 重算），
+       同时 document 捕获阶段的历史调度会自动收下（且 160ms 内按控件合并成一条）。 */
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function onNumDragUp(e) {
+    if (!numDrag) return;
+    if (e && e.pointerId != null && e.pointerId !== numDrag.pid) return;
+    var el = numDrag.el, moved = numDrag.moved;
+    el.classList.remove('is-num-dragging');
+    document.body.classList.remove('is-num-dragging');
+    numDrag = null;
+    /* 松手时补一次历史结算：拖拽期间的 input 会被 160ms 窗口合并，
+       这里主动 touch 一下，保证「一段拖拽 = 一条历史」立刻就位。 */
+    if (moved && window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+  function bindNumDrag() {
+    /* pointerdown 委托在右栏（元素是每次 rebuild 面板时重建的，不能逐行绑） */
+    if (dom.right) dom.right.addEventListener('pointerdown', onNumDragDown);
+    /* move / up 挂 document：拖出输入框、拖出窗口都要还能跟住 */
+    document.addEventListener('pointermove', onNumDragMove, { passive: false });
+    document.addEventListener('pointerup', onNumDragUp);
+    document.addEventListener('pointercancel', onNumDragUp);
+  }
+
   function bind() {
     bindViewport();
+    bindNumDrag();
     dom.play.addEventListener('click', function () {
       /* 停在末尾时再按播放（循环关掉才会停在那儿）：先回开头，
          不然只会往前推一帧就又到末尾、立刻停住。 */
