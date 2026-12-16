@@ -2581,12 +2581,22 @@ body.particle-active .sidebar { display: none !important; }
 /* 碰撞体管理条（2026-12-11）：下拉占满剩余宽度，三颗按钮**固定宽度、不许压缩**
    —— 以前它们和下拉一起 `flex: 1 1 0`，右栏一窄就全被挤成一条缝，
    「复制 ⧉」几乎点不到。 */
-.pt-col-bar { align-items: center; }
-.pt-col-bar > .pt-select { flex: 1 1 auto; min-width: 0; width: auto; height: 24px; }
-.pt-col-bar > .pt-track-btn { flex: 0 0 auto; width: 28px; padding: 0; font-size: 12px; }
+/* `.pt-col-bar` 那三条 2026-12-16 删掉了 —— 碰撞体的「＋ / ✕」按用户要求
+   挪到值格**前面**、并进「当前碰撞体」那一行，独立的管理条已经不存在了。 */
 /* 碰撞块（2026-12-11）：整块嵌在影响器里，和拖尾一样是个「块」——
    和上下模块之间留一点间距，块内的行沿用全局 .pt-field 布局，自动对齐。
    折叠时的 data-when 由 updateVisibility 处理（总开关关掉整块隐藏）。 */
+/* 「当前碰撞体」这一行的五列布局（2026-12-16 按用户要求：＋ / ✕ 放到值格前面）：
+     标签(1fr) | ＋(24) | ✕(24) | 值格(78) | ▾(18)
+   值格固定 78px、▾ 18px —— 和工具里其它「值格 + 行尾 ▾」的行**右边缘同一条线**
+   （1843 / 1867）。用 `#pt-right` 前缀是因为要压过 `.pt-half-field` 的三列定义
+   （两者特异性相同，靠 id 保证这一条赢）。 */
+#pt-right .pt-field.pt-col-row {
+  grid-template-columns: minmax(0, 1fr) 24px 24px 78px 18px;
+}
+/* 行内那两颗小方块按钮：复用 `.pt-track-btn` 的配色，只把尺寸收成方格 */
+.pt-col-mini { width: 24px; height: 24px; padding: 0; font-size: 12px; line-height: 1; }
+
 .pt-collider-block { margin: 2px 0 6px; }
 /* ⚠️ `padding: 0` 是 2026-12-16 按用户要求补的（「碰撞的形状和响应模式的框
    跟别的不一样大小，改成一样的」）——真正的病根是**双层内边距**：
@@ -18107,26 +18117,22 @@ window.addEventListener('unhandledrejection', function (event) {
     var vis = P + 'enabled=true';
     var type = String(cur.type);
     var html =
-      /* 「当前碰撞体」改成「值格 + 行外 ▾」+ 新建 / 删除（2026-12-16 按用户要求）。
-         原来是一个原生 `<select>` 加 ＋ ⧉ ✕ 三颗按钮：
-           · 原生下拉的箭头在**框内**，和工具里其它「值格 + 行尾 ▾」的行不一致
-             （用户原话：「切换按钮放到框外」）；
-           · ⧉ 复制按用户要求**删除**。
-         现在照「当前轨道」那一行（pt-cycle-val + pt-cycle-arrow）做：
-         值格显示当前碰撞体名字、点行尾那颗 ▾ 切到下一个。
-         ⚠️ 用 fCycle 那套 `.pt-cycle-arrow`（内含 `.pt-mode-arrow` 三角），
-            不是 `.pt-mode-arrow` 本身 —— 后者是纯三角 span（0×0、不接收指针），
-            直接当按钮用会看不见也点不着。 */
+      /* 「当前碰撞体」这一行：标签 / ＋ / ✕ / 值格 / ▾（2026-12-16 按用户要求）。
+         演变过程（每一版都是用户点着图提的）：
+           ① 原生 `<select>` + ＋ ⧉ ✕ 三颗按钮（同一行、按钮在下拉右边）
+           ② 箭头要在框外 → 换成「值格 + 行尾 ▾」，按钮另起一行（.pt-col-bar）
+           ③ 现在：＋ / ✕ 挪到**值格前面**（用户图 1 红框的位置），
+              并删掉那一行独立的管理条 —— 少一行、和别的行一样高。
+         ⚠️ 五列布局必须用 `.pt-col-row` 自己定义（见 CSS）：
+            `.pt-half-field` 是三列，塞五样东西会被挤成一团。 */
       '<div class="pt-field pt-mode-field pt-half-field pt-track-row pt-col-row">' +
         '<span class="pt-label">当前碰撞体</span>' +
+        '<button class="pt-track-btn pt-col-mini" type="button" data-col-add="1" aria-label="新建碰撞体">＋</button>' +
+        '<button class="pt-track-btn pt-col-mini danger" type="button" data-col-del="1" aria-label="删除当前碰撞体">✕</button>' +
         '<span class="pt-cycle-val pt-col-val" data-col-pick aria-label="当前碰撞体">' +
           escapeHtml(colName(cur)) + '</span>' +
         '<button class="pt-cycle-arrow" type="button" data-col-pick-arrow aria-label="当前碰撞体：切换到下一个">' +
           '<span class="pt-mode-arrow"></span></button>' +
-      '</div>' +
-      '<div class="pt-track-bar pt-col-bar">' +
-        '<button class="pt-track-btn" type="button" data-col-add="1">＋ 新建</button>' +
-        '<button class="pt-track-btn danger" type="button" data-col-del="1">✕ 删除</button>' +
       '</div>' +
       /* ⚠️ 2026-12-11 按用户要求**删掉「启用」开关**：
          「碰撞体的启用 UI 和开关删掉，添加了即是启用」。
