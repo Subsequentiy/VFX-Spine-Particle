@@ -27370,6 +27370,11 @@ window.addEventListener('unhandledrejection', function (event) {
             ? Math.max(0.1, Number(im.sequencePlayCount)) : 1,
           sequenceOffsetEnable: !!(im && im.sequenceOffsetEnable),
           sequenceOffsetMax: (im && Number(im.sequenceOffsetMax)) || 0,
+          /* 「这张序列是通过合并 <n> 张贴图来的」（2026-12-16）：
+             关掉「序列」时要把它们还原回贴图列表。不存的话「存盘 → 重新打开 →
+             关闭序列」就还原不出来了（少了那 15 张）。
+             老工程没有这个字段 → 0（等于「不是合并来的」，关掉时只切模式）。 */
+          mergedFrames: (im && Number(im.mergedFrames)) || 0,
           url: '',          /* 空 = 还没认领到像素，渲染时走默认白块 */
           img: null
         };
@@ -27636,11 +27641,12 @@ window.addEventListener('unhandledrejection', function (event) {
     var isFps = String(im.sequenceMode || '') === 'fps';
     var loopOn = im.sequenceLoop !== false;
     var rows = '';
-    /* 帧列表：张数 + 导入 / 清除 */
+    /* 帧列表：张数 + 导入（2026-12-16 按用户要求删掉「清除」按钮 ——
+       清空帧列表让那张贴图变成「有序列帧却没有帧」的空壳，没意义；
+       要换图直接「选择」重新导入即可，要回到单张在标题行关掉「序列」。） */
     rows += '<span class="pt-img-row pt-field">' +
       '<span class="pt-img-cap">帧（' + n + '）</span>' +
       '<button class="pt-img-seq-btn" type="button" data-img-seq-pick="' + i + '">选择</button>' +
-      '<button class="pt-img-seq-btn" type="button" data-img-seq-clear="' + i + '">清除</button>' +
       '</span>';
     /* 帧率：只在「帧率」驱动下出现（「全程」模式下没有帧率这回事） */
     if (isFps) {
@@ -28616,18 +28622,6 @@ window.addEventListener('unhandledrejection', function (event) {
       return true;
     }
 
-    /* 清除帧 */
-    var cl = t.closest('[data-img-seq-clear]');
-    if (cl) {
-      var ci = parseInt(cl.getAttribute('data-img-seq-clear'), 10);
-      var cim = imgs && imgs[ci];
-      if (cim && (cim.sequenceData || []).length) {
-        cim.sequenceData = [];
-        refreshSeqImage(ci);
-        status('已清除序列帧图片', 2000);
-      }
-      return true;
-    }
 
     /* 播放驱动：全程（lifetime）/ 帧率（fps） */
     var md = t.closest('[data-img-seq-mode-toggle]');
@@ -33529,9 +33523,19 @@ window.addEventListener('unhandledrejection', function (event) {
               host.sequenceData = imgsT.map(function (im) {
                 return { name: im.name || 'frame.png', url: im.url || '', w: 0, h: 0 };
               }).filter(function (f) { return !!f.url; });
-              /* 其余几张移除（它们已经作为帧进了 host 的帧列表）。
-                 注意：不是删它们的像素，只是把它们从 appearance.images 里摘掉 ——
-                 url 还留在 host.sequenceData 里。 */
+              /* 权重取**各张之和**：16 张各自的 weight 合起来才是这「一张」贴图
+                 在抽取里该占的份量，不然合并后它只剩 1/16。 */
+              var wSum = 0;
+              imgsT.forEach(function (im) {
+                var wv = Number(im.weight);
+                wSum += (isFinite(wv) && wv > 0) ? wv : 1;
+              });
+              host.weight = wSum;
+              /* 记下「这是一次合并」（2026-12-16）：关掉「序列」时要把它们**还原**
+                 回贴图列表，而不是只切个模式 —— 用户报「关闭序列时就剩一张图了，
+                 剩下 15 张不见了」。用户手动导帧建的序列没有这个标记，
+                 关掉时只切模式、序列保留。 */
+              host.mergedFrames = host.sequenceData.length;
               imgsT.length = 1;
               imgsT[0] = host;
               status('已把 ' + host.sequenceData.length + ' 张图合成为一个序列帧', 3000);
@@ -33546,9 +33550,52 @@ window.addEventListener('unhandledrejection', function (event) {
               status('全部贴图已切到序列帧模式', 2000);
             }
           } else {
-            /* 关掉「序列」：切回单张。帧列表**保留**（下次再开还能用）。 */
-            imgsT.forEach(function (im) { im.type = 'static'; });
-            status('全部贴图已切回单张模式', 2000);
+            /* 关掉「序列」（2026-12-16 按用户要求「关闭序列时剩下 15 张不见了」）：
+               · 如果是**合并来的**（`mergedFrames` 有值）→ 把帧列表**拆回**贴图列表，
+                 一张帧还原成一张贴图（序号 / 名称 / 权重都照原样，权重按张数平均分）。
+                 这才是「关掉序列就回到导入时的样子」。
+               · 否则（用户手动导帧建的序列 / 单张）→ 只切回单张，序列保留
+                 （和以前一样，下次再开还能用）。 */
+            var restoredAny = false;
+            for (var mi = imgsT.length - 1; mi >= 0; mi--) {
+              var mm = imgsT[mi];
+              var mf = Number(mm.mergedFrames) || 0;
+              if (mf > 1 && (mm.sequenceData || []).length >= mf) {
+                var back = mm.sequenceData.map(function (f) {
+                  return {
+                    id: mm.id + '_m' + Math.random().toString(36).slice(2, 8),
+                    name: f.name || 'frame.png',
+                    weight: 1,
+                    scale: mm.scale, pivotX: mm.pivotX, pivotY: mm.pivotY,
+                    blend: mm.blend, color: mm.color, colorAlpha: mm.colorAlpha,
+                    url: f.url || '', img: (f.url ? (frameImgFor(f.url) || null) : null),
+                    type: 'static', sequenceData: [],
+                    sequenceMode: mm.sequenceMode, sequenceFps: mm.sequenceFps,
+                    sequenceLoop: mm.sequenceLoop, sequenceLoopDir: mm.sequenceLoopDir,
+                    sequenceEnd: mm.sequenceEnd, sequencePlayCount: mm.sequencePlayCount,
+                    sequenceOffsetEnable: mm.sequenceOffsetEnable, sequenceOffsetMax: mm.sequenceOffsetMax
+                  };
+                });
+                /* 第一张就用原 host 的 id（位置不变），其余插在它后面。
+                   ⚠️ 权重这里一律先置 1，交给下面的「按张数平均」统一摊 ——
+                      不能让第一张继承 `mm.weight`，那是**合并后的总和**
+                      （16 张合成时它是 16），继承下去总和会变成 16+15=31，
+                      平均完每张变成 1.9375，占比显示就全错了。 */
+                back[0].id = mm.id;
+                back[0].weight = 1;
+                Array.prototype.splice.apply(imgsT, [mi, 1].concat(back));
+                restoredAny = true;
+              } else {
+                mm.type = 'static';
+              }
+            }
+            /* 权重按张数平均（还原回来的那张是 1，具体数值交给占比滑块/默认等分） */
+            if (restoredAny && imgsT.length) {
+              var sumW = 0;
+              imgsT.forEach(function (im) { var wv2 = Number(im.weight); sumW += (isFinite(wv2) && wv2 > 0) ? wv2 : 1; });
+              imgsT.forEach(function (im) { im.weight = Math.max(1, sumW / imgsT.length); });
+            }
+            status(restoredAny ? ('已还原为 ' + imgsT.length + ' 张贴图') : '全部贴图已切回单张模式', 2400);
           }
         } else if (tgFps) {
           var toFps = tgFps.checked;
