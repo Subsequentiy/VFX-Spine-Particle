@@ -2159,6 +2159,17 @@ body.particle-active .sidebar { display: none !important; }
   padding: 6px 2px; font-size: 11px;
   color: color-mix(in srgb, #9aa0ae calc(var(--ui-accent-inv) * 100%), #000);
 }
+/* 图片列表的标题行（可点展开 / 收起，2026-12-16 按用户要求加）。
+   和列表行同样的高度观感，右侧一颗 ▸ / ▾ 表示当前状态。 */
+.pt-frames-list-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 6px; border-radius: 6px;
+  background: #14161c; border: 1px solid var(--line-soft);
+  font-size: 11px; color: var(--text-2); cursor: pointer;
+  user-select: none;
+}
+.pt-frames-list-head:hover { border-color: var(--line); }
+.pt-frames-caret { flex: none; font-size: 11px; color: var(--muted); }
 /* 序列帧面板里的提示行（图片列表下面那行小字） */
 .pt-hint {
   display: block; font-size: 10.5px; line-height: 1.5;
@@ -2587,12 +2598,15 @@ body.particle-active .sidebar { display: none !important; }
    和上下模块之间留一点间距，块内的行沿用全局 .pt-field 布局，自动对齐。
    折叠时的 data-when 由 updateVisibility 处理（总开关关掉整块隐藏）。 */
 /* 「当前碰撞体」这一行的五列布局（2026-12-16 按用户要求：＋ / ✕ 放到值格前面）：
-     标签(1fr) | ＋(24) | ✕(24) | 值格(78) | ▾(18)
-   值格固定 78px、▾ 18px —— 和工具里其它「值格 + 行尾 ▾」的行**右边缘同一条线**
-   （1843 / 1867）。用 `#pt-right` 前缀是因为要压过 `.pt-half-field` 的三列定义
-   （两者特异性相同，靠 id 保证这一条赢）。 */
+     标签(1fr) | ＋(24) | ✕(24) | 值格(W) | ▾(18)
+   ⚠️ 值格那一列**必须用和其它行同一个算式**（`calc((100% - 82 - 12 - 18 - 5) / 2)`，
+      也就是「半宽行」的标准宽度），不能写死像素 ——
+      第一版我写的是 `78px`，在当前右栏宽度下碰巧和其它行一样，但**右栏一变窄就露馅**：
+      实测窗口 900px（右栏 276px）时，这一行的值格仍是 78px，而形状 / 半径那些行
+      跟列宽缩到 57px —— 用户看到的「碰撞体的选择输入框没有和右边对齐」就是这个。
+      换成同一个算式之后所有行共用一套基准，任何宽度下都同宽、左边缘也对齐。 */
 #pt-right .pt-field.pt-col-row {
-  grid-template-columns: minmax(0, 1fr) 24px 24px 78px 18px;
+  grid-template-columns: minmax(0, 1fr) 24px 24px calc((100% - 82px - 12px - 18px - 5px) / 2) 18px;
 }
 /* 行内那两颗小方块按钮：复用 `.pt-track-btn` 的配色，只把尺寸收成方格 */
 .pt-col-mini { width: 24px; height: 24px; padding: 0; font-size: 12px; line-height: 1; }
@@ -2812,7 +2826,19 @@ body.particle-active .sidebar { display: none !important; }
 /* 「画布底色」那一行的值格（2026-12-15）：`.pt-cycle-val` 默认 width:100%，
    盒模型和 `.pt-num` 差 1px（数字框是固定 78px）。这里锁成 78px，
    右边缘才和整列数字框严格对齐。 */
-#pt-right .pt-field.pt-half-field > .pt-cycle-val { width: 78px; }
+/* ⚠️ 这里原来有一条 `#pt-right .pt-field.pt-half-field > .pt-cycle-val { width: 78px; }`
+   —— 2026-12-16 按用户要求**删掉**（用户报「碰撞体的选择输入框没有和右边对齐，
+   响应模式和形状的选择框宽了点，仔细检查」）。
+   那条规则是 2026-12-15 为「画布底色」那一行加的（当时量到它的值格比数字框多 1px），
+   但它是个**写死的绝对值**，而 `.pt-num` 在 `.pt-val-field` 里是 `width: 100%`
+   （跟着列宽 `calc((100% - 82 - 12 - 18 - 5) / 2)` 走）。于是出现**两套基准**：
+     · 半宽行的值格（形状 / 响应模式 / 画布底色…）→ 恒 78px
+     · val-field 行的数字框（半径 / 反弹 / 摩擦…）→ 跟列宽
+   在右栏内容宽正好 273px 时，列宽算出来也是 78，两者**碰巧一致**；
+   一旦窗口宽度变化（右栏是弹性的）列宽就跟着变，而写死的 78 不变 —— 于是
+   「值格比数字框宽/窄一点、右边缘差几个像素」就露出来了。
+   删掉之后值格回到 `.pt-cycle-val` 自己的 `width: 100%`，和数字框**同一个基准**，
+   任何窗口宽度下都对齐。 */
 
 /* 行内金色片段（2026-12-15 按用户要求）：只把标题里**某一个词**染金，
    用在「拖尾（实验性）」「复用骨骼（实验性）」这种 —— 用户要的是
@@ -24752,18 +24778,32 @@ window.addEventListener('unhandledrejection', function (event) {
     renderFramesList();
   }
 
+  /* 图片列表的展开 / 收起（2026-12-16 按用户要求「序列图增加展开关上功能，
+     导入后默认关上」）。
+     ⚠️ 默认**收起**：序列帧动辄几十张图，全展开会把右栏撑得很长、参数行全被推下去。
+        收起后只留一行「序列帧图片 N 张 ▸」，点它展开看缩略图。
+     ⚠️ 这个标记是模块级的、不随面板重建丢失 —— `buildFramesPanel` 只在切换系统时
+        重建 DOM，`renderFramesList` 每次都会读它。 */
+  var framesListCollapsed = true;
+
   /* 图片列表（缩略图 + 名字 + 单张删除）。缩略图直接用同一个 url，
-     浏览器会复用已解码的那张图，不会重复下载。 */
+     浏览器会复用已解码的那张图，不会重复下载。
+     顶部那一行是可点的「展开 / 收起」标题（见 framesListCollapsed）。 */
   function renderFramesList() {
     var host = document.getElementById('pt-frames-list');
     if (!host) return;
     var fr = (sys() && sys().frames) || {};
     var list = fr.list || [];
+    var head = '<div class="pt-frames-list-head" id="pt-frames-list-head">' +
+      '<span>序列帧图片 ' + list.length + ' 张</span>' +
+      '<span class="pt-frames-caret" aria-hidden="true">' + (framesListCollapsed ? '\u25B8' : '\u25BE') + '</span>' +
+      '</div>';
     if (!list.length) {
-      host.innerHTML = '<div class="pt-frames-empty">还没有选择图片</div>';
+      host.innerHTML = head + '<div class="pt-frames-empty">还没有选择图片</div>';
       return;
     }
-    var html = '';
+    if (framesListCollapsed) { host.innerHTML = head; return; }
+    var html = head;
     for (var i = 0; i < list.length; i++) {
       html += '<div class="pt-frames-item" data-frame-idx="' + i + '">' +
         '<img src="' + escapeHtml(list[i].url || '') + '" alt="">' +
@@ -32289,6 +32329,31 @@ window.addEventListener('unhandledrejection', function (event) {
       setPlaying(!playing);
     });
     if (dom.exportSpine) dom.exportSpine.addEventListener('click', exportSpine);
+    /* Ctrl / Cmd + M = 导出 Spine（2026-12-16 按用户要求新增的快捷键）。
+       ⚠️ 挂在**右栏**（`dom.right`）而不是 window：
+          2026-11-05 用户明确要求删掉所有全局热键，只留下 Ctrl+Z / Ctrl+Y。
+          这个新键是用户点名要的，挂右栏能保证「在粒子编辑器里按才生效」，
+          不会在网格 / VFX / UV 那些视图里误触发。
+       ⚠️ 只认「Ctrl+M」，不认 Shift/Alt 组合，并且输入框里也照常生效 ——
+          导出是「随时想按」的动作，不像撤消那样要避开原生文本框撤销。
+          但仍然避开「正在输入的重命名框」（那种地方按 M 是在打字）。 */
+    if (dom.right) {
+      dom.right.addEventListener('keydown', function (event) {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+        if (String(event.key || '').toLowerCase() !== 'm') return;
+        var t = event.target;
+        /* 重命名输入框（没有 data-path 的纯文字框）里不抢键 */
+        if (t && t.tagName === 'INPUT' && /^(text|search)$/i.test(t.type || 'text') &&
+            !(t.getAttribute && t.getAttribute('data-path'))) return;
+        /* 重入保护用**粒子编辑器自己的** `spineBusy`（exportSpine 开头也是查它）——
+           ⚠️ 不能写 `ui.exporting`：那是**网格 / VFX 那个 IIFE** 里的变量，
+              粒子编辑器这个块里根本没有 `ui`，写了就是 ReferenceError
+              （实测按 Ctrl+M 直接抛「ui is not defined」，导出压根没跑）。 */
+        if (spineBusy || recBusy) return;
+        event.preventDefault();
+        exportSpine();
+      });
+    }
     /* 工程存取（2026-11-13）。导入是破坏性的：先确认，再让用户选文件。
        confirm 放在按钮这一层而不是 applyProject 里 —— 取消选文件也算「没打算
        导入」，不该先弹一次确认。 */
@@ -33044,6 +33109,13 @@ window.addEventListener('unhandledrejection', function (event) {
         if (pick) { if (dom.framesInput) dom.framesInput.click(); return; }
         var clear = event.target.closest && event.target.closest('#pt-frames-clear');
         if (clear) { clearAllFramesImages(); return; }
+        /* 图片列表的展开 / 收起（2026-12-16 按用户要求加） */
+        var listHead = event.target.closest && event.target.closest('#pt-frames-list-head');
+        if (listHead) {
+          framesListCollapsed = !framesListCollapsed;
+          renderFramesList();
+          return;
+        }
         var del = event.target.closest && event.target.closest('[data-frame-del]');
         if (del) {
           var di = parseInt(del.getAttribute('data-frame-del'), 10);
@@ -33195,7 +33267,12 @@ window.addEventListener('unhandledrejection', function (event) {
       animNames: { born: animNames.born, idle: animNames.idle, die: animNames.die },
       bg: { url: bgLayer.url, img: bgLayer.img, name: bgLayer.name, show: bgLayer.show },
       /* 轨道（2026-12-05）：拖节点 / 加点 / 删点都要能撤销 */
-      tracks: clone(tracks)
+      tracks: clone(tracks),
+      /* 碰撞体（2026-12-16 补）：**原来快照里没有它** —— 改碰撞体的数值
+         （半径 / 反弹 / 摩擦…）不进撤销栈，Ctrl+Z 只能退到上一步别的操作，
+         用户报的「拖动数值后撤回撤回的是上一步」根子就在这。
+         colliders 是场景级数组（不在 systems 里），所以要单独列一项。 */
+      colliders: clone(colliders)
     };
   }
 
@@ -33230,6 +33307,14 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 轨道也进指纹（2026-12-05）：拖节点必须能撤销。
          放在末尾单独一段，系统的部分保持原样。
          closed / color 一起进 —— 勾闭合、改颜色同样是用户能看见的编辑动作。 */
+      /* 碰撞体也进指纹（2026-12-16 补）：historyCommit 是「指纹没变就不记历史」，
+         指纹漏掉 colliders 的话，改碰撞体参数**永远不会进撤销栈**。 */
+      '|CL:' + JSON.stringify(colliders.map(function (c) {
+        return [c.id, c.name, c.type, c.enabled, c.x, c.y, c.rotation,
+          c.radius, c.radiusX, c.radiusY, c.width, c.height, c.sides,
+          c.bounce, c.friction, c.responseMode, c.followTrackEnabled, c.trackId,
+          c.points, c.trackCustom];
+      })) +
       '|TK:' + JSON.stringify(tracks.map(function (t) {
         return [t.id, t.name, !!t.closed, t.color || '', t.visible !== false, (t.nodes || []).map(function (n) {
           return [n.x, n.y, n.inX, n.inY, n.outX, n.outY];
@@ -33265,6 +33350,20 @@ window.addEventListener('unhandledrejection', function (event) {
         if (f && f.trackId && !trackById(f.trackId)) f.trackId = '';
       });
     }
+    /* 碰撞体跟着快照一起回来（2026-12-16 补）。
+       ⚠️ 三个地方要一起补才算「碰撞体能撤销」：
+           ① 快照（particleHistorySnapshot）—— 不存的话还原时没数据
+           ② 指纹（particleHistorySignature）—— historyCommit 是「指纹没变就不记历史」，
+              指纹不包含碰撞体的话改了也白改，根本不会产生一条历史
+           ③ 这里 —— 存了也记了，但不还原等于没存
+       三处都补上之后，改碰撞体的半径 / 反弹 / 摩擦… 才能 Ctrl+Z 退回去。
+       `colliderSel` 也要跟着复位到还存在的那一个上（可能被撤销「删掉」了）。 */
+    if (snap.colliders) {
+      colliders = clone(snap.colliders);
+      if (!colliderSel || !colliderById(colliderSel)) {
+        colliderSel = colliders.length ? colliders[0].id : '';
+      }
+    }
     /* 动画名跟着快照一起回来（2026-11-12 起可双击改，要能 Ctrl+Z 撤销） */
     if (snap.animNames) {
       animNames = {
@@ -33278,6 +33377,11 @@ window.addEventListener('unhandledrejection', function (event) {
     renderList();
     renderImages();
     syncControls();
+    /* 碰撞体面板要单独重绘（2026-12-16 补）：它不是 buildPanels 生成的，
+       而是 renderColliderPanel() 单独渲染到 #pt-collider-fields。
+       放在 syncControls **之后** —— syncControls 有可能重建 #pt-panels，
+       面板元素是新的，必须在它之后再往里写。 */
+    if (typeof renderColliderPanel === 'function') renderColliderPanel();
     syncBgButtons();
     syncRecControls();
     refreshAnimPreview();
