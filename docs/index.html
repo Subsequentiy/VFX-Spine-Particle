@@ -4079,6 +4079,18 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           <div class="pt-field full">
             <span class="pt-gold-hint">仅「持续」发射且不开首尾循环、不开拖尾时可用</span>
           </div>
+          <!-- 导出序列帧（2026-12-16 按用户要求加在导出设置里，**默认关闭**）。
+               这是**全局**开关（不像「复用骨骼」那样挂在每个系统的 fx 上）：
+               它管的是「整份导出里要不要带上序列帧系统」，属于导出设置本身。
+               开着时序列帧会被导成「一个 slot + 每帧一个 region + attachment 轨道」
+               （见 buildFramesPart），关着时跳过并在报告里说明。 -->
+          <div class="pt-field">
+            <span class="pt-label">导出序列帧<span class="pt-gold-inline">（实验性）</span></span>
+            <label class="pt-switch"><input type="checkbox" id="fx-export-frames" aria-label="导出序列帧"><i></i></label>
+          </div>
+          <div class="pt-field full">
+            <span class="pt-gold-hint">开启后序列帧会导成逐帧切换的附件轨道（需另配贴图）</span>
+          </div>
           <div class="pt-field full"><button class="pt-btn" id="fx-check" type="button">检查导出</button></div>
           <div id="fx-report" style="font-size:11px;overflow-wrap:anywhere;line-height:1.5;grid-column:1/-1"></div>
           <div class="pt-field full">
@@ -15039,10 +15051,17 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 播放帧率（每秒几帧）。默认 **30**（2026-12-16 按用户要求从 12 改成 30）——
            和工具的 SPINE_FPS / 录制帧率一致，序列帧播起来就是「一帧对一帧」。 */
         fps: 30,
-        /* 循环：开着播到底回到第 0 帧接着播；关掉播完停在最后一帧。
+        /* 循环：开着播到底回到第 0 帧接着播；关掉播完之后按下面的 `end` 处理。
            默认 **false**（2026-12-16 按用户要求从 true 改成 false）——
            序列帧多数是「播一次就完」的特效（爆炸、打击），默认循环反而要每次去关。 */
         loop: false,
+        /* 播完怎么办（2026-12-16 按用户要求加）：'hide' = 消失 / 'hold' = 保持最后一帧。
+           默认 **hide（消失）**（用户原话「序列帧不开循环最后一帧不会消失」——
+           他要的是播完就没了）。
+           ⚠️ 参考站1（miaomiaospineparticle）在这一处是「保持末帧」为主、另给一个
+              「隐藏」选项，源码里那句注释自己都写着 `// Hold or Hide?`；
+              我们按用户要求把默认定为「消失」，同时把两个选项都做出来。 */
+        end: 'hide',
         /* 缩放（按图片原始尺寸的倍率，长边为基准）。
            ⚠️ 界面上那一行 2026-12-16 已按用户要求删除（大小改用系统级缩放）；
               这个字段只为读老工程保留，`frameDrawInfo` 已经不读它了。 */
@@ -15994,6 +16013,8 @@ window.addEventListener('unhandledrejection', function (event) {
   function syncExtras(){
     const fx=extra(sys());
     if(fxEl('reuse'))fxEl('reuse').checked=!!fx.reuse;
+    /* 「导出序列帧」是全局开关（不在 fx 里），这里把勾选框状态刷成它的值 */
+    if(fxEl('export-frames'))fxEl('export-frames').checked=!!exportFramesOn;
     /* 轮廓信息现在显示在「轮廓图片」那一行的输入框里（见 buildPanels），
        这里同步它 —— 文件名优先用记录下来的 outlineName，没有就报点数。 */
     const edgeName=document.getElementById('pt-edge-name');
@@ -19756,7 +19777,13 @@ window.addEventListener('unhandledrejection', function (event) {
     if (u < 0) return -1;                        /* 还在延迟里 */
     var idx = Math.floor(u * fps);
     if (idx < 0) idx = 0;
-    if (fr.loop === false) return Math.min(idx, n - 1);
+    if (fr.loop === false) {
+      /* 不循环：播过最后一帧之后按 `end` 处理（2026-12-16）。
+         'hide'（默认）= 返回 -1，调用方直接不画 —— 用户要的「最后一帧消失」；
+         'hold' = 停在最后一帧（定格）。 */
+      if (idx >= n) return (String(fr.end || 'hide') === 'hold') ? (n - 1) : -1;
+      return idx;
+    }
     return ((idx % n) + n) % n;
   }
 
@@ -24770,6 +24797,10 @@ window.addEventListener('unhandledrejection', function (event) {
          那几颗落在同一条线上。原来这里用的是 pt-half-field（三列），
          开关会停在中间那一列、比别的开关靠左。 */
       fCheck('循环', 'frames.loop') +
+      /* 「播完 」= hold / hide（2026-12-16 按用户要求加，名字叫「结束」）。
+         只在**循环关掉**时显示（循环开着永远不会「播完」，那一行没意义）。
+         条件写法 `;` 是 AND：frames.loop=false 才出现。 */
+      fCycle('结束', 'frames.end', [['hide', '消失'], ['hold', '保持']], 'frames.loop=false', true) +
       /* 「缩放」这一行 2026-12-16 按用户要求删除：序列帧的大小直接用「对象属性」
          里那个系统级缩放（它本来就乘到序列帧尺寸上，见 frameDrawInfo）。
          序列帧面板只留它自己独有的参数。 */
@@ -24787,6 +24818,12 @@ window.addEventListener('unhandledrejection', function (event) {
      ⚠️ 这个标记是模块级的、不随面板重建丢失 —— `buildFramesPanel` 只在切换系统时
         重建 DOM，`renderFramesList` 每次都会读它。 */
   var framesListCollapsed = true;
+
+  /* 「导出序列帧」全局开关（2026-12-16 按用户要求，默认关闭）。
+     放在导出设置里、做成**全局**而不是每系统的 fx 字段 —— 它管的是
+     「整份导出里要不要带上序列帧系统」这件事本身。
+     跟随工程存读（见 serializeProject / applyProject）。 */
+  var exportFramesOn = false;
 
   /* 图片列表（缩略图 + 名字 + 单张删除）。缩略图直接用同一个 url，
      浏览器会复用已解码的那张图，不会重复下载。
@@ -26929,6 +26966,8 @@ window.addEventListener('unhandledrejection', function (event) {
       app: (window.__particleEditor && window.__particleEditor.version) || '1',
       savedAt: new Date().toISOString(),
       precision:document.getElementById('fx-precision').value,
+      /* 「导出序列帧」全局开关（2026-12-16）：跟着工程走，读回来时状态一致 */
+      exportFrames: !!exportFramesOn,
       spineVersion: (dom.spineVersion && dom.spineVersion.value) || '3.8',
       animNames: { born: animNames.born, idle: animNames.idle, die: animNames.die },
       current: current,
@@ -27193,6 +27232,9 @@ window.addEventListener('unhandledrejection', function (event) {
       });
     }
     document.getElementById('fx-precision').value=data.precision||'1';
+    /* 「导出序列帧」全局开关（2026-12-16）：老工程没有这个字段 → 兜底 false（默认关闭）。
+       勾选框的实际状态由 syncExtras 统一刷（它读 exportFramesOn）。 */
+    exportFramesOn = !!data.exportFrames;
     if (data.spineVersion && dom.spineVersion) {
       var keepVer = String(data.spineVersion);
       var has = false;
@@ -29828,6 +29870,145 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
 
+  /* ==================================================================
+     序列帧系统的导出（2026-12-16 按用户要求加，导出设置里「导出序列帧」控制）
+     ==================================================================
+     Spine 里的标准做法是：**一个 slot + 每帧一个 region 附件 + attachment 轨道逐帧切换**。
+     （attachment 轨道是离散的：每个关键帧写一个附件名，Spine 直接「换图」，
+       不像 transform 那样插值。）
+
+     产出和 `buildOneSystem` **同构**的一份（bones / slots / skinAtt / animations /
+     textures），这样外层的合并逻辑一行都不用改：
+       · bones      一根（就是这棵树的根，位置 = 系统 position）
+       · slots      一个（挂在根骨骼上）
+       · skinAtt    该 slot 下 N 个 region（每帧一个）
+       · animations 各动画里的 slots[slot] = { attachment: [...] }
+       · textures   每帧的贴图名（进 texEntries，报告里会列出来让用户配图）
+
+     ⚠️ 时序：帧 i 在 `delay + i/fps` 时刻**开始显示**，所以关键帧时刻就是那个值；
+        最后一帧之后按 `end` 处理 —— 'hold' 不用写（停在最后那个关键帧就是保持），
+        'hide' 要在「播完的时刻」补一个**无附件**的关键帧（Spine 里就是 name 缺省）。
+     ⚠️ 循环时不补收尾帧：播到底直接回第 0 帧（attachment 轨道每周期重复）。
+     ⚠️ 尺寸：region 的宽高 = 图片原始尺寸 × 系统缩放（系统的 scaleX/scaleY）。
+        序列帧自己的 scale 字段已经按用户要求移除了，大小一律走系统缩放。 */
+  function buildFramesPart(plan, sysObj, ver, texNamer) {
+    var fr = sysObj.frames || {};
+    var list = fr.list || [];
+    if (!list.length) return null;
+    var tree = plan.tree;
+    var boneName = tree;                 /* 序列帧这棵树的根骨骼就用树名 */
+    var slotName = tree + '_FS';
+    var fps = Math.max(0.1, Number(fr.fps) || 30);
+    var delaySec = Math.max(0, Number(fr.delay) || 0) / SPINE_FPS;
+    var loop = fr.loop !== false;
+    var endMode = String(fr.end || 'hide') === 'hold' ? 'hold' : 'hide';
+    var ssc = sysScaleAbs(sysObj);
+    var opacity = Number(fr.opacity);
+    if (!isFinite(opacity)) opacity = 1;
+
+    var textures = [];
+    var skAtts = {};
+    var attNames = [];
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      var img = frameImgCache[it.url];
+      if (!img || !img.width || !img.height) {
+        /* 图片还没解码好：整个系统导不出来（返回 null 让上层按「贴图读取失败」处理） */
+        return null;
+      }
+      /* 贴图名走全局发号器（和粒子贴图同一套，同名/同尺寸会复用） */
+      var tname = texNamer({
+        name: it.name || (tree + '_F' + i),
+        w: img.width, h: img.height,
+        base: Math.max(img.width, img.height), src: it.url
+      });
+      textures.push(tname);
+      var attName = tree + '_F' + i;
+      attNames.push(attName);
+      var w = spineR4(img.width * ssc[0]);
+      var h = spineR4(img.height * ssc[1]);
+      /* region 附件：以附件中心为原点，所以把左上角放到 -w/2, -h/2；
+         path = 贴图名（Spine 用它在 atlas 里找图） */
+      skAtts[attName] = {
+        type: 'region',
+        path: tname,
+        x: spineR4(-w / 2), y: spineR4(-h / 2),
+        width: w, height: h
+      };
+    }
+    if (!textures.length) return null;
+
+    /* 骨骼：位置 = 系统 position（旋转/缩放也一起带上，和粒子系统的 _GEN 同口径） */
+    var bones = [];
+    var boneDef = { name: boneName, parent: 'root' };
+    if (Math.abs(Number(sysObj.position.x) || 0) > 1e-6) boneDef.x = spineR4(Number(sysObj.position.x) || 0);
+    if (Math.abs(Number(sysObj.position.y) || 0) > 1e-6) boneDef.y = spineR4(Number(sysObj.position.y) || 0);
+    if (Math.abs(Number(sysObj.rotation) || 0) > 1e-6) boneDef.rotation = spineR4(Number(sysObj.rotation) || 0);
+    if (Math.abs(ssc[0] - 1) > 1e-6) boneDef.scaleX = spineR4(ssc[0]);
+    if (Math.abs(ssc[1] - 1) > 1e-6) boneDef.scaleY = spineR4(ssc[1]);
+    bones.push(boneDef);
+
+    var slots = [];
+    var slotDef = { name: slotName, bone: boneName,
+      blend: (String(fr.blend || '') === 'add') ? 'additive' : 'normal' };
+    /* 槽位透明度：Spine 的槽位颜色 8 位 hex，alpha 在最后两位 */
+    if (opacity < 0.999) {
+      var a8 = Math.max(0, Math.min(255, Math.round(opacity * 255)));
+      slotDef.color = 'ffffff' + (a8 < 16 ? '0' : '') + a8.toString(16);
+    }
+    /* 静止姿态不挂附件（和粒子一样的做法：Setup 里空着，切 Animate 才看得到） */
+    slots.push(slotDef);
+
+    /* attachment 轨道的关键帧：帧 i 从 t_i 开始显示 */
+    var tAtt = [];
+    for (var k = 0; k < attNames.length; k++) {
+      var t = delaySec + k / fps;
+      tAtt.push({ time: spineR4(t), name: attNames[k] });
+    }
+    /* 播完之后 */
+    var endTime = delaySec + attNames.length / fps;
+    if (!loop) {
+      if (endMode === 'hide') {
+        /* 补一个「无附件」关键帧 —— Spine 的 attachment 关键帧不写 name 就是隐藏 */
+        tAtt.push({ time: spineR4(endTime) });
+      }
+      /* hold：什么都不用写，停在最后那个关键帧就是保持末帧 */
+    }
+    /* 首尾循环（粒子那边的 seamless）时不补收尾帧；attachment 轨道每周期从头重复 */
+
+    var animations = [];
+    /* 只写**主循环**那条动画（animNames.idle）。衔接动画（出生 / 结束）是跟着
+       粒子生命周期走的，序列帧的播放节奏和它们对不上，硬塞进去只会让衔接段
+       出现「序列帧从头又播一遍」的怪现象。
+       ⚠️ animsOut 是各 part 动画名的**并集**（见 exportSpine 里那段），
+          所以即使粒子那边没有 idle，这里写进去也会自动建出来。 */
+    [animNames.idle].forEach(function (n2) {
+      animations.push({ name: n2, bones: {}, slots: (function () {
+        var o = {};
+        o[slotName] = { attachment: tAtt.map(function (x) {
+          var c = { time: x.time };
+          if (x.name != null) c.name = x.name;
+          return c;
+        }) };
+        return o;
+      })() });
+    });
+
+    return {
+      tree: tree,
+      gen: plan.gen,
+      bones: bones,
+      slots: slots,
+      skinAtt: (function () { var o = {}; o[slotName] = skAtts; return o; })(),
+      animations: animations,
+      textures: textures,
+      texName: textures[0],
+      duration: endTime,
+      dropped: 0,
+      keyCount: { frames: tAtt.length, tracks: 1, curves: 0 }
+    };
+  }
+
   async function buildOneSystem(plan) {
     var idx = plan.index;
     var s = systems[idx];
@@ -31272,22 +31453,31 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 唯一名后缀（见 spineUniqSuffix）：一次导出里所有系统共用同一段后缀 */
     var uniqSfx = spineUniqSuffix();
     var pool = [];
-    /* 序列帧系统**跳过不导出**（2026-12-16）。用户本轮的原话是「先只要画布预览 +
-       层级调整，导出以后再说」，所以它现在不参与烘焙 —— 但也不能让它被当成
-       粒子系统导出去（那会凭空多出一堆骨骼）。
-       `framesSkipped` 用来在最后给用户一句明确提示，而不是悄悄丢掉。 */
+    /* 序列帧系统导不导出，由导出设置里的「导出序列帧」开关决定（2026-12-16 按用户要求加，
+       默认**关闭**）。关着时它不参与烘焙、但也不当粒子导出去（那会凭空多出一堆骨骼）；
+       `framesSkipped` 用来在报告里给用户一句明确说明，而不是悄悄丢掉。 */
+    var exportFrames = exportFramesOn;
     var framesSkipped = 0;
+    var framesExportCount = 0;
     for (var pi0 = 0; pi0 < systems.length; pi0++) {
       if (systems[pi0].visible === false) continue;
-      if (isFrames(systems[pi0])) { framesSkipped++; continue; }
+      if (isFrames(systems[pi0])) {
+        if (!exportFrames) { framesSkipped++; continue; }
+        framesExportCount++;
+        pool.push(pi0); continue;
+      }
       pool.push(pi0);
     }
     /* 全都关着眼睛时退回「全部导出」：不然点了导出只报错，看不出是被自己关掉的。
-       ⚠️ 退回时也仍然跳过序列帧系统 —— 否则「只有序列帧 + 全隐藏」这种工程
+       ⚠️ 退回时同样要遵守「序列帧开关」—— 否则「只有序列帧 + 全隐藏」这种工程
           按导出会走进这里的兜底，把序列帧当粒子导出去。 */
     if (!pool.length) {
       for (var pj0 = 0; pj0 < systems.length; pj0++) {
-        if (isFrames(systems[pj0])) { if (systems[pj0].visible !== false) framesSkipped++; continue; }
+        if (isFrames(systems[pj0])) {
+          if (!exportFrames) { framesSkipped++; continue; }
+          framesExportCount++;
+          pool.push(pj0); continue;
+        }
         pool.push(pj0);
       }
     }
@@ -31325,7 +31515,13 @@ window.addEventListener('unhandledrejection', function (event) {
     var parts = [];
     var noTracks = 0;
     for (var pj = 0; pj < plans.length; pj++) {
-      var one = await buildOneSystem(plans[pj]);
+      /* 序列帧系统不走粒子烘焙（2026-12-16）：它没有模拟、没有关键帧要拟合，
+         直接按「一个 slot + 每帧一个 region + attachment 轨道」造出来
+         （见 buildFramesPart）。两边的产物同构，下面的合并逻辑一行都不用改。 */
+      var pjIndex = plans[pj].index;
+      var one = isFrames(systems[pjIndex])
+        ? buildFramesPart(plans[pj], systems[pjIndex], ver, texNamer)
+        : await buildOneSystem(plans[pj]);
       if (!one) { noTracks++; continue; }
       if (one.textures.length) parts.push(one);
     }
@@ -31461,6 +31657,9 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 有几个序列帧系统因为「本轮还没做导出」被跳过（2026-12-16）。
          报告里要写出来，不能悄悄丢。 */
       framesSkipped: framesSkipped,
+      /* 实际导出了几个序列帧系统（2026-12-16）：报告里要写出来，
+         用户才知道那个开关到底起没起作用。 */
+      framesExportCount: framesExportCount,
       json: data
     };
   }
@@ -31503,7 +31702,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if(names.size!==bundle.json.bones.length||bundle.json.slots.some(slot=>!names.has(slot.bone)))throw Error('骨骼名称或插槽引用异常');
       if(checkOnly!==true && bundle.dropped && !confirm('有 '+bundle.dropped+' 个粒子超过限制，将从动画中省略。仍要导出？')){status('已取消导出');return}
       if(checkOnly!==true) downloadBlob(new Blob([bundle.bytes], { type: 'application/json' }), bundle.name);
-      document.getElementById('fx-report').textContent=(checkOnly===true?'最近检查':'最近导出')+' · '+bundle.version.label+' · '+bundle.json.bones.length+' 骨骼 / '+bundle.json.slots.length+' 插槽 / '+bundle.frames+' 关键帧 / '+(bundle.bytes.length/1024).toFixed(1)+' KiB'+(bundle.dropped?' · 丢弃 '+bundle.dropped:'')+'。'+(bundle.framesSkipped?'（有 '+bundle.framesSkipped+' 个序列帧系统未导出：暂时只支持画布预览）':'');
+      document.getElementById('fx-report').textContent=(checkOnly===true?'最近检查':'最近导出')+' · '+bundle.version.label+' · '+bundle.json.bones.length+' 骨骼 / '+bundle.json.slots.length+' 插槽 / '+bundle.frames+' 关键帧 / '+(bundle.bytes.length/1024).toFixed(1)+' KiB'+(bundle.dropped?' · 丢弃 '+bundle.dropped:'')+'。'+(bundle.framesSkipped?'（有 '+bundle.framesSkipped+' 个序列帧系统未导出：在「导出设置」里开启『导出序列帧』即可带上）':'')+(bundle.framesExportCount?('（含 '+bundle.framesExportCount+' 个序列帧系统）'):'');
       /* 把导出的动画名字逐个报出来（2026-11-12）：用户反复问「衔接动画到底生成了
          没有」，只说「N 段衔接动画」他还是得去 Spine 里数。这里直接列名字，
          和导出设置里那份「将导出的动画」对得上，一眼就能确认。 */
@@ -32513,6 +32712,14 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.add.addEventListener('click', addSystem);
     /* ▤ 加序列帧系统（2026-12-16 按用户要求） */
     if (dom.addFrames) dom.addFrames.addEventListener('click', addFramesSystem);
+    /* 「导出序列帧」开关（2026-12-16）：全局布尔，不挂 data-path（它不是模型字段）。 */
+    var fxExportFrames = document.getElementById('fx-export-frames');
+    if (fxExportFrames) {
+      fxExportFrames.addEventListener('change', function () {
+        exportFramesOn = !!fxExportFrames.checked;
+        status(exportFramesOn ? '导出时会带上序列帧（逐帧切换附件）' : '导出时会跳过序列帧', 2600);
+      });
+    }
     dom.dup.addEventListener('click', duplicateSystem);
     dom.del.addEventListener('click', removeSystem);
 
