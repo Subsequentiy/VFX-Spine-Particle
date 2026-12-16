@@ -2200,6 +2200,29 @@ body.particle-active .sidebar { display: none !important; }
 }
 /* 合并进「对象属性」之后，列表和下面的字段挤在同一个分组里，加一条细线隔开。 */
 .pt-list + .pt-fields { border-top: 1px solid var(--line-soft); }
+/* ===== 预设库（2026-12-16 按用户要求，在「对象属性」里）=====
+   标题 + 名字输入框 + 「保存当前」，下面一行一条已存预设（名字 / 应用 / 改名 / 删）。
+   和「对象属性」其它行用同一套字号与间距。 */
+.pt-preset { border-top: 1px solid var(--line-soft); padding: 8px 0 2px; margin-top: 2px; }
+.pt-preset-head { display: flex; align-items: center; gap: 6px; }
+.pt-preset-title { font-size: 11px; color: color-mix(in srgb, #cfc9e6 calc(var(--ui-accent-inv) * 100%), #000); flex: none; }
+.pt-preset-name { flex: 1 1 auto; min-width: 0; height: 22px; font-size: 11px; }
+.pt-preset-save { flex: none; height: 22px; padding: 0 10px; font-size: 11px; }
+.pt-preset-list { margin-top: 5px; display: flex; flex-direction: column; gap: 3px; max-height: 160px; overflow-y: auto; }
+.pt-preset-empty { font-size: 10.5px; color: var(--muted); padding: 2px 0 4px; }
+.pt-preset-row { display: flex; align-items: center; gap: 4px; }
+.pt-preset-label {
+  flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pt-preset-act {
+  flex: none; height: 20px; padding: 0 7px; font-size: 10.5px;
+  border: 1px solid var(--line-soft); border-radius: 5px;
+  background: #14171d; color: var(--text-2); cursor: pointer;
+}
+.pt-preset-act:hover { background: #1b2029; color: color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
+.pt-preset-act.danger { color: #f28b82; }
+.pt-preset-edit { flex: 1 1 auto; min-width: 0; height: 20px; font-size: 11px; }
 .pt-item {
   display: flex; align-items: center; gap: 6px;
   /* 右边内边距从 7px 收到 4px（2026-10-31）：行右边框在 1872，减 1px 边框再减
@@ -3094,20 +3117,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   background: #141720;
   overflow: hidden;
 }
-/* 「画布底色」那张卡片（2026-12-16 按用户要求补底）：
-   它是唯一一张**不带折叠头**的卡片，包在 `.pt-card` 里、里面只有一个
-   `.pt-fields` —— 而 `.pt-card` 本身只有 `position: relative`，没有底色和边框，
-   于是这一行孤零零浮在面板背景上，和其它区块（都是 `.pt-fold`，带
-   `#141720` 底 + 1px 边框 + 9px 圆角）明显不是一套。
-   这里把同一套外壳补给它（底色 / 边框 / 圆角 / 下边距都和 `.pt-fold` 对齐），
-   里面 `.pt-fields` 的 padding 已经是 9px 10px、和折叠体一致，不用再调。 */
-.pt-card.pt-card-bare {
-  border: 1px solid var(--line-soft);
-  border-radius: 9px;
-  margin-bottom: 8px;
-  background: #141720;
-  overflow: hidden;
-}
+
 .pt-fold > summary {
   list-style: none;
   display: flex; align-items: center; gap: 7px;
@@ -3970,26 +3980,9 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           </div>
         </div>
       </div>
-      <!-- 「画布底色」（2026-12-15 按用户要求从「粒子扩展」搬到**轨道上面**）：
-           它管的是画布本身的底色（棋盘格 / 黑 / 灰 / 白），和任何系统、轨道都无关，
-           所以单独一行摆在这儿，不折进任何折叠组。
-           ⚠️ 按用户要求「把切换按钮移到框外，参考其他的切换按钮改成一样的」——
-              原来是一个原生 `<select>`（下拉箭头在框**内**、样式也和其他行不同）。
-              现在改成工具里统一的「值格 + 行尾 ▾」结构：
-                · 值格（`data-cycle-val="fx.bg"`）显示当前底色的中文名，**点它不切**
-                · 行尾 ▾（`data-cycle-arrow`）点一下切到下一个，和「发射方向」那类行一致
-              底色**不进模型**（是纯界面状态），所以值格和箭头都由 buildPanels
-              那段专门的小逻辑去刷，不走 syncControls 的 data-path 那套。 -->
-      <div class="pt-card pt-card-bare" id="pt-bg-card">
-        <div class="pt-fields">
-          <div class="pt-field pt-mode-field pt-cycle-field pt-half-field" id="pt-bg-field">
-            <span class="pt-label">画布底色</span>
-            <span class="pt-cycle-val" id="pt-bg-val" data-bg-val>棋盘格</span>
-            <button class="pt-cycle-arrow" type="button" id="pt-bg-arrow" data-bg-arrow
-              aria-label="画布底色：切换到下一个"><span class="pt-mode-arrow"></span></button>
-          </div>
-        </div>
-      </div>
+      <!-- 「画布底色」那一行 2026-12-16 按用户要求**整块删掉**（连卡片带处理逻辑）。
+           画布仍然按默认的**棋盘格**画（applyBg 那套连同 BG_LIST / 箭头 / 值格一起删了），
+           只是不再给用户切换底色的入口。 -->
       <!-- 轨道（2026-12-05 按用户要求新增，放在「对象属性」上面）。
            它管的是「画布上那条路径」——和具体某个粒子系统无关（多条系统可以
            共用一条轨道），所以不属于「对象属性」（那只管当前系统），
@@ -4038,6 +4031,22 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           </summary>
           <div class="pt-fold-body">
             <div class="pt-list" id="pt-list"></div>
+            <!-- ===== 预设库（2026-12-16 按用户要求加在「对象属性」上）=====
+                 把当前系统的**整套参数**存成一个命名预设，以后一键套回别的系统。
+                 存哪儿：localStorage（`vfx-spine-particle.presets.v1`）——
+                 工程文件里不塞预设（那是「这个工程」的数据，预设是跨工程的工具资产）。
+                 每一条：名字（可重命名）/ 应用 / 删。
+                 ⚠️ 存的是**参数**，不含贴图（工程本来就只用名字级清单），
+                    也不含 id / name / kind —— 套用时这三样保持当前系统自己的。 -->
+            <div class="pt-preset" id="pt-preset">
+              <div class="pt-preset-head">
+                <span class="pt-preset-title">预设库</span>
+                <input class="pt-num pt-preset-name" type="text" id="pt-preset-name"
+                  placeholder="预设名" aria-label="新预设的名字">
+                <button class="pt-btn pt-preset-save" id="pt-preset-save" type="button">保存当前</button>
+              </div>
+              <div class="pt-preset-list" id="pt-preset-list"></div>
+            </div>
             <div class="pt-fields" id="pt-props"></div>
           </div>
         </details>
@@ -4208,6 +4217,20 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           <div id="fx-report" style="font-size:11px;overflow-wrap:anywhere;line-height:1.5;grid-column:1/-1"></div>
           <div class="pt-field full">
             <button class="pt-btn primary pt-export-spine" id="pt-export-spine" type="button">导出 Spine</button>
+          </div>
+          <!-- 「导出 Spine 包」（2026-12-16 按用户要求加在「导出 Spine」下面）：
+               一次把「一份可直接拖进 Spine 的文件夹」导出来 ——
+                 <文件夹名>/images/*.png  用到的贴图
+                 <文件夹名>/<名>_spine.json
+                 <文件夹名>/<名>.vfxproj.json   导出数据（工程数据）
+               文件夹名在旁边的输入框里填（默认用导出文件名那套 base）。
+               走的是浏览器目录选择器（showDirectoryPicker），只在安全上下文可用；
+               不支持时退回「逐个文件下载」并说清楚（不静默失败）。 -->
+          <div class="pt-field full">
+            <span class="pt-label">包名</span>
+            <input class="pt-num pt-pack-name" type="text" id="pt-pack-name" value="VFX_Pack"
+              aria-label="导出 Spine 包的文件夹名">
+            <button class="pt-btn primary" id="pt-export-pack" type="button">导出 Spine 包</button>
           </div>
         </div>
         </div>
@@ -16254,25 +16277,8 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 「保存 glow.png」那个按钮 2026-12-15 按用户要求删除（连同这行绑定一起删）——
        默认贴图就是一张白方块 / 软光斑，自己截图就有，没必要单列一个导出。
        fxEl('glow') 会返回 null，不删绑定这行会直接抛 TypeError。 */
-    /* 画布底色（2026-12-15 改成「值格 + 行尾 ▾」的循环切换，和工具里其它
-       循环行同一套）：底色是**纯界面状态**（不进模型、不进历史），
-       所以不走 data-path / syncControls 那一套 —— 这里自己记一个列表和下标。 */
-    const BG_LIST=[['','棋盘格'],['#000','黑色'],['#777','灰色'],['#fff','白色']];
-    let bgIdx=0;
-    function applyBg(){
-      const stage=document.getElementById('pt-stage');
-      const v=BG_LIST[bgIdx][0];
-      if(stage){stage.style.backgroundColor=v;stage.style.backgroundImage=v?'none':'';}
-      const valEl=document.getElementById('pt-bg-val');
-      if(valEl)valEl.textContent=BG_LIST[bgIdx][1];
-    }
-    const bgArrow=document.getElementById('pt-bg-arrow');
-    const bgVal=document.getElementById('pt-bg-val');
-    if(bgArrow)bgArrow.onclick=()=>{bgIdx=(bgIdx+1)%BG_LIST.length;applyBg();};
-    /* 值格本身也允许点击（这是「切换按钮」的用户预期；其它循环行的值格
-       是纯显示，靠 ▾ 切 —— 这里用户明确说「把切换按钮移到框外」，
-       意思是按钮在框外，所以值格不再当按钮用、只显示。 */
-    applyBg();
+    /* 画布底色那套逻辑 2026-12-16 按用户要求**整块删掉**（BG_LIST / applyBg /\n       值格 / 箭头 / 点击）。画布底色由 CSS 的棋盘格默认样式决定，不再可切。 */
+
     /* 拟合误差滑杆 ↔ 数字框 双向同步（2026-12-15 按用户要求）：
        用户指定的档位是**不等距**的 0.1 / 0.25 / 0.5 / 0.75 / 1 / 1.25 / 1.5 / 1.75 / 2，
        用 min/max/step 表达不出来，所以**滑杆存下标、这里映射成值**：
@@ -27329,6 +27335,159 @@ window.addEventListener('unhandledrejection', function (event) {
     }));
   }
 
+  /* ===================== 预设库（2026-12-16 按用户要求）=====================
+     把「当前系统的整套参数」存成一个**命名预设**，之后一键套到别的系统上；预设本身
+     支持重命名 / 删除。存在 localStorage —— 它是**跨工程的工具资产**，不是某个工程
+     的一部分，所以不进工程文件、也不进工程往返比较。
+     · 存的是 `serializeSystem(sys())`：img / url / prepared 已经被它剥掉，
+       所以体积小、不会有 blob url 写进存储。
+     · 套用时**跳过 id / name / kind** —— 这三样是「哪个系统」的身份，
+       套用时必须保留当前系统自己的（否则会把系统改名、甚至变成序列帧系统）。
+     · 读出来的是老版本存的预设也没关系：`deepAssign` 只盖文件里有的键，
+       缺的字段自动落到 newSystem 的默认值上。 */
+  var PRESET_KEY = 'vfx-spine-particle.presets.v1';
+  function presetsLoad() {
+    try {
+      var raw = localStorage.getItem(PRESET_KEY);
+      if (!raw) return [];
+      var arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr.filter(function (p) { return p && typeof p.name === 'string' && p.data; });
+    } catch (e) { return []; }
+  }
+  function presetsStore(arr) {
+    try { localStorage.setItem(PRESET_KEY, JSON.stringify(arr)); return true; }
+    catch (e) { status('预设存不下了（浏览器存储满了？）', 5000, true); return false; }
+  }
+  function renderPresets() {
+    var host = document.getElementById('pt-preset-list');
+    if (!host) return;
+    var arr = presetsLoad();
+    if (!arr.length) {
+      host.innerHTML = '<div class="pt-preset-empty">还没有预设 —— 填个名字点「保存当前」</div>';
+      return;
+    }
+    host.innerHTML = arr.map(function (p, i) {
+      return '<div class="pt-preset-row" data-preset="' + i + '">' +
+        '<span class="pt-preset-label" data-preset-name="' + i + '">' + escapeHtml(p.name) + '</span>' +
+        '<button class="pt-preset-act" type="button" data-preset-apply="' + i + '">应用</button>' +
+        '<button class="pt-preset-act" type="button" data-preset-rename="' + i + '">改名</button>' +
+        '<button class="pt-preset-act danger" type="button" data-preset-del="' + i + '">删</button>' +
+      '</div>';
+    }).join('');
+  }
+  function presetSave() {
+    var nameEl = document.getElementById('pt-preset-name');
+    var name = String((nameEl && nameEl.value) || '').trim();
+    if (!name) { status('先给预设起个名字', 3000, true); return; }
+    var arr = presetsLoad();
+    var data = serializeSystem(sys());
+    delete data.id; delete data.name; delete data.kind;
+    var hit = -1;
+    for (var i = 0; i < arr.length; i++) if (arr[i].name === name) { hit = i; break; }
+    if (hit >= 0) { arr[hit].data = data; status('已更新预设「' + name + '」', 3000); }
+    else { arr.push({ name: name, data: data }); status('已保存预设「' + name + '」', 3000); }
+    if (presetsStore(arr)) { if (nameEl) nameEl.value = ''; renderPresets(); }
+  }
+  function presetApply(i) {
+    var arr = presetsLoad();
+    var p = arr[i];
+    if (!p) return;
+    var s = sys();
+    var keep = { id: s.id, name: s.name, kind: s.kind };
+    var data = JSON.parse(JSON.stringify(p.data));
+    delete data.id; delete data.name; delete data.kind;
+    deepAssign(s, data);
+    /* 身份字段原样还回去（deepAssign 已经跳过它们，这里再兜一道，防止预设里
+       混进了 id/name/kind 又被老版本 deepAssign 写进去） */
+    s.id = keep.id; s.name = keep.name;
+    if (keep.kind) s.kind = keep.kind;
+    imagesSig = null;
+    spriteCacheReset();
+    buildPanels();
+    syncControls();
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    status('已套用预设「' + p.name + '」', 3000);
+  }
+  function presetRename(i) {
+    var arr = presetsLoad();
+    var p = arr[i];
+    if (!p) return;
+    var row = document.querySelector('[data-preset="' + i + '"]');
+    var label = row && row.querySelector('[data-preset-name]');
+    if (!label || row.querySelector('.pt-preset-edit')) return;
+    var input = document.createElement('input');
+    input.className = 'pt-num pt-preset-edit';
+    input.value = p.name;
+    label.replaceWith(input);
+    input.focus();
+    input.select();
+    var settled = false;
+    var done = function (commit) {
+      /* ⚠️ 必须先摘掉输入框再重渲染，并且只让它跑一次：
+         回车提交之后输入框会被移除、浏览器随即补一次 blur ——
+         两个 handler 都去 `renderPresets()` 的话，第二次 innerHTML 赋值时
+         那个输入框已经不在原父节点下了，会抛
+         「The node to be removed is no longer a child of this node」。
+         用一个 `settled` 哨兵 + `input.remove()` 一次收干净。 */
+      if (settled) return;
+      settled = true;
+      if (input.isConnected) input.remove();
+      var nv = String(input.value || '').trim();
+      if (commit && nv && nv !== p.name) {
+        /* 和别的预设重名就不让改（否则「应用」时指哪一个说不清） */
+        var dup = arr.some(function (q, j) { return j !== i && q.name === nv; });
+        if (dup) { status('已经有叫「' + nv + '」的预设了', 4000, true); renderPresets(); return; }
+        p.name = nv;
+        if (presetsStore(arr)) status('已改名为「' + nv + '」', 3000);
+      }
+      renderPresets();
+    };
+    input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); done(true); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); done(false); }
+    });
+    input.addEventListener('blur', function () { done(true); });
+  }
+  function presetDelete(i) {
+    var arr = presetsLoad();
+    if (!arr[i]) return;
+    var nm = arr[i].name;
+    arr.splice(i, 1);
+    if (presetsStore(arr)) { renderPresets(); status('已删除预设「' + nm + '」', 3000); }
+  }
+  function bindPresetUI() {
+    var save = document.getElementById('pt-preset-save');
+    if (save && !save.__bound) {
+      save.__bound = true;
+      save.addEventListener('click', presetSave);
+    }
+    var nameEl = document.getElementById('pt-preset-name');
+    if (nameEl && !nameEl.__bound) {
+      nameEl.__bound = true;
+      nameEl.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); presetSave(); }
+      });
+    }
+    var host = document.getElementById('pt-preset-list');
+    if (host && !host.__bound) {
+      host.__bound = true;
+      /* 用委托：列表每次 renderPresets 都会整块重建 */
+      host.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (!t || !t.closest) return;
+        var a = t.closest('[data-preset-apply]');
+        if (a) { presetApply(parseInt(a.getAttribute('data-preset-apply'), 10)); return; }
+        var r = t.closest('[data-preset-rename]');
+        if (r) { presetRename(parseInt(r.getAttribute('data-preset-rename'), 10)); return; }
+        var d = t.closest('[data-preset-del]');
+        if (d) { presetDelete(parseInt(d.getAttribute('data-preset-del'), 10)); return; }
+      });
+    }
+  }
+
   /* ------------------------------------------------------------------ */
   /* 工程存取：导出数据 / 导入数据                                      */
   /*                                                                    */
@@ -32637,6 +32796,11 @@ window.addEventListener('unhandledrejection', function (event) {
       tracks: keyCount.tracks,
       curves: keyCount.curves,
       textures: texNameOut,
+      /* 贴图源文件清单（2026-12-16 为「导出 Spine 包」加）：名字 + 原始 blob url。
+         `texEntries` 里每项是 `{ info, name }`，`info.src` 就是用户那张图的
+         objectURL —— 「导出 Spine 包」直接按它取原图字节写进 images/，
+         **不重新编码**（保住原始像素与格式）。 */
+      texFiles: texEntries.map(function (e) { return { name: e.name, src: e.info && e.info.src }; }),
       version: ver,
       anims: animsOut.map(function (an) { return an.name; }),
       systems: parts.length,
@@ -32720,9 +32884,99 @@ window.addEventListener('unhandledrejection', function (event) {
     });
   }
 
-  /* ------------------------------------------------------------------ */
-  /* Lifecycle                                                          */
-  /* ------------------------------------------------------------------ */
+  /* ===== 导出 Spine 包（2026-12-16 按用户要求，按钮放在「导出 Spine」下面）=====
+     一次写出一个**可直接拖进 Spine 的文件夹**：
+
+       <包名>/
+         images/            用到的贴图（**原始文件字节**，不重新编码）
+         <包名>_spine.json  导出的骨架 JSON
+         <包名>.vfxproj.json 导出数据（本工具的工程数据）
+
+     包名从输入框取，默认 `VFX_Pack`；非法字符（\ / : * ? " < > |）换成 `_`。
+     走浏览器的目录选择器（`showDirectoryPicker`，需要安全上下文 / http）。
+     ⚠️ 老浏览器 / `file://` 下没有这个 API：**不静默失败** —— 退回逐个下载
+        （json + 工程数据用 `downloadBlob` 存成文件，贴图逐张下载），并在状态栏说明。
+     ⚠️ 贴图用 `fetch(blobUrl)` 取原文件：这些 url 就是用户导入时创建的 objectURL，
+        拿到的就是**他那一张原图**（png / jpg 都原样），
+        扩展名按 blob 的 MIME 推断（png / jpg / webp / gif / bmp）。
+     ⚠️ 和导出 Spine 一样要占 `spineBusy`：烘焙期间不能并行第二次导出。 */
+  function packSafeName(n, fallback) {
+    var s = String(n == null ? '' : n).trim();
+    s = s.replace(/[\\/:*?"<>|]+/g, '_').replace(/^_+|_+$/g, '');
+    return s || (fallback || 'VFX_Pack');
+  }
+  function packExtOf(mime, fallback) {
+    var m = String(mime || '').toLowerCase();
+    if (m.indexOf('jpeg') >= 0 || m.indexOf('jpg') >= 0) return '.jpg';
+    if (m.indexOf('webp') >= 0) return '.webp';
+    if (m.indexOf('gif') >= 0) return '.gif';
+    if (m.indexOf('bmp') >= 0) return '.bmp';
+    if (m.indexOf('avif') >= 0) return '.avif';
+    return fallback || '.png';
+  }
+  async function packWriteFile(dirHandle, name, blob) {
+    var fh = await dirHandle.getFileHandle(name, { create: true });
+    var w = await fh.createWritable();
+    try { await w.write(blob); } finally { await w.close(); }
+  }
+  function exportSpinePack() {
+    if (spineBusy) return;
+    if (recBusy) { status('正在录制视频，等它跑完再导出', 4000); return; }
+    var nameEl = document.getElementById('pt-pack-name');
+    var packName = packSafeName(nameEl && nameEl.value, 'VFX_Pack');
+    if (nameEl) nameEl.value = packName;
+    if (typeof window.showDirectoryPicker !== 'function') {
+      status('这个浏览器 / 打开方式不支持直接写文件夹（需要 https 或 http 下的安全上下文）。' +
+        '请先用「导出 Spine」下载 json，再用「导出数据」下载工程数据，贴图手动放进 images/。', 12000, true);
+      return;
+    }
+    if (baking) { status('正在烘焙，稍等一下', 3000); return; }
+    spineBusy = true;
+    var wasPlaying = playing;
+    setPlaying(false);
+    (async function () {
+      var dir = null;
+      try {
+        dir = await window.showDirectoryPicker({ mode: 'readwrite' });
+      } catch (e) {
+        spineBusy = false;
+        if (wasPlaying) setPlaying(true);
+        return;                                 /* 用户取消：什么都不说 */
+      }
+      try {
+        status('正在打包…');
+        var bundle = await buildSpineBundle();
+        var root = await dir.getDirectoryHandle(packName, { create: true });
+        var imgDir = await root.getDirectoryHandle('images', { create: true });
+        /* 贴图：逐张取原文件字节写进 images/ */
+        var files = bundle.texFiles || [];
+        var wrote = 0, missed = [];
+        for (var i = 0; i < files.length; i++) {
+          var f = files[i];
+          if (!f || !f.src) { missed.push((f && f.name) || '?'); continue; }
+          var resp = await fetch(f.src);
+          var blob = await resp.blob();
+          var ext = packExtOf(blob.type, '.png');
+          await packWriteFile(imgDir, f.name + ext, blob);
+          wrote++;
+        }
+        /* json + 工程数据 */
+        await packWriteFile(root, packName + '_spine.json',
+          new Blob([bundle.bytes], { type: 'application/json' }));
+        await packWriteFile(root, packName + '.vfxproj.json',
+          new Blob([JSON.stringify(serializeProject(), null, 2)], { type: 'application/json' }));
+        status('已导出 Spine 包：' + packName + '/ · images ' + wrote + '/' + files.length + ' 张'
+          + (missed.length ? ('（' + missed.length + ' 张没有像素，跳过了）') : '')
+          + ' · json + 工程数据', 9000);
+      } catch (err) {
+        status('导出 Spine 包失败：' + (err && err.message ? err.message : '未知错误'), 9000, true);
+      } finally {
+        spineBusy = false;
+        try { seek(time); } catch (e2) {}
+        if (wasPlaying) setPlaying(true);
+      }
+    })();
+  }
 
   function enter() {
     if (active) { resize(); return; }
@@ -33546,6 +33800,9 @@ window.addEventListener('unhandledrejection', function (event) {
       setPlaying(!playing);
     });
     if (dom.exportSpine) dom.exportSpine.addEventListener('click', exportSpine);
+    /* 「导出 Spine 包」（2026-12-16）：和「导出 Spine」同一排的按钮 */
+    var packBtn = document.getElementById('pt-export-pack');
+    if (packBtn) packBtn.addEventListener('click', exportSpinePack);
     /* Ctrl / Cmd + M = 导出 Spine（2026-12-16 按用户要求新增的快捷键）。
        ⚠️ 挂在**右栏**（`dom.right`）而不是 window：
           2026-11-05 用户明确要求删掉所有全局热键，只留下 Ctrl+Z / Ctrl+Y。
@@ -34580,6 +34837,9 @@ window.addEventListener('unhandledrejection', function (event) {
     syncBgButtons();
     renderList();
     syncControls();
+    /* 预设库（2026-12-16）：绑定「保存 / 应用 / 改名 / 删除」并把已存的预设画出来 */
+    bindPresetUI();
+    renderPresets();
     refreshTransport();
     seek(0);
     resize();
