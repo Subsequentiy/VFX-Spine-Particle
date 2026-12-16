@@ -2848,8 +2848,8 @@ body.particle-active .sidebar { display: none !important; }
 /* 「按住左右拖」调值的数字框（2026-12-16 按用户要求，已下放到右栏全部数值框）。
    光标用 ew-resize（左右箭头）—— 一眼能看出这一格能横着拖。
    排除：`data-num-drag="0"` 的框仍然给普通文本光标。 */
-#pt-right input[type="number"]:not([data-num-drag="0"]) { cursor: ew-resize; }
-#pt-right input[type="number"]:not([data-num-drag="0"]):focus { cursor: text; }  /* 聚焦后要能打字 */
+input[type="number"]:not([data-num-drag="0"]) { cursor: ew-resize; }
+input[type="number"]:not([data-num-drag="0"]):focus { cursor: text; }  /* 聚焦后要能打字 */
 /* 正在拖的时候：整页禁止选中文本（否则拖出一片蓝色的选区） */
 body.is-num-dragging { user-select: none; cursor: ew-resize; }
 /* ---- 性能监控面板（2026-12-15 按用户要求，画布左上角） ----
@@ -3316,7 +3316,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v3.0</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v3.1</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3444,7 +3444,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v3.0</span>
+          <span class="version">v3.1</span>
         </div>
       </div>
     </aside>
@@ -31521,9 +31521,9 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 哪些数值框可以拖（2026-12-16 从「只给速度」下放到**全部数值**）：
      凡是右栏里的 `input[type=number]` 都可以，不再需要逐个标 `data-num-drag`
      （那个属性保留着，值写成 `0` 可以**显式排除**某一格）。
-     ⚠️ 委托挂在 `dom.right`（`#pt-right`）上，所以范围天然就是**粒子编辑器右栏**；
-        网格 / VFX / UV 三个视图的数值框不在这里，它们各自是另一套工具面板，
-        本轮没动（要的话再说）。 */
+     ⚠️ 2026-12-16 二次下放：委托已从 `dom.right` 挪到 **document 捕获阶段**，
+        所以范围是**全站所有数值框** —— 粒子编辑器右栏 + 网格 / VFX / UV 三个视图
+        + 录制尺寸等，一处规则全覆盖。要排除某一格写 `data-num-drag="0"`。 */
   function numDragEl(target) {
     if (!target || target.tagName !== 'INPUT') return null;
     if (String(target.type || '').toLowerCase() !== 'number') return null;
@@ -31606,8 +31606,15 @@ window.addEventListener('unhandledrejection', function (event) {
     }
   }
   function bindNumDrag() {
-    /* pointerdown 委托在右栏（元素是每次 rebuild 面板时重建的，不能逐行绑） */
-    if (dom.right) dom.right.addEventListener('pointerdown', onNumDragDown);
+    /* pointerdown 委托挂 **document 的捕获阶段**（2026-12-16 从右栏扩到全站）：
+       · 挂 document：网格 / VFX / UV 三个视图的数值框也在覆盖范围内
+         （它们的框是逐个 `el.xxx.addEventListener('input')` 绑的，不在这套委托里，
+          所以只能靠「谁都能收到 pointerdown」的位置来兜）
+       · 用 **capture**：万一某个祖先的 pointerdown 处理里 stopPropagation，
+         冒泡阶段就收不到了（`beginRename` 那个改名框就会 stopPropagation）。
+         捕获阶段从 document 往下走，最先收到，不受它影响。
+       · capture 里 `event.target` 已经是真正的目标元素，判断照样准。 */
+    document.addEventListener('pointerdown', onNumDragDown, true);
     /* move / up 挂 document：拖出输入框、拖出窗口都要还能跟住 */
     document.addEventListener('pointermove', onNumDragMove, { passive: false });
     document.addEventListener('pointerup', onNumDragUp);
@@ -33009,7 +33016,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '3.0',
+    version: '3.1',
     enter: enter,
     leave: leave,
     getState: function () {
