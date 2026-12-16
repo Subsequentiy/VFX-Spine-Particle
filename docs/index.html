@@ -20776,7 +20776,14 @@ window.addEventListener('unhandledrejection', function (event) {
      而是照着 bakeParticles 的调用节奏走：先 stepSim(0)，再按导出采样帧
      f / SPINE_FPS 一帧一帧 advanceTo()，中间每步都是 advanceTo 里那套
      stepGrid + 1/120 的循环。 */
-  function emitSeqCount(s, total, contiguous) {
+  /* `collect`（2026-12-16 加，性能面板要显示「复用后」的骨骼数）：
+     传一个数组进来，就把**每一次 `seq++` 发生的时刻**推进去。
+     为什么要记时刻：复用骨骼的槽位数 = **任意时刻同时存活的最大粒子数**
+     （见 exportSpine 里 slotFor 的算法），只知道「总共发了多少颗」是算不出来的 ——
+     必须知道每颗什么时候出生，再配上寿命才能求峰值并发。
+     ⚠️ 只在需要时传 collect（它对每个发射点都要 push 一次，多贴图长动画下数组会很长）；
+        不传时行为和以前**逐字节一致**（连多一次判断都没有）。 */
+  function emitSeqCount(s, total, contiguous, collect) {
     var em = s.emission || {};
     var burst = em.mode === 'burst';
     var bt = Number(em.time) || 0;
@@ -20790,13 +20797,13 @@ window.addEventListener('unhandledrejection', function (event) {
     function stepLocal(dt) {
       t += dt;
       if (burst) {
-        if(em.countMode==='curve'){ if(t>=bt && t<=bt+dur){ carry+=(dur>1e-6?burstN/dur:burstN)*countCurveFactor(em,dur>1e-6?(t-bt)/dur:1)*dt; let k=Math.min(200,Math.floor(carry));seq+=k;carry-=k; } }else if (!done && t >= bt) { seq += burstN; done = true; }
+        if(em.countMode==='curve'){ if(t>=bt && t<=bt+dur){ carry+=(dur>1e-6?burstN/dur:burstN)*countCurveFactor(em,dur>1e-6?(t-bt)/dur:1)*dt; let k=Math.min(200,Math.floor(carry));seq+=k;carry-=k; if(collect)for(let q=0;q<k;q++)collect.push(t); } }else if (!done && t >= bt) { seq += burstN; done = true; if(collect)for(let q=0;q<burstN;q++)collect.push(t); }
       } else if (t >= st && t <= st + dur) {
         /* 和 stepSim() 的持续发射分支逐字对应：只有在发射窗口内才累积，
            累积满一颗发一颗，余数留到下一步 */
         carry += rate * (em.countMode==='curve'?countCurveFactor(em,dur>1e-6?(t-st)/dur:1):1) * dt;
         var guard = 0;
-        while (carry >= 1 && guard++ < 200) { seq++; carry -= 1; }
+        while (carry >= 1 && guard++ < 200) { seq++; carry -= 1; if(collect)collect.push(t); }
       }
       return t;
     }
@@ -20828,6 +20835,48 @@ window.addEventListener('unhandledrejection', function (event) {
      主体是按帧走的），浮点累积差一步，最后一颗算不算得出来会翻，所以各算一遍取 max。
      返回值里 dropped 是「有发射序号但超出 SPINE_MAX_BONES、导出时被丢掉」的个数
      —— 导出器自己也数了同一个数（bundle.dropped），HUD 拿它提醒用户别踩线。 */
+  /* 「开启复用骨骼之后大概会导出多少根骨骼」（2026-12-16 加，性能面板用）。
+     原理：复用骨骼的槽位数 = **任意时刻同时存活的最大粒子数**（峰值并发）——
+     这正是 exportSpine 里 slotFor 在做的事（空闲槽一出现就拿来复用），
+     所以不用真烘焙一遍，只要知道「每颗的出生时刻 + 寿命」就能算准。
+
+     做法：
+       ① 用 emitSeqCount 的同一套步进，把每次发射的**时刻**收集下来（口径与导出完全一致）
+       ② 配一个寿命 —— 随机寿命取上限（保守：算出来的槽位偏多，不会给出虚假的乐观值）
+       ③ 时间轴从左到右滑一个窗口，窗口内 = 同时存活，取窗口最大宽度
+
+     ⚠️ 爆发模式必然退化成「= 发射序号总数」：所有粒子同一刻出生，
+        没有任何「已死的槽」可复用 —— 和实测一致（爆发 20 → 复用后仍是 20）。
+     ⚠️ 这是个**估算**：真实导出还受贴图分组、`1/SPINE_FPS` 的边界余量影响，
+        可能差 1~2 根。要看精确值点「检查导出」。 */
+  function pooledBonesEstimate(sy) {
+    var b = sy.base || {};
+    var life = (String(b.lifeMode || '') === 'random')
+      ? Math.max(0, Number(b.lifeMin) || 0, Number(b.lifeMax) || 0)
+      : Math.max(0, Number(b.lifeMin) || 0);
+    if (!(life > 0)) return null;      /* 寿命为 0 算不出窗口，交给调用方退回顾 */
+    var times = [];
+    var seamless = sy.emission.mode === 'stream' && !!sy.emission.seamless;
+    if (!seamless) {
+      emitSeqCount(sy, naturalDuration(sy), false, times);
+    } else {
+      var period = loopPeriod(sy);
+      emitSeqCount(sy, period, true, times);
+      emitSeqCount(sy, period, false, times);
+    }
+    if (!times.length) return 0;
+    /* times 是递增的（时间轴单向推进），所以可以用滑动窗口 O(n) 求峰值并发 */
+    var peak = 0, j = 0;
+    for (var i = 0; i < times.length; i++) {
+      /* 把「在 times[i] 这一刻已经死掉」的从窗口左端移出去：
+         times[j] + life <= times[i] 即为已死（出生 + 寿命 <= 当前时刻） */
+      while (j <= i && times[j] + life <= times[i]) j++;
+      var alive = i - j + 1;
+      if (alive > peak) peak = alive;
+    }
+    return Math.min(peak, SPINE_MAX_BONES);
+  }
+
   function oneSystemBones(sy) {
     var seamless = sy.emission.mode === 'stream' && !!sy.emission.seamless;
     var raw;
@@ -20837,7 +20886,15 @@ window.addEventListener('unhandledrejection', function (event) {
       var period = loopPeriod(sy);
       raw = Math.max(emitSeqCount(sy, period, true), emitSeqCount(sy, period, false));
     }
-    return { bones: Math.min(raw, SPINE_MAX_BONES), dropped: Math.max(0, raw - SPINE_MAX_BONES) };
+    /* 只有**这个系统真的会用复用**时才去估算（判据和 exportSpine 的 poolEnabled 一致），
+       否则白算一遍推演（长动画几万步）。 */
+    var willPool = extra(sy).reuse && !seamless && !(sy.modifiers && sy.modifiers.trail && sy.modifiers.trail.enabled);
+    var pooled = willPool ? pooledBonesEstimate(sy) : null;
+    return {
+      bones: Math.min(raw, SPINE_MAX_BONES),
+      dropped: Math.max(0, raw - SPINE_MAX_BONES),
+      pooled: pooled            /* null = 不适用/算不出；数字 = 复用后估算 */
+    };
   }
 
   /* 影响骨骼数的全部参数拼成一个签名。用 String() 逐个归一化：
@@ -20877,13 +20934,15 @@ window.addEventListener('unhandledrejection', function (event) {
     for (var pi = 0; pi < systems.length; pi++) if (systems[pi].visible !== false) pool.push(pi);
     if (!pool.length) for (var pj = 0; pj < systems.length; pj++) pool.push(pj);
 
-    var n = 0, dropped = 0;
+    var n = 0, dropped = 0, pooled = null;
     for (var k = 0; k < pool.length; k++) {
       var one = oneSystemBones(systems[pool[k]]);
       n += one.bones;
       dropped += one.dropped;
+      /* 「复用后」也要汇总：各系统的估算值相加；有一个算不出就整体算不出（null） */
+      if (one.pooled != null) pooled = (pooled || 0) + one.pooled;
     }
-    boneCountMemo = { sig: sig, value: { bones: n, dropped: dropped } };
+    boneCountMemo = { sig: sig, value: { bones: n, dropped: dropped, pooled: pooled } };
     return boneCountMemo.value;
   }
 
@@ -20903,6 +20962,9 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.perfInfo = {
       bones: pooling ? (info.bones + info.dropped) : info.bones,
       pooling: pooling,
+      /* 复用后的估算值（pooledBonesEstimate 算的峰值并发）。
+         为 null 表示「这个场景用不上复用」或算不出，面板就不显示第二段。 */
+      pooled: info.pooled,
       dropped: info.dropped,
       over: over,
       zoom: zoomTxt,
@@ -21367,11 +21429,32 @@ window.addEventListener('unhandledrejection', function (event) {
        挂到这一行的 title 上 —— 原来 HUD 那颗的提示语义原样保留。 */
     var info = dom.perfInfo;
     if (info) {
-      put('perf-bones', info.pooling ? ('复用前 ' + info.bones) : String(info.bones));
-      var bonesRow = document.getElementById('perf-bones');
-      if (bonesRow) {
-        var row = bonesRow.parentNode;
-        if (row) row.title = info.tip || '';
+      /* 复用开启时显示「复用前 N → 复用后 M」（2026-12-16 按用户要求：
+         原来只显示「复用前」，用户看不到复用到底省了多少）。
+         M 是峰值并发的估算（见 pooledBonesEstimate），拿不到就只显示前半段。 */
+      if (info.pooling) {
+        /* 带 `≈`：复用后的数是**估算**（峰值并发，寿命按上限取，所以偏保守、
+           可能比真实导出多 1~3 根）。精确值让用户点「检查导出」看。 */
+        var shown = (info.pooled != null)
+          ? (info.bones + ' → ≈' + info.pooled)
+          : ('复用前 ' + info.bones);
+        put('perf-bones', shown);
+        var bRow = document.getElementById('perf-bones');
+        if (bRow && bRow.parentNode) {
+          bRow.parentNode.title = info.pooled != null
+            ? '复用前 ' + info.bones + ' 根 → 复用后约 ' + info.pooled + ' 根（估算：'
+              + '按「同时在活的最大粒子数」算，寿命取上限所以偏保守）。'
+              + '精确值请点「检查导出」。'
+            : '';
+        }
+      } else {
+        put('perf-bones', String(info.bones));
+        /* 非复用时这一行的提示是**超上限**那条（`info.tip`）。
+           ⚠️ 两种提示**互斥**：`over` 的定义是 `!pooling && dropped > 0`，
+              所以复用开着时不可能有「丢弃」，不用担心两者要拼在一起。
+           （这里原来在下面还重复赋了一次 title，把上面设的覆盖掉，已删除。） */
+        var bRow2 = document.getElementById('perf-bones');
+        if (bRow2 && bRow2.parentNode) bRow2.parentNode.title = info.tip || '';
       }
       var zoomRow = document.getElementById('perf-zoom-row');
       if (zoomRow) {
