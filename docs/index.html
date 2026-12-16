@@ -15143,6 +15143,28 @@ window.addEventListener('unhandledrejection', function (event) {
           space: 'world',
           direction: 1,
           startOffset: 0
+        },
+        /* ===== 子发射器 subEmitter（2026-12-16 按用户要求加，在「修改器」里）=====
+           照参考站2 的 `enableSubEmitter` 那套：**不新建系统**，而是让「本系统的
+           粒子在某个时刻」去触发**场景里另一个已有系统**发射粒子。
+           字段名尽量和它对齐，方便以后对照：
+             enabled       开关
+             timing        触发时机：'birth' 出生 / 'death' 死亡 / 'collision' 碰撞
+             targetId      目标粒子系统的 id（不是下标 —— 删除/拖动系统后下标会变）
+             probability   触发概率 0~1（每次事件按它判定）
+             inherit       'none' 不继承 / 'all' 全部继承（位置 + 速度 + 大小 + 颜色）
+             colorMode     'add' 颜色相加 / 'replace' 颜色替换（只在 inherit='all' 时用）
+             collisionLimit 碰撞触发次数上限（每个「源粒子」最多触发几次）
+           ⚠️ 目标系统**不能再指回自己**（会在自己的粒子出生时又生出自己，无限增殖）；
+              选目标时 UI 会过滤掉自己，运行时也再挡一道（见 spawnSubParticles）。 */
+        sub: {
+          enabled: false,
+          timing: 'death',
+          targetId: '',
+          probability: 1,
+          inherit: 'none',
+          colorMode: 'add',
+          collisionLimit: 1
         }
       },
       timeline: { duration: 2 },
@@ -16292,7 +16314,87 @@ window.addEventListener('unhandledrejection', function (event) {
        ③ 恢复走 applyProjectSafe（这样坏草稿不会把编辑器留在破损状态）。 */
   }
 
-  function spawnOne() {
+  /* ===== 子发射器（2026-12-16 按用户要求加，照参考站2 的 enableSubEmitter）=====
+     本系统的粒子在「出生 / 死亡 / 碰撞」时，按概率去触发**场景里另一个粒子系统**
+     发射一颗粒子。位置永远取触发点那颗粒子的位置；「继承」选「位置速度大小」时
+     连速度和大小一起带过去。
+     ⚠️ 三条纪律：
+       1) **不改随机序列**：概率判定用 hash2（触发序号 + 时刻）而不是 rng()，
+          否则每颗源粒子的随机序列会被往后挪位、已调好的效果全变、导出指纹也变。
+       2) **不递归**：`subDepth` 保证「子粒子不再触发子粒子」，避免 A→B→A 无限增殖。
+       3) **不指回自己**：目标解析时把自己排除（自己生自己会瞬间打满粒子上限）。
+     导出重放：`subReplay` 非空时（烘焙中）把事件按时刻记进队列，烤目标系统时再喂进去
+     —— 见 bakeParticles 里 subReplayStart / subReplayDrain。 */
+  var subDepth = 0;
+  var subReplay = null;      /* null = 不在烘焙；[] = 正在收集事件 */
+  function subCfgOf(s) {
+    return (s && s.modifiers && s.modifiers.sub) ? s.modifiers.sub : null;
+  }
+  function subTargetIndex(s) {
+    var cfg = subCfgOf(s);
+    if (!cfg || !cfg.enabled || !cfg.targetId) return -1;
+    for (var i = 0; i < systems.length; i++) {
+      if (!systems[i] || systems[i] === s) continue;
+      if (isFrames(systems[i])) continue;
+      if (systems[i].id === cfg.targetId) return i;
+    }
+    return -1;
+  }
+  /* kind：'birth' / 'death' / 'collision'；p 是触发的那颗粒子（碰撞次数上限记在它身上） */
+  function subEmit(srcIdx, s, p, kind) {
+    if (subDepth > 0) return;                       /* 纪律 2：不递归 */
+    var cfg = subCfgOf(s);
+    if (!cfg || !cfg.enabled) return;
+    if (String(cfg.timing || '') !== kind) return;
+    var ti = subTargetIndex(s);
+    if (ti < 0) return;
+    if (kind === 'collision') {
+      var limit = Math.max(1, Math.round(Number(cfg.collisionLimit) || 1));
+      p._subCol = (p._subCol || 0) + 1;
+      if (p._subCol > limit) return;
+    }
+    var prob = clamp(Number(cfg.probability), 0, 1);
+    if (!(prob > 0)) return;
+    /* 纪律 1：概率用哈希判定（不抽 rng）。`p.gid` + 时刻 + 事件类型 一起参与，
+       保证同一颗粒子的每次事件都是独立的判定，又完全可复现。 */
+    if (prob < 1) {
+      var roll = hash2(p.gid * 131 + (p._subCol || 0) * 17 + kind.length * 977,
+                       Math.round(sim.t * SPINE_FPS));
+      if (roll >= prob) return;
+    }
+    var inherit = String(cfg.inherit || 'none') === 'all';
+    var ov = { x: p.x, y: p.y };
+    if (inherit) { ov.vx = p.vx; ov.vy = p.vy; ov.scale = p.scale; }
+    /* 导出重放：记下「这一刻、往这个目标、这个位置速度大小」 */
+    if (subReplay) subReplay.push({ t: sim.t, targetId: cfg.targetId, x: ov.x, y: ov.y,
+      vx: ov.vx, vy: ov.vy, scale: ov.scale, srcName: s.name });
+    /* 真的在目标系统里生一颗：临时把「当前系统」切过去，生完再切回来 */
+    var back = simIndex;
+    focusSim(ti);
+    subDepth++;
+    try { spawnOne(ov); } finally { subDepth--; focusSim(back); }
+  }
+
+  /* 导出重放：把事件队列里属于 `targetId`、时刻 ≤ nowT 的事件补成真粒子。
+     只在烘焙期间（`subReplay` 非空）有用。
+     ⚠️ 补出来的粒子要 `subDepth++` 包住 —— 否则它们自己的出生/死亡会再往队列里
+        写事件，烤到下一个系统时又补一遍，越滚越多。 */
+  function subReplayDrainUpTo(nowT, targetId) {
+    if (!subReplay || !subReplay.length) return 0;
+    var keep = [], spawned = 0;
+    for (var i = 0; i < subReplay.length; i++) {
+      var ev = subReplay[i];
+      if (ev.targetId !== targetId || ev.t > nowT + 1e-9) { keep.push(ev); continue; }
+      subDepth++;
+      try { spawnOne({ x: ev.x, y: ev.y, vx: ev.vx, vy: ev.vy, scale: ev.scale }); }
+      finally { subDepth--; }
+      spawned++;
+    }
+    subReplay = keep;
+    return spawned;
+  }
+
+  function spawnOne(ov) {
     if (sim.particles.length >= MAX_PARTICLES) return;
     var s = sys();
     var b = s.base;
@@ -16339,6 +16441,18 @@ window.addEventListener('unhandledrejection', function (event) {
     var rot = b.rotMode === 'random'
       ? randRange(rng, b.rotMin, b.rotMax)
       : (Number(b.rotMin) || 0);
+
+    /* 子发射器的覆盖值（2026-12-16）：出生位置 / 速度 / 大小**直接指定**成触发点
+       那颗粒子的值。只有 subEmit 会传 ov；普通发射（`spawnOne()` 无参、以及
+       拖动/播放/烘焙那三处调用）一个字节都不受影响。 */
+    var ovPos = (ov && isFinite(Number(ov.x)) && isFinite(Number(ov.y)))
+      ? { x: Number(ov.x), y: Number(ov.y) } : null;
+    var ovVel = (ov && isFinite(Number(ov.vx)) && isFinite(Number(ov.vy)))
+      ? { x: Number(ov.vx), y: Number(ov.vy) } : null;
+    if (ov && isFinite(Number(ov.scale))) {
+      scale = Math.max(0, Number(ov.scale));
+      scaleY = scale;
+    }
 
     var imgIdx = pickImage(rng);
     /* 「起始序列帧」（2026-12-16 从「错帧」改成这个，照参考站2）：
@@ -16395,6 +16509,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var fo = followPointAt(sim.t);
     var emitX = fo ? (fo.x + em.x) : em.x;
     var emitY = fo ? (fo.y + em.y) : em.y;
+    /* 子发射器：直接用触发点那颗粒子的位置（不走发射器形状/跟随） */
+    if (ovPos) { emitX = ovPos.x; emitY = ovPos.y; }
     var emitAng = em.ang;
     if (fo) {
       var fa = followAngleAt(sim.t);
@@ -16414,8 +16530,8 @@ window.addEventListener('unhandledrejection', function (event) {
     void eCfg;
     sim.particles.push({
       x: emitX, y: emitY,
-      vx: Math.cos(a) * speed,
-      vy: Math.sin(a) * speed,
+      vx: ovVel ? ovVel.x : Math.cos(a) * speed,
+      vy: ovVel ? ovVel.y : Math.sin(a) * speed,
       age: 0,
       /* 出生时刻（动画时间，秒）—— 2026-12-12 加，给力场「吸附」模式的
          「统一时间」延迟方式用（延迟从动画第 0 帧算，而不是从粒子出生算）。
@@ -16510,6 +16626,9 @@ window.addEventListener('unhandledrejection', function (event) {
       isx: Math.cos(a) * speed,
       isy: Math.sin(a) * speed
     });
+    /* 出生事件 → 子发射器（2026-12-16）。放在 push 之后、函数结束之前；
+       `subDepth === 0` 保证子粒子自己出生时不会再触发（纪律 2）。 */
+    if (subDepth === 0) subEmit(simIndex, s, sim.particles[sim.particles.length - 1], 'birth');
   }
 
   function spawnBurst() {
@@ -16683,6 +16802,9 @@ window.addEventListener('unhandledrejection', function (event) {
       var p = parts[i];
       p.age += dt;
       if (p.age >= p.life) {
+        /* 死亡事件 → 子发射器（2026-12-16）：先触发、再 splice（触发要读 p 的
+           位置/速度/大小，删掉之后就拿不到了）。 */
+        if (subDepth === 0) subEmit(simIndex, s, p, 'death');
         parts.splice(i, 1);
         continue;
       }
@@ -17377,10 +17499,15 @@ window.addEventListener('unhandledrejection', function (event) {
         if (res.vanished) {
           /* 消失模式：当场结束这颗粒子（参考站是 age=lifetime，效果等价，
              这里直接移除更干净，拖尾也不会在碰撞体里留一截） */
+          /* 「碰撞」触发的子发射器：消失模式也算撞上了（2026-12-16） */
+          if (subDepth === 0) subEmit(simIndex, s, p, 'collision');
           parts.splice(i, 1);
           continue;
         }
         if (res.collided) {
+          /* 「碰撞」触发（2026-12-16）：每次真正撞上碰撞体都算一次事件，
+             次数上限由 modifiers.sub.collisionLimit 管（记在 p._subCol 上）。 */
+          if (subDepth === 0) subEmit(simIndex, s, p, 'collision');
           var back = localFromWorld(s, res.wx, res.wy, now);
           p.x = back[0]; p.y = back[1];
           p.vx = res.wvx; p.vy = res.wvy;
@@ -25478,6 +25605,46 @@ window.addEventListener('unhandledrejection', function (event) {
        加一个力」——和上面那些「出生时定下来的数值」不是一类东西，拆开之后
        两边都短，而且这一组默认收着，平时根本不占地方。
        顺序沿用原来的重力 → 风 → 阻力 → 噪波。 */
+    /* ===== 子发射器（2026-12-16 按用户要求加在「修改器」里，照参考站2 的
+       enableSubEmitter）=====
+       不新建系统：让**本系统的粒子**在「出生 / 死亡 / 碰撞」时去触发**场景里另一个
+       已有粒子系统**发射粒子。目标系统的下拉是**动态**的（列出除自己以外的所有
+       粒子系统），所以这一段必须在拼接 influence 之前算好。
+       · 序列帧系统不能当目标（它没有粒子模拟）
+       · 目标里没有可选系统时给一句金色提示，而不是放一个空下拉
+       · 「继承」三档：不继承 = 只用触发点的位置；位置速度大小 = 连速度/大小一起带过去
+       （参考站2 还有「颜色相加 / 颜色替换」两档，颜色继承这轮先没做，模型字段留着，
+         所以界面先不放出那一行 —— 不放一个点了没反应的控件。） */
+    var subOther = [];
+    (function () {
+      var cur0 = sys();
+      for (var si0 = 0; si0 < systems.length; si0++) {
+        var s0 = systems[si0];
+        if (!s0 || s0 === cur0) continue;
+        if (isFrames(s0)) continue;
+        subOther.push([s0.id, String(s0.name || ('系统 ' + (si0 + 1)))]);
+      }
+    })();
+    var subRows =
+      fCheck('子发射器', 'modifiers.sub.enabled', null, null, { head: true, gold: true }) +
+      fCycle('触发时机', 'modifiers.sub.timing',
+        [['birth', '出生'], ['death', '死亡'], ['collision', '碰撞']],
+        'modifiers.sub.enabled=true', true) +
+      (subOther.length
+        ? fCycle('目标系统', 'modifiers.sub.targetId', subOther, 'modifiers.sub.enabled=true', true)
+        : '<div class="pt-field full" data-when="modifiers.sub.enabled=true">' +
+            '<span class="pt-gold-hint">场景里要有另一个粒子系统才能当目标</span></div>') +
+      fNum('触发概率', 'modifiers.sub.probability',
+        { step: 0.05, min: 0, max: 1, when: 'modifiers.sub.enabled=true', ariaName: '子发射器触发概率' }) +
+      fCycle('继承', 'modifiers.sub.inherit',
+        [['none', '只位置'], ['all', '位置速度大小']],
+        'modifiers.sub.enabled=true', true) +
+      fNum('碰撞次数上限', 'modifiers.sub.collisionLimit',
+        { step: 1, min: 1, max: 99, when: 'modifiers.sub.enabled=true;modifiers.sub.timing=collision',
+          ariaName: '碰撞触发次数上限' }) +
+      '<div class="pt-field full" data-when="modifiers.sub.enabled=true">' +
+        '<span class="pt-gold-hint">目标系统的粒子由本系统触发产生；导出会把触发时刻一起重放</span></div>';
+
     var influence =
       fCheck('重力', 'modifiers.gravity.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
       /* 重力强度和速度 / 生命 / 大小一样用「一个输入框 + ▾ 切固定随机」的形式，
@@ -25745,7 +25912,8 @@ window.addEventListener('unhandledrejection', function (event) {
       fCycle('跟随空间', 'modifiers.follow.space', [['world', '世界空间'], ['local', '局部空间']], 'modifiers.follow.enabled=true', true) +
       /* 移动方向（2026-12-07 按用户要求把括号说明去掉，只留「正向 / 反向」） */
       fCycle('移动方向', 'modifiers.follow.direction', [[1, '正向'], [-1, '反向']], 'modifiers.follow.enabled=true', true) +
-      fNum('偏移起始点', 'modifiers.follow.startOffset', { step: 0.01, when: 'modifiers.follow.enabled=true', ariaName: '偏移起始点' });
+      fNum('偏移起始点', 'modifiers.follow.startOffset', { step: 0.01, when: 'modifiers.follow.enabled=true', ariaName: '偏移起始点' }) +
+      subRows;
 
     /* 力场属性行的 path 里留了占位符 `<SEL>`（见影响器那一块），
        这里按「当前选中的力场下标」替换成真下标。
@@ -27382,8 +27550,20 @@ window.addEventListener('unhandledrejection', function (event) {
       if (typeof restored.modifiers.forcesOn !== 'boolean') {
         restored.modifiers.forcesOn = restored.modifiers.forces.some(function (q) { return q && q.enabled; });
       }
-      /* id 要新发，保证不和已有 / 之后新建的撞上 */
-      restored.id = 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36);
+      /* **保留工程里的 id**（2026-12-16，子发射器要用它当目标引用）：
+         原来这里无条件重新发一个 id —— 于是「子发射器：目标系统 = X」这种
+         **按 id 引用别的系统**的字段，一存盘再打开就全指向空气（实测：导入前
+         `sys4_aaf7` → 导入后 `sys8_a2x5`，targetId 直接失效）。
+         工程里的 id 本来就是创建时发出来的、在这次导入的这批系统之间**必然唯一**
+         （老工程里可能缺 id → 那时才现发一个）。`uid` 计数器也要抬到比这些 id 大，
+         否则之后新建系统可能撞上已有的 id。 */
+      if (typeof restored.id !== 'string' || !restored.id) {
+        restored.id = 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36);
+      } else {
+        /* `sys<N>_...` 这种老格式：把 uid 抬到 N 之上 */
+        var idm = /^sys(\d+)_/.exec(restored.id);
+        if (idm) { var idn = parseInt(idm[1], 10); if (isFinite(idn) && idn > uid) uid = idn; }
+      }
       if (typeof restored.name !== 'string' || !restored.name) restored.name = 'Particle System ' + (i + 1);
       /* 贴图：只恢复清单，像素留空（等用户重新拖同名图，addImages 会认回）。
          清单在 appearance.images 里 —— 导出时 serializeSystem 已经把它剥成了
@@ -30221,6 +30401,12 @@ window.addEventListener('unhandledrejection', function (event) {
     var guard = 0;
     var sampleIdx = 0;
     for (var f = stride; f <= frameCount; f += stride) {
+      /* 子发射器的**导出重放**（2026-12-16 按用户选定的方案 A）：
+         烘焙是逐系统 `focusSim` + `advanceTo` 的（只推进被烤的那个），所以
+         「父系统触发 → 子系统生成」这个跨系统事件不会自动重演。烤到**作为目标**
+         的那个系统时，把父系统烘焙期间记下的事件按时刻补出来，子粒子就真的进了
+         它的动画；预览与导出因此看到同一批子粒子。 */
+      subReplayDrainUpTo(f / SPINE_FPS, s.id);
       advanceTo(f / SPINE_FPS);
       record(spineTime(f / SPINE_FPS));
       /* 每 16 个采样点让出一次主线程：几百帧 × 多个系统的烘焙原本是
@@ -32309,6 +32495,10 @@ window.addEventListener('unhandledrejection', function (event) {
 
     var parts = [];
     var noTracks = 0;
+    /* 子发射器的导出重放（2026-12-16）：整个烘焙期间把触发事件记进这条队列，
+       烤到「作为目标」的系统时按时刻补出来（见 subReplayDrainUpTo）。
+       结束时清回 null —— 不然之后的预览还会往队列里写，越积越多。 */
+    subReplay = [];
     for (var pj = 0; pj < plans.length; pj++) {
       /* 序列帧系统不走粒子烘焙（2026-12-16）：它没有模拟、没有关键帧要拟合，
          直接按「一个 slot + 每帧一个 region + attachment 轨道」造出来
@@ -32320,6 +32510,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!one) { noTracks++; continue; }
       if (one.textures.length) parts.push(one);
     }
+    subReplay = null;
     if (!parts.length) {
       /* 区分两种空结果：完全没有粒子（一条轨道都没有），还是有粒子但贴图
          取不到尺寸（图片还在解码 / 已被移除）。以前一律报「没有粒子」，
