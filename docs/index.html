@@ -2138,6 +2138,9 @@ body.particle-active .sidebar { display: none !important; }
 /* 序列帧系统的图片列表（2026-12-16 按用户要求新增）。
    和上面的 `.pt-list`（系统列表）同一种观感：一份小列表、最多 208px 高、超出滚动。
    每行 = 缩略图 + 文件名 + 删除按钮。 */
+/* 「选择序列帧图片 / 清除所有」两颗按钮并排一行（2026-12-16 按用户要求加「清除所有」）。
+   `.pt-field.full` 是单列网格，这里改成两列等宽，两颗按钮各占一半。 */
+.pt-frames-actions { grid-template-columns: 1fr 1fr; gap: 6px; }
 .pt-frames-list { max-height: 208px; overflow: auto; display: grid; gap: 5px; }
 .pt-frames-item {
   display: flex; align-items: center; gap: 7px;
@@ -14958,8 +14961,9 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 延迟（**帧**，和粒子「延迟发射」同一单位，界面按帧填、模型里换算成秒用）：
             0 = 从时间轴开头就开始播。 */
         delay: 0,
-        /* 播放帧率（每秒几帧）。默认 12 —— 序列帧常见的手绘节奏。 */
-        fps: 12,
+        /* 播放帧率（每秒几帧）。默认 **30**（2026-12-16 按用户要求从 12 改成 30）——
+           和工具的 SPINE_FPS / 录制帧率一致，序列帧播起来就是「一帧对一帧」。 */
+        fps: 30,
         /* 循环：开着播到底回到第 0 帧接着播；关掉播完停在最后一帧。 */
         loop: true,
         /* 缩放（按图片原始尺寸的倍率，长边为基准） */
@@ -15280,7 +15284,7 @@ window.addEventListener('unhandledrejection', function (event) {
     if (isFrames(s)) {
       var fr = s.frames || {};
       var n = (fr.list && fr.list.length) || 0;
-      var fps = Math.max(0.1, Number(fr.fps) || 12);
+      var fps = Math.max(0.1, Number(fr.fps) || 30);
       var fd = Math.max(0, Number(fr.delay) || 0) / SPINE_FPS;   /* 延迟按帧存，这里换成秒 */
       if (!n) return Math.max(0.1, fd);
       return Math.max(0.1, fd + n / fps);
@@ -19648,7 +19652,7 @@ window.addEventListener('unhandledrejection', function (event) {
     var fr = s.frames || {};
     var n = (fr.list && fr.list.length) || 0;
     if (!n) return -1;
-    var fps = Math.max(0.1, Number(fr.fps) || 12);
+    var fps = Math.max(0.1, Number(fr.fps) || 30);
     var delay = Math.max(0, Number(fr.delay) || 0) / SPINE_FPS;
     var u = time - delay;
     if (u < 0) return -1;                        /* 还在延迟里 */
@@ -19674,8 +19678,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var px = cx + wp[0] * zoom;
     var py = cy - wp[1] * zoom;
     var ssc = sysScaleAbs(s);
-    var sc = Number(fr.scale);
-    if (!isFinite(sc) || sc <= 0) sc = 0;
+    /* 序列帧自己的「缩放」已移除（2026-12-16 按用户要求）：大小一律走\n       「对象属性」里的系统级缩放（就是下面 ssc 那两个值），这里固定 1。 */
+    var sc = 1;
     var w = img.width * sc * zoom * ssc[0];
     var h = img.height * sc * zoom * ssc[1];
     if (w < 0.3 && h < 0.3) return null;
@@ -24599,9 +24603,22 @@ window.addEventListener('unhandledrejection', function (event) {
     if (opts.step != null) attrs += ' step="' + opts.step + '"';
     if (opts.min != null) attrs += ' min="' + opts.min + '"';
     if (opts.max != null) attrs += ' max="' + opts.max + '"';
-    return '<div class="pt-field pt-half-field">' +
+    /* `unit: 'pct'`（2026-12-16）：界面 0~100、模型 0~1 的框。
+       syncPath 写值和 onFieldInput 读值两头都在别处统一处理，这里只打标记。 */
+    if (opts.unit) attrs += ' data-unit="' + opts.unit + '"';
+    /* 结构照抄 fNum 那一套（`pt-val-field` + `.pt-inline` + 行尾复位列）——
+       右侧栏所有的「数字框 + 可选 ↺」都长这样，用同一份结构才能和别的行
+       左边缘、右边缘严格对齐（右边缘 1843、复位按钮 1867）。
+       原来这里是自己拼的 `.pt-half-field` 两列结构，加不了行尾那颗按钮。 */
+    return '<div class="pt-field pt-val-field pt-half-field">' +
       '<span class="pt-label">' + label + '</span>' +
-      '<input class="pt-num" type="number" aria-label="' + label + '"' + attrs + '>' +
+      '<span class="pt-inline"><input class="pt-num" type="number" aria-label="' + label + '"' +
+      attrs + '></span>' +
+      (opts.resetTo != null
+        ? '<button class="pt-pos-reset" type="button" data-num-reset="' + path +
+          '" data-reset-to="' + opts.resetTo + '" aria-label="' + label + '重置为 ' + opts.resetTo + '">' +
+          '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>'
+        : '') +
       '</div>';
   }
 
@@ -24622,20 +24639,31 @@ window.addEventListener('unhandledrejection', function (event) {
     if (framesPanelFor === (cur && cur.id) && host.childElementCount) { renderFramesList(); return; }
     framesPanelFor = cur && cur.id;
     host.innerHTML =
-      /* 图片列表 + 导入按钮 */
-      '<div class="pt-field full">' +
+      /* 图片列表 + 导入 / 清除按钮（同一行并排，2026-12-16 按用户要求加「清除所有」） */
+      '<div class="pt-field full pt-frames-actions">' +
       '<button class="pt-btn" id="pt-frames-pick" type="button">选择序列帧图片</button>' +
+      '<button class="pt-btn" id="pt-frames-clear" type="button">清除所有</button>' +
       '</div>' +
       '<div class="pt-field full"><div class="pt-frames-list" id="pt-frames-list"></div></div>' +
       '<div class="pt-field full"><span class="pt-hint" id="pt-frames-hint"></span></div>' +
-      framesFieldRow('延迟', 'frames.delay', { step: 1, min: 0 }) +
-      framesFieldRow('帧率', 'frames.fps', { step: 1, min: 0.1, max: 120 }) +
-      '<div class="pt-field pt-half-field">' +
-      '<span class="pt-label">循环</span>' +
-      '<label class="pt-switch"><input type="checkbox" data-path="frames.loop" data-kind="check" aria-label="循环"><i></i></label>' +
-      '</div>' +
-      framesFieldRow('缩放', 'frames.scale', { step: 0.1, min: 0 }) +
-      framesFieldRow('透明度', 'frames.opacity', { step: 0.1, min: 0, max: 1 }) +
+      /* 延迟 / 帧率 / 透明度三行都带复位 ↺（2026-12-16 按用户要求）。
+         走的是工具通用的 `data-num-reset` 协议（主点击委托里那支统一处理），
+         `data-reset-to` 写的是**模型值** —— 透明度模型存 0~1，
+         所以复位到 1 在界面上正好显示 100（pct 那套换算，见 syncPath）。 */
+      framesFieldRow('延迟', 'frames.delay', { step: 1, min: 0, resetTo: 0 }) +
+      framesFieldRow('帧率', 'frames.fps', { step: 1, min: 0.1, max: 120, resetTo: 30 }) +
+      /* 循环：用 `fCheck` 生成（2026-12-16 按用户要求「跟右边其他开关对齐」）——
+         它是最标准的「标签 + 右端胶囊开关」两列行，开关右边缘和「大小跟随缩放」
+         那几颗落在同一条线上。原来这里用的是 pt-half-field（三列），
+         开关会停在中间那一列、比别的开关靠左。 */
+      fCheck('循环', 'frames.loop') +
+      /* 「缩放」这一行 2026-12-16 按用户要求删除：序列帧的大小直接用「对象属性」
+         里那个系统级缩放（它本来就乘到序列帧尺寸上，见 frameDrawInfo）。
+         序列帧面板只留它自己独有的参数。 */
+      /* 透明度：界面 0~100、模型 0~1（2026-12-16 按用户要求「改成 100 到 0」）。
+         用 data-unit="pct" —— syncPath 写框值时乘 100、onFieldInput 读值时除以 100，
+         两个方向都在别处统一处理，这里只要打上这个标记。 */
+      framesFieldRow('透明度', 'frames.opacity', { step: 1, min: 0, max: 100, resetTo: 1, unit: 'pct' }) +
       fCycle('混合模式', 'frames.blend', [['normal', '正常'], ['add', '相加']], null, true);
     renderFramesList();
   }
@@ -25610,6 +25638,17 @@ window.addEventListener('unhandledrejection', function (event) {
             }
           }
           if (want !== '') el.value = want;
+        }
+        /* ⚠️ 单位换算必须在这里也做一遍（2026-12-16 修）。
+           `syncControls`（全量刷）里本来就有 pct / frames 的换算，但**这个**
+           `syncPath`（单路径刷）里漏了 —— 于是「程序改值后回填」的场合都不对：
+           典型就是序列帧面板点复位 ↺，模型写进 1、框里却显示 1（应该是 100）。
+           用户手输时看不出来（框里本来就是他自己填的数），所以一直没暴露。 */
+        else if (el.getAttribute('data-unit') === 'pct') {
+          el.value = (v == null || !isFinite(Number(v))) ? '100' : String(Math.round(Number(v) * 100));
+        }
+        else if (el.getAttribute('data-unit') === 'frames') {
+          el.value = (v == null || !isFinite(Number(v))) ? '0' : String(Math.round(Number(v) * SPINE_FPS));
         }
         else el.value = v == null ? '' : String(v);
         if (el.type === 'range') fillRange(el);
@@ -27109,6 +27148,26 @@ window.addEventListener('unhandledrejection', function (event) {
       status('已加入 ' + added + ' 张序列帧');
       draw();
     }
+  }
+
+  /* 清除所有序列帧（2026-12-16 按用户要求）。
+     ⚠️ 不弹 confirm：这个操作**可以撤销**（序列帧的 frames.list 进了撤销指纹，
+        见 particleHistorySignature），Ctrl+Z 就能退回来，多一次确认反而碍事。
+     ⚠️ 同样不 revokeObjectURL：图可能还被已经解码好的 Image 用着
+        （画布正在画它），revoke 之后会变白块 —— 内存随页面走。 */
+  function clearAllFramesImages() {
+    var s = sys();
+    if (!isFrames(s) || !s.frames) return;
+    var n = (s.frames.list || []).length;
+    if (!n) { status('序列帧列表已经是空的', 2500); return; }
+    (s.frames.list || []).forEach(function (it) { if (it && it.url) delete frameImgCache[it.url]; });
+    s.frames.list = [];
+    syncSysKindUI();
+    renderList();
+    syncControls();
+    refreshTransport();
+    status('已清除 ' + n + ' 张序列帧');
+    draw();
   }
 
   function removeFramesImage(idx) {
@@ -32858,6 +32917,8 @@ window.addEventListener('unhandledrejection', function (event) {
       frFields.addEventListener('click', function (event) {
         var pick = event.target.closest && event.target.closest('#pt-frames-pick');
         if (pick) { if (dom.framesInput) dom.framesInput.click(); return; }
+        var clear = event.target.closest && event.target.closest('#pt-frames-clear');
+        if (clear) { clearAllFramesImages(); return; }
         var del = event.target.closest && event.target.closest('[data-frame-del]');
         if (del) {
           var di = parseInt(del.getAttribute('data-frame-del'), 10);
