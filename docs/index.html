@@ -30822,12 +30822,16 @@ window.addEventListener('unhandledrejection', function (event) {
         var seqKeysG = seqFrameKeys[tr0.tex];
         if (seqKeysG && seqKeysG.length > 1) {
           var imSeqG = (tr0.imgIdx != null && tr0.imgIdx >= 0) ? s.appearance.images[tr0.imgIdx] : null;
-          var attBase = texName[ti0];
-          boneOf[tr0.gid].seqFrames = seqKeysG.map(function (kk, ki) {
-            var info2 = textureInfo(kk);
-            var nm = attBase + '_F' + ki;
-            boneOf[tr0.gid]['seqInfo' + ki] = info2;
-            return { name: nm, info: info2 };
+          /* ⚠️ 附件名要用**每一帧自己的贴图名**，不要拼 `_F0` 这种后缀
+             （2026-12-16 按用户要求「不要改名字」）。
+             序列帧的 16 张图本来就各有各的文件名（xuanhuanhuo_6_00 … _15），
+             拼后缀既多出一堆假名字、又和 atlas 里的区域名对不上 ——
+             用户在 Spine 的插槽列表里看到的就是一长串 `xxx_00_F0…F15`（图 1）。
+             名字统一从 `texName`（texNamer 给每帧发过的那个，已做去重）取，
+             这样首帧的附件名和 `info.att` 是**同一个**，不会出现「首帧 + _F0」两条。 */
+          boneOf[tr0.gid].seqFrames = seqKeysG.map(function (kk) {
+            var tiK = (texIndex[kk] != null) ? texIndex[kk] : ti0;
+            return { name: texName[tiK], info: textures[tiK] };
           });
           boneOf[tr0.gid].seqCfg = {
             total: seqKeysG.length,
@@ -31679,21 +31683,40 @@ window.addEventListener('unhandledrejection', function (event) {
             var frameDur = (cfgS.mode === 'fps')
               ? (1 / cfgS.fps)
               : (segLen / (cfgS.total * cfgS.playCount));
+            /* ⚠️ 关键帧时刻要**对齐到时间轴的帧格**（2026-12-16 按用户要求
+               「帧现在没有帧数对齐」）。Spine 的时间轴是按 30FPS 的帧格走的，
+               而 `frameDur` 是算出来的任意小数（例如生命 2 秒 / 16 帧 = 0.125 秒，
+               在 30FPS 下是 3.75 帧）—— 直接写进去，关键帧就落在帧与帧之间，
+               用户在 dope sheet 上看到的就是一堆偏离帧线的菱形（图 2）。
+               做法：每个时刻取「最近的帧格」，再去重（两个时刻可能落到同一格）。
+               间隔会因此不完全均匀（0.125 秒 → 0.1333 秒 = 4 帧），
+               但**每个关键帧都精确落在帧上**，Spine 里对齐、导出也对帧。 */
+            function snapT(v) {
+              return Math.round(v * SPINE_FPS) / SPINE_FPS;
+            }
             var tS = sg.from;
             var fiS = 0;
             var guardS = 0;
+            var lastSnap = -1;
             while (tS <= sg.to + 1e-6 && guardS++ < 4096) {
               var idxS = fiS % cfgS.total;
               if (!cfgS.loop && fiS >= cfgS.total * cfgS.playCount) {
-                /* 播完了：保持末帧 或 摘掉附件 */
-                if (cfgS.end === 'hide') { attach.push({ time: spineTime(tS), name: null }); }
+                if (cfgS.end === 'hide') {
+                  var tHide = snapT(tS);
+                  if (tHide > lastSnap + 1e-9) {
+                    attach.push({ time: spineTime(tHide), name: null });
+                    lastSnap = tHide;
+                  }
+                }
                 break;
               }
               if (cfgS.dir === 'reverse') idxS = cfgS.total - 1 - idxS;
               var nmS = seqF[idxS].name;
-              var headS = attach[attach.length - 1];
-              if (!headS || headS.name !== nmS || Math.abs(headS.time - spineTime(tS)) > 1e-6) {
-                attach.push({ time: spineTime(tS), name: nmS });
+              var tSnap = snapT(tS);
+              /* 同一帧格只留一个关键帧（量化后可能撞格） */
+              if (tSnap > lastSnap + 1e-9) {
+                attach.push({ time: spineTime(tSnap), name: nmS });
+                lastSnap = tSnap;
               }
               if (cfgS.mode !== 'fps' && !cfgS.loop && fiS + 1 >= cfgS.total * cfgS.playCount) break;
               fiS++;
@@ -31701,8 +31724,11 @@ window.addEventListener('unhandledrejection', function (event) {
             }
             /* 这一段的收尾：段末还没摘就摘掉（和下面那条 closed 逻辑同一个目的） */
             if (sg.closed && !(nextSg && nextSg.from <= sg.to + 1e-6)) {
+              var tEndS = snapT(sg.to);
               var tailS = attach[attach.length - 1];
-              if (!tailS || tailS.name != null) attach.push({ time: spineTime(sg.to), name: null });
+              if ((!tailS || tailS.name != null) && tEndS > lastSnap + 1e-9) {
+                attach.push({ time: spineTime(tEndS), name: null });
+              }
             }
             continue;
           }
