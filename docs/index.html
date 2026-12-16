@@ -24627,16 +24627,18 @@ window.addEventListener('unhandledrejection', function (event) {
          放在「旋转」下面：位置 → 旋转 → 缩放，三行都是「摆放」参数，挨着最顺。
          `step: 0.01` 让它可以精调（缩放常常是 1.2 / 0.85 这种小数）。 */
       '<div class="pt-field pt-xy-field">' +
-      /* 锁按钮放在「缩放」字样**前面**（2026-12-16 按用户要求）。
-         用内联 SVG 而不是 emoji —— 和工具里其它图标（↺ / ⧉ / ✕）的线性风格一致，
-         且 emoji 在不同系统上字形差异很大。开锁 / 闭锁两条路径靠 CSS 切换。 */
-      '<span class="pt-label pt-scale-label">' +
+      /* 锁按钮放在「缩放」字样**后面**（2026-12-16 二次按用户要求改）。
+         ⚠️ 顺序很重要：放前面时「缩放」两字被锁挤到右边 20px，
+            和上面「位置 / 旋转」的左边缘对不齐（用户图 1 指出来的就是这个）。
+            现在文字在前、锁紧跟其后，文字左边缘自然落在标签列起点。 */
+      '<span class="pt-label pt-scale-label">缩放' +
       '<button class="pt-scale-lock" type="button" id="pt-scale-lock" data-scale-lock aria-label="锁定 XY 等比缩放">' +
       '<svg class="pt-scale-lock-icon" viewBox="0 0 16 16" aria-hidden="true">' +
       '<rect x="3.5" y="7" width="9" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.2"></rect>' +
       '<path class="pt-scale-lock-shackle" d="M5.6 7V4.8a2.4 2.4 0 0 1 4.8 0V7" fill="none" stroke="currentColor" stroke-width="1.2"></path>' +
       '</svg>' +
-      '</button>缩放</span>' +
+      '</button>' +
+      '</span>' +
       '<span class="pt-inline">' +
       '<input class="pt-num" type="number" step="0.01" aria-label="系统缩放 X"' +
       ' data-path="scaleX" data-kind="num">' +
