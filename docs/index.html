@@ -2134,6 +2134,33 @@ body.particle-active .sidebar { display: none !important; }
 .pt-icon.danger:hover { background: rgba(242, 139, 130, .18); border-color: rgba(242, 139, 130, .5); color:color-mix(in srgb, #ffb4ae calc(var(--ui-accent-inv) * 100%), #000); }
 
 .pt-list { max-height: 208px; overflow: auto; padding: 5px; }
+
+/* 序列帧系统的图片列表（2026-12-16 按用户要求新增）。
+   和上面的 `.pt-list`（系统列表）同一种观感：一份小列表、最多 208px 高、超出滚动。
+   每行 = 缩略图 + 文件名 + 删除按钮。 */
+.pt-frames-list { max-height: 208px; overflow: auto; display: grid; gap: 5px; }
+.pt-frames-item {
+  display: flex; align-items: center; gap: 7px;
+  padding: 4px 6px; border: 1px solid var(--line-soft); border-radius: 6px;
+  background: #14161c;
+}
+.pt-frames-item > img {
+  width: 34px; height: 34px; object-fit: contain; flex: none;
+  border-radius: 4px; background: #0e1016;
+}
+.pt-frames-name {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font-size: 11px; color: var(--text-2);
+}
+.pt-frames-empty {
+  padding: 6px 2px; font-size: 11px;
+  color: color-mix(in srgb, #9aa0ae calc(var(--ui-accent-inv) * 100%), #000);
+}
+/* 序列帧面板里的提示行（图片列表下面那行小字） */
+.pt-hint {
+  display: block; font-size: 10.5px; line-height: 1.5;
+  color: color-mix(in srgb, #9aa0ae calc(var(--ui-accent-inv) * 100%), #000);
+}
 /* 合并进「对象属性」之后，列表和下面的字段挤在同一个分组里，加一条细线隔开。 */
 .pt-list + .pt-fields { border-top: 1px solid var(--line-soft); }
 .pt-item {
@@ -3815,7 +3842,12 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
            按钮（点击语义含糊），放进去了控制台也会多报一条 a11y 提示。 -->
       <div class="pt-card" id="pt-object-card">
         <span class="pt-card-actions">
-          <button class="pt-icon" id="pt-add" type="button">＋</button>
+          <!-- ＋ 加粒子系统、▤ 加序列帧系统（2026-12-16 按用户要求）。
+               ⚠️ 只写 aria-label、**不写 title** —— 工具里「描述性悬停提示」是明确要求删掉的
+                  （只留错误 / 警告类提示），而且 HTML 属性上的 title 不会被那个
+                  全局拦截器挡掉，写了就会直接冒出来。 -->
+          <button class="pt-icon" id="pt-add" type="button" aria-label="添加粒子系统">＋</button>
+          <button class="pt-icon" id="pt-add-frames" type="button" aria-label="添加序列帧系统">▤</button>
           <button class="pt-icon" id="pt-dup" type="button">⧉</button>
           <button class="pt-icon danger" id="pt-del" type="button">✕</button>
         </span>
@@ -3830,6 +3862,18 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
         </details>
       </div>
       <div id="pt-panels"></div>
+      <!-- 序列帧（2026-12-16 按用户要求新增）。
+           紧跟在 #pt-panels（粒子那几组参数）后面，两者**互斥显示** ——
+           选中序列帧系统时 #pt-panels 整块隐藏、这张卡片出现；选中粒子系统时反过来。
+           于是它实际就落在「对象属性」下面那个位置上（粒子参数原来的位置），
+           和「对象属性」构成同一件事的两半：上面选是哪个系统，这里调这个系统的参数。
+           这样两种系统的参数面板互不干扰，也不会出现「改粒子参数时把序列帧的也改了」。 -->
+      <details class="pt-group" id="pt-frames-card" open hidden>
+        <summary class="pt-group-head"><span class="pt-group-title">序列帧</span></summary>
+        <div class="pt-fold-body">
+          <div class="pt-fields" id="pt-frames-fields"></div>
+        </div>
+      </details>
       <!-- 录制视频（2026-11-14 第五十轮）：用户要求「录制 MP4 整个功能新增一个
            UI 放到导出设置上面」。独立成组，不和「导出设置」混在一起 ——
            那组是给 Spine 用的，这组是出视频的，语义不同。
@@ -3975,6 +4019,9 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   </div>
 
   <input type="file" id="pt-img-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" multiple hidden>
+  <!-- 序列帧系统的选图框（2026-12-16）：单独一个 input，multiple 多选，
+       用户在资源管理器里框选一串图即可。accept 放宽到常见位图格式。 -->
+  <input type="file" id="pt-frames-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" multiple hidden>
   <input type="file" id="pt-bg-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" hidden>
   <!-- 噪波「贴图力场」专用（2026-12-07）：单独一个 input，绝不能和粒子贴图 /
        背景图那两个混用，否则选来的灰度图会被当成一张粒子贴图参与抽样。 -->
@@ -14339,10 +14386,30 @@ window.addEventListener('unhandledrejection', function (event) {
     };
   }
 
+  /* 系统类型（2026-12-16）：'particle'（默认）或 'frames'（序列帧）。
+     ⚠️ **老工程里没有 `kind` 字段** —— 这里统一兜底成 'particle'，
+        所以读进来的老工程行为和以前完全一样，一处 `s.kind === 'frames'`
+        的判断都不会因为 undefined 而误判。 */
+  function sysKind(s) {
+    s = s || sys();
+    return s.kind === 'frames' ? 'frames' : 'particle';
+  }
+  function isFrames(s) { return sysKind(s) === 'frames'; }
+
   function newSystem(index) {
     return {
       id: 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36),
       name: 'Particle System ' + (index + 1),
+      /* 系统类型（2026-12-16 按用户要求加）：
+           'particle' = 一直以来的粒子系统（默认）；
+           'frames'   = **序列帧系统**（在「对象属性」列表里和粒子系统并列，
+                        自己选一串图、按延迟 + 帧率播放，可以拖动换层级）。
+         ⚠️ 老工程没有这个字段 —— 所有读取处都用 `sysKind(s)` 兜底成 'particle'
+            （见那个函数的说明），所以读进来的老工程行为和以前逐字节一致。
+         ⚠️ 序列帧系统**也带全套粒子字段**（下面这一整份 emission / base / …）：
+            这样粒子那边任何一处 `s.base.xxx` / `s.emission.xxx` 的读取都不会踩空，
+            不用在上百处访问点加类型判断。它只是「界面上不显示、模拟不跑」。 */
+      kind: 'particle',
       visible: true,
       position: { x: 0, y: 0 },
       /* 系统级旋转（2026-12-01 按用户要求加回来）：
@@ -14873,8 +14940,52 @@ window.addEventListener('unhandledrejection', function (event) {
           startOffset: 0
         }
       },
-      timeline: { duration: 2 }
+      timeline: { duration: 2 },
+      /* ===== 序列帧系统专用（2026-12-16 按用户要求）=====
+         `kind === 'frames'` 时才被读取；粒子系统上这份数据一直存在但没人看，
+         这样两边的代码路径都不用判空。
+         用户定的三条（原话）：
+           · 「序列帧系统自己选图」      → list 是自己导入的一串图，不共用 VFX 视图那份
+           · 「只要画布预览 + 层级调整」→ 导出侧目前跳过它（见 exportSpine 里的说明）
+           · 「自己设延迟 + 帧率 + 循环」→ delay / fps / loop 三个参数
+         另外给了缩放 / 透明度 / 混合，和粒子那边同类参数对齐；
+         位置与旋转直接复用系统级的 position / rotation（摆放参数和粒子系统共用一套）。 */
+      frames: {
+        /* 用户自己导入的序列帧：每项 { name, url, w, h }。
+            只存 url（dataURL / blob URL）+ 原始宽高，解码出来的 Image 放在
+            运行期缓存 frameImgs 里按 url 索引 —— 工程文件里塞 base64 会爆大。 */
+        list: [],
+        /* 延迟（**帧**，和粒子「延迟发射」同一单位，界面按帧填、模型里换算成秒用）：
+            0 = 从时间轴开头就开始播。 */
+        delay: 0,
+        /* 播放帧率（每秒几帧）。默认 12 —— 序列帧常见的手绘节奏。 */
+        fps: 12,
+        /* 循环：开着播到底回到第 0 帧接着播；关掉播完停在最后一帧。 */
+        loop: true,
+        /* 缩放（按图片原始尺寸的倍率，长边为基准） */
+        scale: 1,
+        opacity: 1,
+        /* 混合模式：和粒子一样 normal / add 两档 */
+        blend: 'normal'
+      }
     };
+  }
+
+  /* 序列帧系统（2026-12-16 按用户要求）：在「对象属性」列表里和粒子系统并列。
+     做法是**以粒子系统为骨架**再改成序列帧 —— 这样它同样带全套粒子字段，
+     粒子那边任何 `s.base.xxx` / `s.emission.xxx` 的读取都不会踩空，
+     不用在上百处访问点逐个加类型判断（这是最省事也最不容易踩坑的方式）。
+     名字前缀用「Frame Sequence」，和「Particle System」一眼能分开。 */
+  function newFramesSystem(index) {
+    var s = newSystem(index);
+    s.kind = 'frames';
+    s.name = 'Frame Sequence ' + (index + 1);
+    /* 序列帧不跑模拟，但时间轴上仍要有一条自己的轨道（时长按帧数算，见 naturalDuration）。
+       把发射相关的默认值收干净，避免万一有代码路径读了它而给出怪值。 */
+    s.emission.mode = 'burst';
+    s.emission.count = 0;
+    s.emission.seamless = false;
+    return s;
   }
 
   var systems = [newSystem(0)];
@@ -15162,6 +15273,18 @@ window.addEventListener('unhandledrejection', function (event) {
      这时时长由「移动时长」接手；持续发射如果比移动时长还长，就用发射的那个。 */
   function naturalDuration(s) {
     s = s || sys();
+    /* 序列帧系统（2026-12-16）：时长 = 延迟 + 播完一遍所需时间。
+       循环开着时这就是「一个周期」—— 和粒子的首尾循环同一套语义（时间轴按周期算）。
+       ⚠️ 没有图（或帧率为 0）时退回 0.1 秒，别让时间轴变成 0
+          （后面一堆算式会拿它当分母）。 */
+    if (isFrames(s)) {
+      var fr = s.frames || {};
+      var n = (fr.list && fr.list.length) || 0;
+      var fps = Math.max(0.1, Number(fr.fps) || 12);
+      var fd = Math.max(0, Number(fr.delay) || 0) / SPINE_FPS;   /* 延迟按帧存，这里换成秒 */
+      if (!n) return Math.max(0.1, fd);
+      return Math.max(0.1, fd + n / fps);
+    }
     var e = s.emission;
     /* 先算出「发射窗口结束」时刻，下面几条分支都要用 */
     var end = e.mode === 'burst'
@@ -19479,6 +19602,119 @@ window.addEventListener('unhandledrejection', function (event) {
     return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
   }
 
+  /* ==================================================================
+     序列帧系统（2026-12-16 按用户要求）
+     ==================================================================
+     在「对象属性」列表里和粒子系统并列，自己选一串图、按「延迟 + 帧率 + 循环」播放，
+     可以拖动换层级。**本轮只做画布预览 + 层级**（用户原话：「先只要画布预览 + 层级调整，
+     导出以后再说」），导出侧跳过它（见 exportSpine 里那段说明）。
+
+     图片解码缓存：模型里只存 url（dataURL / blob URL），解码出来的 Image 放这里，
+     按 url 索引。这样做的好处：
+       · 工程文件里不塞 base64（序列帧动辄几十张图，塞进去工程文件会大到没法存）
+       · 同一个 url 只解码一次，切帧、拖动、重绘都不会反复解码
+     `frameImgLoading` 是「正在解码」的标记，避免同一张图并发解码好几遍。 */
+  var frameImgCache = Object.create(null);
+  var frameImgLoading = Object.create(null);
+
+  function frameImgFor(url) {
+    if (!url) return null;
+    var hit = frameImgCache[url];
+    if (hit) return hit;
+    if (frameImgLoading[url]) return null;      /* 正在解码，这一帧先不画 */
+    frameImgLoading[url] = true;
+    var img = new Image();
+    img.onload = function () {
+      frameImgCache[url] = img;
+      delete frameImgLoading[url];
+      /* 解码完重画一次 —— 否则要等下一帧才出来（静止不播放时就是永远不出来） */
+      if (typeof draw === 'function') draw();
+    };
+    img.onerror = function () {
+      /* 解码失败就把这次记录清掉，别让它永远卡在「正在解码」上 */
+      delete frameImgLoading[url];
+      delete frameImgCache[url];
+    };
+    img.src = url;
+    return null;
+  }
+
+  /* 当前应该画第几帧（-1 = 这一帧不该画）。
+     播放规则（用户定的「延迟 + 帧率 + 循环」）：
+       · 延迟按**帧**存（和粒子「延迟发射」同一单位），先换成秒
+       · 循环开着：播到底回到第 0 帧接着播
+       · 循环关掉：播完**停在最后一帧**（不是消失 —— 序列帧动画播完定格更符合直觉） */
+  function frameIndexOf(s) {
+    var fr = s.frames || {};
+    var n = (fr.list && fr.list.length) || 0;
+    if (!n) return -1;
+    var fps = Math.max(0.1, Number(fr.fps) || 12);
+    var delay = Math.max(0, Number(fr.delay) || 0) / SPINE_FPS;
+    var u = time - delay;
+    if (u < 0) return -1;                        /* 还在延迟里 */
+    var idx = Math.floor(u * fps);
+    if (idx < 0) idx = 0;
+    if (fr.loop === false) return Math.min(idx, n - 1);
+    return ((idx % n) + n) % n;
+  }
+
+  /* 取当前帧那一项（含解码好的 Image）+ 在画布上的尺寸。
+     `zoom` 是视图缩放；系统缩放也乘进去（和粒子一样：系统缩放管「整体大小」）。 */
+  function frameDrawInfo(s, cx, cy, zoom) {
+    var fr = s.frames || {};
+    var idx = frameIndexOf(s);
+    if (idx < 0) return null;
+    var item = fr.list[idx];
+    if (!item) return null;
+    var img = frameImgFor(item.url);
+    if (!img || !img.width || !img.height) return null;
+    /* 位置走 worldFromLocal：和粒子、发射器原点同一套「摆放」变换
+       （系统 position / rotation / scaleX / scaleY 都作用到它上面）。 */
+    var wp = worldFromLocal(s, 0, 0, time);
+    var px = cx + wp[0] * zoom;
+    var py = cy - wp[1] * zoom;
+    var ssc = sysScaleAbs(s);
+    var sc = Number(fr.scale);
+    if (!isFinite(sc) || sc <= 0) sc = 0;
+    var w = img.width * sc * zoom * ssc[0];
+    var h = img.height * sc * zoom * ssc[1];
+    if (w < 0.3 && h < 0.3) return null;
+    var op = Number(fr.opacity);
+    if (!isFinite(op)) op = 1;
+    op = Math.max(0, Math.min(1, op));
+    if (op <= 0.002) return null;
+    return { img: img, px: px, py: py, w: w, h: h, op: op,
+      rot: -rad(systemRotation(s)), blend: (String(fr.blend || '') === 'add') ? 'add' : 'normal' };
+  }
+
+  /* 2D 路径：直接 drawImage */
+  function drawFramesSystem(ctx, idx, cx, cy, zoom) {
+    var s = systems[idx];
+    var d = frameDrawInfo(s, cx, cy, zoom);
+    if (!d) return;
+    ctx.save();
+    ctx.translate(d.px, d.py);
+    if (d.rot) ctx.rotate(d.rot);
+    ctx.globalAlpha = d.op;
+    ctx.globalCompositeOperation = (d.blend === 'add') ? 'lighter' : 'source-over';
+    ctx.drawImage(d.img, -d.w / 2, -d.h / 2, d.w, d.h);
+    /* 2D 路径的「绘制调用」计数（性能面板）：和粒子的 drawImage 同一口径 */
+    perfDraws++;
+    ctx.restore();
+  }
+
+  /* WebGL 路径：走 glLayer.quad（和粒子共用同一套批处理与混合状态机）。
+     ⚠️ 必须走 GL 而不是直接在主画布 2D 上画 —— 离屏层是**整层合成**到主画布的，
+        序列帧若在层外画，层级关系就和粒子对不上了（永远压在最上面或最下面）。 */
+  function drawFramesSystemGL(idx, cx, cy, zoom, blendFilter) {
+    var s = systems[idx];
+    var d = frameDrawInfo(s, cx, cy, zoom);
+    if (!d) return;
+    if (blendFilter && d.blend !== blendFilter) return;
+    glLayer.quad(d.img, d.px, d.py, d.w, d.h, d.rot, 0, 0,
+      [1, 1, 1, d.op], d.blend);
+  }
+
   function drawSystemParticles(ctx, idx, cx, cy, zoom) {
     var s = systems[idx];
     focusSim(idx);
@@ -20246,6 +20482,12 @@ window.addEventListener('unhandledrejection', function (event) {
       for (var pi = 0; pi < systems.length; pi++) {
         var ps2 = systems[pi];
         if (!ps2.visible) continue;
+        /* 序列帧系统（2026-12-16）：它自己的混合档也要参与分遍扫描 ——
+           不扫的话「序列帧设成相加」时那一遍根本不会跑，画面里它就凭空消失。 */
+        if (isFrames(ps2)) {
+          if (String((ps2.frames || {}).blend || '') === 'add') needAdd = true; else needNormal = true;
+          continue;
+        }
         /* 2026-12-14：混合模式改成**每张贴图各自一档**，所以这里要把该系统的
            所有贴图都扫一遍 —— 只要有一张是 add，就要跑 add 那遍。 */
         var imgs2 = (ps2.appearance && Array.isArray(ps2.appearance.images)) ? ps2.appearance.images : [];
@@ -20270,7 +20512,9 @@ window.addEventListener('unhandledrejection', function (event) {
         glLayer.begin(W, H);
         for (var lj = systems.length - 1; lj >= 0; lj--) {
           if (!systems[lj].visible) continue;
-          drawSystemParticlesGL(lj, cx, cy, zoom, passMode);
+          /* 按类型分派（2026-12-16）：序列帧系统不跑模拟、也不该走粒子那一套 */
+          if (isFrames(systems[lj])) drawFramesSystemGL(lj, cx, cy, zoom, passMode);
+          else drawSystemParticlesGL(lj, cx, cy, zoom, passMode);
         }
         glLayer.flush();
         glLayer.composite(ctx, passMode);
@@ -20278,7 +20522,8 @@ window.addEventListener('unhandledrejection', function (event) {
     } else {
       for (var li = systems.length - 1; li >= 0; li--) {
         if (!systems[li].visible) continue;
-        drawSystemParticles(ctx, li, cx, cy, zoom);
+        if (isFrames(systems[li])) drawFramesSystem(ctx, li, cx, cy, zoom);
+        else drawSystemParticles(ctx, li, cx, cy, zoom);
       }
     }
 
@@ -20925,6 +21170,9 @@ window.addEventListener('unhandledrejection', function (event) {
       var s = systems[i], e = s.emission || {}, b = s.base || {};
       parts.push([
         JSON.stringify(s.fx),JSON.stringify(e.countCurve),e.countMode,
+        /* kind / frames 也进签名（2026-12-16）：不加的话，给序列帧系统改
+           「延迟 / 帧率」不会让它失效，性能面板上的骨骼数会一直显示旧值。 */
+        String(s.kind || 'particle'),JSON.stringify(s.frames),
         s.visible !== false ? 1 : 0,
         String(e.mode == null ? '' : e.mode),
         String(Number(e.time) || 0),
@@ -20950,8 +21198,20 @@ window.addEventListener('unhandledrejection', function (event) {
        （否则点了导出只报错），这里跟着退，两边才不会一个说有 0 根、
        一个导出一整排骨骼。 */
     var pool = [];
-    for (var pi = 0; pi < systems.length; pi++) if (systems[pi].visible !== false) pool.push(pi);
-    if (!pool.length) for (var pj = 0; pj < systems.length; pj++) pool.push(pj);
+    /* 序列帧系统不导出（2026-12-16，见 exportSpine 那段说明）——
+       性能面板上的「骨骼数」也得跟着跳过，否则会凭空多出几十根。
+       归一回退（全关眼睛时导出器走「全部导出」）同样要跳过它。 */
+    for (var pi = 0; pi < systems.length; pi++) {
+      if (systems[pi].visible === false) continue;
+      if (isFrames(systems[pi])) continue;
+      pool.push(pi);
+    }
+    if (!pool.length) {
+      for (var pj = 0; pj < systems.length; pj++) {
+        if (isFrames(systems[pj])) continue;
+        pool.push(pj);
+      }
+    }
 
     var n = 0, dropped = 0, pooled = null;
     for (var k = 0; k < pool.length; k++) {
@@ -20976,7 +21236,7 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 超上限时不静默：导出器会把多出来的发射序号直接丢掉（bundle.dropped），
        只在角上写个「240 骨骼」的话，用户根本不知道还有 60 颗没导出来。
        有丢弃就改成橙色并补一句（鼠标悬停还能看到完整解释）。 */
-    var pooling = systems.some(function (s) { return extra(s).reuse && !seamlessFor(s) && !s.modifiers.trail.enabled; });
+    var pooling = systems.some(function (s) { return !isFrames(s) && extra(s).reuse && !seamlessFor(s) && !s.modifiers.trail.enabled; });
     var over = !pooling && info.dropped > 0;
     dom.perfInfo = {
       bones: pooling ? (info.bones + info.dropped) : info.bones,
@@ -24319,6 +24579,102 @@ window.addEventListener('unhandledrejection', function (event) {
        只改 X / Y，不动视图缩放和平移 —— 那是「重置视图」的事。 */
   }
 
+  /* ==================================================================
+     序列帧面板（2026-12-16 按用户要求）
+     ==================================================================
+     参数（用户定的三条 + 对齐粒子那边的几个）：
+       序列帧图片   自己导入的一串图（多选），下面列出缩略图和名字，可单张删
+       延迟         按**帧**填（和粒子「延迟发射」同一单位）
+       帧率         每秒几帧
+       循环         开 = 播到底回第 0 帧；关 = 播完停在最后一帧
+       缩放 / 透明度 / 混合模式
+     位置 / 旋转 / 缩放 复用「对象属性」里那几行（系统级摆放参数），这里不重复。
+
+     ⚠️ 图片列表用的是 URL，不是 base64：工程文件里塞几十张图的 base64 会大到存不下。
+        代价是**存盘再读进来时图会丢**（blob URL 只在当前会话有效），这一点在
+        列表下面写了提示。后续要做持久化的话得改成 File System Access / IndexedDB。 */
+  function framesFieldRow(label, path, opts) {
+    opts = opts || {};
+    var attrs = ' data-path="' + path + '" data-kind="num"';
+    if (opts.step != null) attrs += ' step="' + opts.step + '"';
+    if (opts.min != null) attrs += ' min="' + opts.min + '"';
+    if (opts.max != null) attrs += ' max="' + opts.max + '"';
+    return '<div class="pt-field pt-half-field">' +
+      '<span class="pt-label">' + label + '</span>' +
+      '<input class="pt-num" type="number" aria-label="' + label + '"' + attrs + '>' +
+      '</div>';
+  }
+
+  /* 序列帧面板只在**切换系统**时重建（2026-12-16）。
+     ⚠️ 不能每次 syncControls 都重建：那个函数在打字、拖拽、联动刷新时都会跑，
+        重建 innerHTML 会把正在输入的那个框连同光标一起换掉（用户打一个字就失焦）。
+        粒子那边的面板是 buildPanels 一次性建好的，syncControls 只负责刷值 ——
+        这里跟它对齐：建一次，之后靠 syncControls 里那段通用逻辑刷 [data-path]。 */
+  var framesPanelFor = null;
+
+  function buildFramesPanel() {
+    var cur = sys();
+    var host = document.getElementById('pt-frames-fields');
+    if (!host) return;
+    /* 还是同一个序列帧系统、而且面板还在：不重建，只把图片列表刷一遍
+       （列表会随导入 / 删除变）。`host.childElementCount` 那一问是保险 ——
+       万一面板被别处冲空了，这里要能重新建出来，而不是留一片空白。 */
+    if (framesPanelFor === (cur && cur.id) && host.childElementCount) { renderFramesList(); return; }
+    framesPanelFor = cur && cur.id;
+    host.innerHTML =
+      /* 图片列表 + 导入按钮 */
+      '<div class="pt-field full">' +
+      '<button class="pt-btn" id="pt-frames-pick" type="button">选择序列帧图片</button>' +
+      '</div>' +
+      '<div class="pt-field full"><div class="pt-frames-list" id="pt-frames-list"></div></div>' +
+      '<div class="pt-field full"><span class="pt-hint" id="pt-frames-hint"></span></div>' +
+      framesFieldRow('延迟', 'frames.delay', { step: 1, min: 0 }) +
+      framesFieldRow('帧率', 'frames.fps', { step: 1, min: 0.1, max: 120 }) +
+      '<div class="pt-field pt-half-field">' +
+      '<span class="pt-label">循环</span>' +
+      '<label class="pt-switch"><input type="checkbox" data-path="frames.loop" data-kind="check" aria-label="循环"><i></i></label>' +
+      '</div>' +
+      framesFieldRow('缩放', 'frames.scale', { step: 0.1, min: 0 }) +
+      framesFieldRow('透明度', 'frames.opacity', { step: 0.1, min: 0, max: 1 }) +
+      fCycle('混合模式', 'frames.blend', [['normal', '正常'], ['add', '相加']], null, true);
+    renderFramesList();
+  }
+
+  /* 图片列表（缩略图 + 名字 + 单张删除）。缩略图直接用同一个 url，
+     浏览器会复用已解码的那张图，不会重复下载。 */
+  function renderFramesList() {
+    var host = document.getElementById('pt-frames-list');
+    if (!host) return;
+    var fr = (sys() && sys().frames) || {};
+    var list = fr.list || [];
+    if (!list.length) {
+      host.innerHTML = '<div class="pt-frames-empty">还没有选择图片</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < list.length; i++) {
+      html += '<div class="pt-frames-item" data-frame-idx="' + i + '">' +
+        '<img src="' + escapeHtml(list[i].url || '') + '" alt="">' +
+        '<span class="pt-frames-name">' + escapeHtml(list[i].name || ('第 ' + (i + 1) + ' 帧')) + '</span>' +
+        '<button class="pt-icon danger" type="button" data-frame-del="' + i + '" aria-label="删除这一帧">✕</button>' +
+        '</div>';
+    }
+    host.innerHTML = html;
+  }
+
+  /* 当前选中系统的类型一变，就切换「粒子参数」和「序列帧参数」两块面板的显隐。
+     也要在时间轴轨道、发射器手柄那些地方生效 —— 但那些地方各自判断 sysKind，
+     这里只管面板。 */
+  function syncSysKindUI() {
+    var framesCard = document.getElementById('pt-frames-card');
+    var panels = document.getElementById('pt-panels');
+    var isFr = isFrames(sys());
+    if (framesCard) framesCard.hidden = !isFr;
+    /* 粒子那几组（发射模式 / 基础属性 / 影响器）在序列帧系统上整块隐藏 */
+    if (panels) panels.hidden = isFr;
+    if (isFr) buildFramesPanel();
+  }
+
   function buildPanels() {
     var emission =
       /* 时间轴时长不设输入框：它永远是算出来的（最后一个粒子消失的时刻；
@@ -24983,6 +25339,10 @@ window.addEventListener('unhandledrejection', function (event) {
   function syncControls() {
     var s = sys();
     syncExtras();
+    /* 系统类型决定显示哪套参数面板（2026-12-16）：序列帧系统显示「序列帧」卡片、
+       隐藏粒子那几组；粒子系统反过来。放在最前面 —— 面板显隐先定下来，
+       下面刷 #particle-view [data-path] 时才会把正确那一套的框填上值。 */
+    syncSysKindUI();
     /* 时长是算出来的，刷新界面之前先把它跟当前参数对齐，免得输入框里
        显示的是上一套参数算出来的旧值。 */
     syncTimelineDuration();
@@ -26228,12 +26588,33 @@ window.addEventListener('unhandledrejection', function (event) {
     status('已添加 ' + sys().name);
   }
 
+  /* 添加序列帧系统（2026-12-16 按用户要求）：和 addSystem 一模一样的流程，
+     只是造的是 `kind: 'frames'` 的那一份（见 newFramesSystem）。 */
+  function addFramesSystem() {
+    systems.push(newFramesSystem(systems.length));
+    current = systems.length - 1;
+    syncSims();
+    renderList();
+    syncControls();
+    refreshTransport();
+    seek(0);
+    status('已添加 ' + sys().name + '（序列帧）');
+  }
+
   function duplicateSystem() {
     flushSeek(); var savedFrame = time;
     var clone = JSON.parse(JSON.stringify(serializeSystem(sys())));
     clone.id = 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36);
     clone.name = sys().name + ' copy';
     clone.appearance.images = sys().appearance.images.map(im => Object.assign({}, im));
+    /* 序列帧系统的图片清单也要原样带过来（2026-12-16）：
+       `serializeSystem` 会把 `url` 剔掉（那是给工程文件用的，blob URL 存不进去），
+       但**复制**是会话内的操作，图还在，直接把 list 拷一份即可 ——
+       不补这一句，复制出来的序列帧系统会是一串「有名字没图」的空帧。 */
+    if (isFrames(sys())) {
+      clone.frames = JSON.parse(JSON.stringify(sys().frames));
+      clone.frames.list = (sys().frames.list || []).map(function (it) { return Object.assign({}, it); });
+    }
 
 
 
@@ -26459,6 +26840,12 @@ window.addEventListener('unhandledrejection', function (event) {
       var src = list[i];
       if (!src || typeof src !== 'object') throw new Error('第 ' + (i + 1) + ' 个系统不是对象');
       var fresh = newSystem(i);              /* 拿一份完整默认值当骨架 */
+      /* 序列帧系统（2026-12-16）：骨架要换成序列帧那一份，否则 name 前缀 /
+         kind 都会被粒子骨架盖回 'Particle System N' / 'particle'，
+         读进来的序列帧系统就「变回粒子系统」了。
+         ⚠️ 这里只看 src.kind —— **不再 deepAssign 之后再判断**，
+            因为 deepAssign 会用粒子骨架把 kind 兜成 'particle'。 */
+      if (src.kind === 'frames') fresh = newFramesSystem(i);
       /* ⚠️ 力场迁移要在 deepAssign **之前**做（2026-12-10 从单力场改数组）。
          老工程存的是 `modifiers.force`（单个对象），新模型是 `modifiers.forces`
          （数组，最多 3 个）。deepAssign 对数组是整份替换、对对象是递归填充，
@@ -26677,6 +27064,68 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       throw err;
     }
+  }
+
+  /* 序列帧选图（2026-12-16 按用户要求，用户定的「序列帧系统自己选图」）。
+     和粒子的 addImages 同一套路数（createObjectURL + Image 解码），但存的地方不同：
+     这里有**顺序**概念（第 1 张就是第 1 帧），所以按文件名排序后依次 push ——
+     用户从资源管理器多选时，拿到的顺序是系统给的，不排一下会出现「帧顺序乱的」。
+     排序用 localeCompare 且带 numeric，这样 frame2 排在 frame10 前面。 */
+  function addFramesImages(files) {
+    var target = sys();
+    if (!isFrames(target)) { status('当前不是序列帧系统', 3000, true); return; }
+    var picked = Array.prototype.slice.call(files || [])
+      .filter(function (f) { return /^image\//.test(f.type); });
+    if (!picked.length) return;
+    picked.sort(function (a, b) {
+      return String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' });
+    });
+    var pending = picked.length;
+    var added = 0;
+    /* 解码是异步的，所以先按**已知顺序**占好位（每张一个空槽），
+       谁先解码完就填进自己的槽 —— 这样帧顺序始终跟文件名一致。 */
+    var slots = [];
+    picked.forEach(function (file, i) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      slots[i] = { name: file.name, url: url, w: 0, h: 0 };
+      img.onload = function () {
+        slots[i].w = img.width; slots[i].h = img.height;
+        frameImgCache[url] = img;          /* 顺便塞进缓存，画布立刻能画 */
+        finishOne();
+      };
+      img.onerror = function () { finishOne(); };
+      img.src = url;
+    });
+    function finishOne() {
+      if (--pending > 0) return;
+      if (systems.indexOf(target) < 0) { status('序列帧系统已被删除，图片未加入', 4000, true); return; }
+      var list = target.frames.list || (target.frames.list = []);
+      slots.forEach(function (it) { if (it) { list.push(it); added++; } });
+      syncSysKindUI();
+      renderList();
+      syncControls();
+      refreshTransport();
+      status('已加入 ' + added + ' 张序列帧');
+      draw();
+    }
+  }
+
+  function removeFramesImage(idx) {
+    var s = sys();
+    if (!isFrames(s) || !s.frames || !s.frames.list) return;
+    var gone = s.frames.list.splice(idx, 1)[0];
+    if (gone && gone.url) {
+      /* 只回收缓存引用，**不 revokeObjectURL** —— 同一个 url 可能还被
+         已经解码好的 Image 用着（画布这一帧正在画它），revoke 之后会白块。
+         这点内存留着无所谓，系统删掉时随页面一起走。 */
+      delete frameImgCache[gone.url];
+    }
+    syncSysKindUI();
+    renderList();
+    syncControls();
+    refreshTransport();
+    draw();
   }
 
   function importProjectFile(file) {
@@ -30610,9 +31059,25 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 唯一名后缀（见 spineUniqSuffix）：一次导出里所有系统共用同一段后缀 */
     var uniqSfx = spineUniqSuffix();
     var pool = [];
-    for (var pi0 = 0; pi0 < systems.length; pi0++) if (systems[pi0].visible !== false) pool.push(pi0);
-    /* 全都关着眼睛时退回「全部导出」：不然点了导出只报错，看不出是被自己关掉的 */
-    if (!pool.length) for (var pj0 = 0; pj0 < systems.length; pj0++) pool.push(pj0);
+    /* 序列帧系统**跳过不导出**（2026-12-16）。用户本轮的原话是「先只要画布预览 +
+       层级调整，导出以后再说」，所以它现在不参与烘焙 —— 但也不能让它被当成
+       粒子系统导出去（那会凭空多出一堆骨骼）。
+       `framesSkipped` 用来在最后给用户一句明确提示，而不是悄悄丢掉。 */
+    var framesSkipped = 0;
+    for (var pi0 = 0; pi0 < systems.length; pi0++) {
+      if (systems[pi0].visible === false) continue;
+      if (isFrames(systems[pi0])) { framesSkipped++; continue; }
+      pool.push(pi0);
+    }
+    /* 全都关着眼睛时退回「全部导出」：不然点了导出只报错，看不出是被自己关掉的。
+       ⚠️ 退回时也仍然跳过序列帧系统 —— 否则「只有序列帧 + 全隐藏」这种工程
+          按导出会走进这里的兜底，把序列帧当粒子导出去。 */
+    if (!pool.length) {
+      for (var pj0 = 0; pj0 < systems.length; pj0++) {
+        if (isFrames(systems[pj0])) { if (systems[pj0].visible !== false) framesSkipped++; continue; }
+        pool.push(pj0);
+      }
+    }
     for (var i = 0; i < pool.length; i++) {
       /* ⚠️ 后缀加在**根名**上：`_GEN`、粒子骨骼 `<树>_<i>`、拖尾骨骼
          `<树>_<i>_T<k>`、槽位 `<树>_<i>_TS`、附件 …… 全部由树名派生，
@@ -30780,6 +31245,9 @@ window.addEventListener('unhandledrejection', function (event) {
       version: ver,
       anims: animsOut.map(function (an) { return an.name; }),
       systems: parts.length,
+      /* 有几个序列帧系统因为「本轮还没做导出」被跳过（2026-12-16）。
+         报告里要写出来，不能悄悄丢。 */
+      framesSkipped: framesSkipped,
       json: data
     };
   }
@@ -30822,7 +31290,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if(names.size!==bundle.json.bones.length||bundle.json.slots.some(slot=>!names.has(slot.bone)))throw Error('骨骼名称或插槽引用异常');
       if(checkOnly!==true && bundle.dropped && !confirm('有 '+bundle.dropped+' 个粒子超过限制，将从动画中省略。仍要导出？')){status('已取消导出');return}
       if(checkOnly!==true) downloadBlob(new Blob([bundle.bytes], { type: 'application/json' }), bundle.name);
-      document.getElementById('fx-report').textContent=(checkOnly===true?'最近检查':'最近导出')+' · '+bundle.version.label+' · '+bundle.json.bones.length+' 骨骼 / '+bundle.json.slots.length+' 插槽 / '+bundle.frames+' 关键帧 / '+(bundle.bytes.length/1024).toFixed(1)+' KiB'+(bundle.dropped?' · 丢弃 '+bundle.dropped:'')+'。';
+      document.getElementById('fx-report').textContent=(checkOnly===true?'最近检查':'最近导出')+' · '+bundle.version.label+' · '+bundle.json.bones.length+' 骨骼 / '+bundle.json.slots.length+' 插槽 / '+bundle.frames+' 关键帧 / '+(bundle.bytes.length/1024).toFixed(1)+' KiB'+(bundle.dropped?' · 丢弃 '+bundle.dropped:'')+'。'+(bundle.framesSkipped?'（有 '+bundle.framesSkipped+' 个序列帧系统未导出：暂时只支持画布预览）':'');
       /* 把导出的动画名字逐个报出来（2026-11-12）：用户反复问「衔接动画到底生成了
          没有」，只说「N 段衔接动画」他还是得去 Spine 里数。这里直接列名字，
          和导出设置里那份「将导出的动画」对得上，一眼就能确认。 */
@@ -31805,6 +32273,8 @@ window.addEventListener('unhandledrejection', function (event) {
     bindDope();
 
     dom.add.addEventListener('click', addSystem);
+    /* ▤ 加序列帧系统（2026-12-16 按用户要求） */
+    if (dom.addFrames) dom.addFrames.addEventListener('click', addFramesSystem);
     dom.dup.addEventListener('click', duplicateSystem);
     dom.del.addEventListener('click', removeSystem);
 
@@ -32379,6 +32849,28 @@ window.addEventListener('unhandledrejection', function (event) {
     bindLifeEditors();
     bindImageCardEvents();
 
+    /* 序列帧：选图按钮打开文件框（2026-12-16）。用**事件委托**挂在
+       #pt-frames-fields 上而不是给按钮单独 bind —— 那个面板每次 syncControls
+       都会重建（innerHTML 整块换掉），单绑的监听会连着旧节点一起丢掉。
+       删除按钮同理（每行的 data-frame-del）。 */
+    var frFields = document.getElementById('pt-frames-fields');
+    if (frFields) {
+      frFields.addEventListener('click', function (event) {
+        var pick = event.target.closest && event.target.closest('#pt-frames-pick');
+        if (pick) { if (dom.framesInput) dom.framesInput.click(); return; }
+        var del = event.target.closest && event.target.closest('[data-frame-del]');
+        if (del) {
+          var di = parseInt(del.getAttribute('data-frame-del'), 10);
+          if (isFinite(di)) removeFramesImage(di);
+        }
+      });
+    }
+    if (dom.framesInput) {
+      dom.framesInput.addEventListener('change', function () {
+        if (dom.framesInput.files && dom.framesInput.files.length) addFramesImages(dom.framesInput.files);
+        dom.framesInput.value = '';
+      });
+    }
     dom.imgInput.addEventListener('change', function () {
       if (dom.imgInput.files && dom.imgInput.files.length) addImages(dom.imgInput.files);
       dom.imgInput.value = '';
@@ -32464,9 +32956,11 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.dopeOut = $('pt-dope-out');
     dom.dopeFit = $('pt-dope-fit');
     dom.add = $('pt-add');
+    dom.addFrames = $('pt-add-frames');
     dom.dup = $('pt-dup');
     dom.del = $('pt-del');
     dom.imgInput = $('pt-img-input');
+    dom.framesInput = $('pt-frames-input');
     dom.bgPick = $('pt-bg-pick');
     dom.bgToggle = $('pt-bg-toggle');
     dom.bgClear = $('pt-bg-clear');
@@ -32529,6 +33023,9 @@ window.addEventListener('unhandledrejection', function (event) {
         position: s.position, emission: s.emission, emitter: s.emitter,
         base: s.base, life: s.life, modifiers: s.modifiers,
         timeline: s.timeline, blend: s.appearance.blend,
+        /* 序列帧（2026-12-16）：kind / frames 都进撤销指纹 ——
+           不加的话改「延迟 / 帧率 / 循环」不会进撤销栈（Ctrl+Z 退不回去）。 */
+        kind: s.kind, frames: s.frames,
         images: s.appearance.images.map(function (im) {
           /* weight / 轴心都是「会被用户拨、要能撤销」的值，必须进指纹。
              ⚠️ 2026-12-14 补：每张贴图的 blend / color / colorAlpha 也是
@@ -33105,6 +33602,7 @@ window.addEventListener('unhandledrejection', function (event) {
     },
     setSystem: setSystem,
     addSystem: addSystem,
+    addFramesSystem: addFramesSystem,
     seek: seek,
     /* 预览哪一段导出动画（2026-11-12）：'' 是正常时间轴，'born' / 'die'
        是两段衔接动画。界面上那个「动画」下拉走的是同一个函数。 */
