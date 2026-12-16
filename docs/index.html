@@ -2177,7 +2177,14 @@ body.particle-active .sidebar { display: none !important; }
    对齐」）：原来它们在网格第 2 列（紧贴标签，图上看是飘在左边的）。
    现在放到第 4 列 —— 和「次数」的数字框、色块同一列（`justify-self: end` 贴右），
    和整张卡片里所有控件的右边缘对齐。 */
-.pt-img-seq-sw { grid-column: 4; justify-self: end; }
+/* 开关（循环 / 错帧）统一放**第 5 列**（最后一列、靠右对齐）：
+   两颗开关的右边缘都落在 1570，和「混合模式」的 ✕、「颜色 / 透明度」的 ↺ 同一条右边缘。
+   ⚠️ 第 5 列只有 18px，而开关 34px —— `justify-self: end` 会让它**向左溢出 16px**，
+      溢出的那部分落在第 4 列;这两行的第 4 列本来是空的，所以不会压到任何东西。
+   ⚠️ 以前「循环」在第 4 列（右边缘 1549）、「错帧」在第 5 列（1570），
+      两颗差 21px，画面上看着就是「没对齐」（用户报的）。
+      现在两颗都写第 5 列，不再需要 `.is-tight` 那套区分。 */
+.pt-img-seq-sw { grid-column: 5; justify-self: end; }
 /* 「错帧范围」的数字框：错帧打开时才出现，**占第 3 列**（滑杆那一列）——
    那样这一行是「标签 | 数字框 | 开关」，看起来和「透明度」那行同构。
    ⚠️ 但此时开关（第 4 列）会和数字框**重叠**（实测：数字框 1495–1549、
@@ -2189,11 +2196,18 @@ body.particle-active .sidebar { display: none !important; }
    一开始只写 `.pt-img-seq-max`，被那条优先级更高的规则盖掉，
    数字框仍落在第 4 列，和开关挤在一起（实测数字框 1495–1549、
    开关 1536–1570，重叠 13px）。 */
+/* 「错帧范围」的框（2026-12-16 按用户要求「改成跟粒子数量框一样的大小位置」）：
+   粒子数量框实测 78×25（卡片里其它数字框是 54×18 —— 那个是「属性行」的尺寸，
+   这里要的是**主面板那种大框**的观感）。
+   ⚠️ 它会**自动换到第二行**：DOM 顺序是「标签 → 开关 → 框」，而 CSS Grid 的
+      自动放置是「游标只前进」—— 开关已经放在第 5 列，游标过去了，框再要第 3 列
+      就只能换到下一行。这正好是用户图里的样子（框单独一行），保留。
+   框靠右对齐到第 4 列的右边缘（和「次数 / 颜色」的框同一列右边缘）。 */
 .pt-img-side .pt-img-row > .pt-num.pt-img-seq-max {
-  grid-column: 3; width: 100%; height: 20px; font-size: 10.5px;
+  grid-column: 3 / 5; justify-self: end;
+  width: 78px; height: 25px; font-size: 10.5px;
 }
-/* 错帧那行的开关挪到第 5 列（用类而不是 :has() —— 老浏览器不支持 :has） */
-.pt-img-seq-sw.is-tight { grid-column: 5; }
+
 
 .pt-frames-list-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -27701,7 +27715,7 @@ window.addEventListener('unhandledrejection', function (event) {
        不开的话所有粒子同时出生就同时显示同一帧，看着像一个整体在闪。 */
     rows += '<span class="pt-img-row pt-field">' +
       '<span class="pt-img-cap">错帧</span>' +
-      '<label class="pt-switch pt-img-seq-sw' + (im.sequenceOffsetEnable ? ' is-tight' : '') + '"><input type="checkbox" data-img-seq-offset-enable="' + i + '"' +
+      '<label class="pt-switch pt-img-seq-sw"><input type="checkbox" data-img-seq-offset-enable="' + i + '"' +
         (im.sequenceOffsetEnable ? ' checked' : '') + ' aria-label="序列帧错帧"><i></i></label>' +
       (im.sequenceOffsetEnable
         ? '<input class="pt-num pt-img-seq-max" type="number" min="1" max="999" step="1"' +
@@ -27872,10 +27886,11 @@ window.addEventListener('unhandledrejection', function (event) {
              界面按百分比填，模型存 0~1（÷100 在这一支里做）。 */
           '<span class="pt-img-row pt-field">' +
             '<span class="pt-img-cap">透明度</span>' +
-            /* `%` 已删除（2026-12-14 按用户要求「删除占比透明度输入框后的 %」），
-               复位 ↺ 紧跟在输入框后。 */
-            '<input class="pt-range pt-img-alpha-range" type="range" min="0" max="100" step="1"' +
-              ' data-img-alpha-range="' + i + '" value="' + alphaPct + '" aria-label="贴图透明度滑块">' +
+            /* 滑杆（`data-img-alpha-range`）2026-12-16 按用户要求**删掉**，只留数字框 + ↺。
+               框还落在第 4 列（54px）、和「次数 / 颜色」的框同一列，视觉上一列到底。
+               代码侧不用改：`onImagesAlphaChange` / `syncImageAlphaInputs` /
+               透明度重置三处本来都做了「滑杆可能不存在」的空值保护
+               （`fillRange(null)` 也会直接返回），所以删元素就够了。 */
             '<input class="pt-num pt-img-alpha-num" type="number" min="0" max="100" step="1"' +
               ' data-img-alpha-num="' + i + '" value="' + alphaPct + '" aria-label="贴图透明度（%）">' +
             '<button class="pt-img-reset" type="button" data-img-alpha-reset="' + i + '"' +
@@ -28007,8 +28022,13 @@ window.addEventListener('unhandledrejection', function (event) {
       var allSeq = n > 0 && imgs.every(function (im) { return im.type === 'sequence'; });
       var allRev = n > 0 && imgs.every(function (im) { return String(im.sequenceLoopDir || '') === 'reverse'; });
       if (seqCb) { seqCb.checked = allSeq; seqCb.disabled = empty; }
-      /* 整颗「倒序」连标签一起隐藏（不是置灰）—— 用户要的是「只有开序列时才显示」 */
-      if (revWrap) revWrap.style.display = allSeq ? '' : 'none';
+      /* 整颗「倒序」连标签一起隐藏（不是置灰）—— 用户要的是「只有开序列时才显示」。
+         ⚠️ 用 `visibility` 而**不是** `display: none`（2026-12-16 按用户要求
+            「序列固定放在轴心下面不要动」）：标题行第二排的开关组是
+            `margin-left: auto` 靠右对齐的 —— 用 display:none 时整组宽度变窄、
+            被推到更右边，于是「序列」跟着往右跑（从轴心下面移到占比下面）。
+            visibility:hidden 保留它占的位置，整组宽度不变，「序列」就钉在轴心下面。 */
+      if (revWrap) revWrap.style.visibility = allSeq ? '' : 'hidden';
       if (revCb) { revCb.checked = allRev; revCb.disabled = !allSeq; }
     }
   }
