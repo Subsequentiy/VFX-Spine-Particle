@@ -2985,7 +2985,11 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
      描影用「四周各偏 1px 的深色」而不是单向下投影，这样上下左右都托得住。 */
   background: none;
   font: 12px/1.75 var(--mono);
-  color: color-mix(in srgb, #9aa0ae calc(var(--ui-accent-inv) * 100%), #000);
+  /* **金色**（2026-12-16 按用户要求「随便把他们改成金色」）：
+     全站那个金就是 `var(--warn, #f0b862)`（= rgb(240,184,98)），
+     和「拟合误差」「提示文字」那些金色提示同一个来源。
+     原来是灰蓝（#9aa0ae），在棋盘格画布上偏冷、和粒子高光混在一起。 */
+  color: var(--warn, #f0b862);
   text-shadow: 0 1px 2px rgba(0, 0, 0, .85), 0 0 3px rgba(0, 0, 0, .75),
                1px 0 0 rgba(0, 0, 0, .6), -1px 0 0 rgba(0, 0, 0, .6),
                0 1px 0 rgba(0, 0, 0, .6), 0 -1px 0 rgba(0, 0, 0, .6);
@@ -2994,10 +2998,14 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   max-height: calc(100% - 18px); overflow: hidden;
 }
 .pt-perf-row { display: flex; justify-content: space-between; gap: 18px; }
-.pt-perf-row > b { font-weight: 700; color: color-mix(in srgb, #e6e9f0 calc(var(--ui-accent-inv) * 100%), #000); }
-/* 超 240 根上限：这一行标橙（原来 HUD 上的 `is-over` 那套语义搬到这里） */
+/* 数值比标签**再亮一档**的金（同一个色族的浅色）：两者都金，但靠明度 + 粗体
+   拉开层次，标签不会和数字糊成一片。 */
+.pt-perf-row > b { font-weight: 700; color: #ffd9a0; }
+/* 超 240 根上限 / 帧率低于 30：这两行标**偏红的橙**。
+   ⚠️ 这里必须和上面的金色拉开距离 —— 基线全是金之后，再用原来的 #ffb454
+      就几乎看不出告警（它本来也是金橙系）。 */
 .pt-perf.is-over #perf-bones,
-.pt-perf.is-slow .pt-perf-row > b { color: color-mix(in srgb, #ffb454 calc(var(--ui-accent-inv) * 100%), #000); }
+.pt-perf.is-slow .pt-perf-row > b { color: #ff7a5c; }
 .pt-hud.right.is-error {
   white-space: normal; max-width: min(420px, calc(100% - 18px));
   color:color-mix(in srgb, #ffb4a8 calc(var(--ui-accent-inv) * 100%), #000); background: rgba(60, 12, 8, .82);
@@ -3891,14 +3899,15 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
                 （2026-12-16 按用户要求：标签改成 Bone / Frame Time / Particles /
                   Textures，删掉「绘制调用」和「缩放」两行，新增 Triangle。） -->
         <div class="pt-perf" id="pt-perf">
-          <!-- 2026-12-16 按用户要求改：骨格→Bone、帧耗时→Frame Time、粒子→Particles、
-               贴图→Textures；**删掉「绘制调用」**；**删掉「缩放」**（那行本来就是
-               hidden 的调试行）；**新增「Triangle」**（每帧提交的三角形数）。 -->
-          <div class="pt-perf-row"><span>Bone</span><b id="perf-bones">–</b></div>
+          <!-- 2026-12-16 按用户要求：**按用户给的顺序重排** + **全部改成金色**。
+               顺序：FPS → Bone → Frame Time → Triangle → Particles → Textures
+               （原来是 Bone → FPS → Frame Time → Particles → Triangle → Textures）。
+               金色就是全站那个金：`var(--warn, #f0b862)` = rgb(240,184,98)。 -->
           <div class="pt-perf-row"><span>FPS</span><b id="perf-fps">–</b></div>
+          <div class="pt-perf-row"><span>Bone</span><b id="perf-bones">–</b></div>
           <div class="pt-perf-row"><span>Frame Time</span><b id="perf-frame">–</b></div>
-          <div class="pt-perf-row"><span>Particles</span><b id="perf-particles">–</b></div>
           <div class="pt-perf-row"><span>Triangle</span><b id="perf-tris">–</b></div>
+          <div class="pt-perf-row"><span>Particles</span><b id="perf-particles">–</b></div>
           <div class="pt-perf-row"><span>Textures</span><b id="perf-textures">–</b></div>
         </div>
       </div>
