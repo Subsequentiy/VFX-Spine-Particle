@@ -614,9 +614,7 @@ input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; marg
    ⚠️ 第三列用 18px —— 和别的行（循环行的 ▾ / 复位按钮）**完全一样**，
       这样数字框右边缘、箭头位置全都对齐；按钮本身直接复用 `.pt-cycle-arrow`
       的样式（18×25、透明底、悬停微亮），外观和别的切换图标一模一样。 */
-#pt-right .pt-field.pt-angle-row { grid-template-columns: minmax(0, 1fr) calc((100% - 82px - 12px - 18px - 5px) / 2) 18px; }
-#pt-right .pt-field.pt-angle-row > .pt-num { grid-column: 2; }
-#pt-right .pt-field.pt-angle-row > .pt-angle-step { grid-column: 3; justify-self: end; }
+
 /* 碰撞「轨道」选择行（2026-12-12 按用户要求）：去掉下拉框的原生小箭头，
    让行尾那颗 ▾ 成为唯一的切换按钮 —— 和别的循环行外观一致。 */
 #pt-right .pt-field.pt-track-sel-row > .pt-inline > .pt-select {
@@ -2164,14 +2162,7 @@ body.particle-active .sidebar { display: none !important; }
 /* 粒子贴图的序列帧参数行（2026-12-16）：行内的按钮 / 数字框 / 开关。
    这些行和「混合模式 / 颜色 / 透明度」共用 `.pt-img-row` 的五列网格，
    所以元素按列落位、右边缘天然对齐。 */
-.pt-img-seq-btn {
-  grid-column: 2 / 4;
-  height: 20px; padding: 0 8px;
-  border: 1px solid var(--line); border-radius: 5px;
-  background: #1b1e25; color: var(--text-2);
-  font-size: 10.5px; cursor: pointer;
-}
-.pt-img-seq-btn:hover { background: #232732; color: color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
+
 .pt-img-seq-num { grid-column: 4; width: 100%; height: 20px; font-size: 10.5px; }
 /* 开关（循环 / 错帧）**靠右对齐**（2026-12-16 按用户要求「循环和错帧的开光移动到右边
    对齐」）：原来它们在网格第 2 列（紧贴标签，图上看是飘在左边的）。
@@ -2191,22 +2182,6 @@ body.particle-active .sidebar { display: none !important; }
       开关 1515–1549）—— 因为第 4 列在字符关那一行只是「留白」。
       所以**错帧打开时**把这一行的开关推到**第 5 列**（最后一列，
       和别的行的 ↺ 同一条右边缘）；关着时它单独在第 4 列（靠右，和「循环」那颗对齐）。 */
-/* ⚠️ 选择器必须写成 `.pt-img-row > .pt-num.pt-img-seq-max`（比上面那条
-   `.pt-img-row > .pt-num { grid-column: 4 }` **更具体**）——
-   一开始只写 `.pt-img-seq-max`，被那条优先级更高的规则盖掉，
-   数字框仍落在第 4 列，和开关挤在一起（实测数字框 1495–1549、
-   开关 1536–1570，重叠 13px）。 */
-/* 「错帧范围」的框（2026-12-16 按用户要求「改成跟粒子数量框一样的大小位置」）：
-   粒子数量框实测 78×25（卡片里其它数字框是 54×18 —— 那个是「属性行」的尺寸，
-   这里要的是**主面板那种大框**的观感）。
-   ⚠️ 它会**自动换到第二行**：DOM 顺序是「标签 → 开关 → 框」，而 CSS Grid 的
-      自动放置是「游标只前进」—— 开关已经放在第 5 列，游标过去了，框再要第 3 列
-      就只能换到下一行。这正好是用户图里的样子（框单独一行），保留。
-   框靠右对齐到第 4 列的右边缘（和「次数 / 颜色」的框同一列右边缘）。 */
-.pt-img-side .pt-img-row > .pt-num.pt-img-seq-max {
-  grid-column: 3 / 5; justify-self: end;
-  width: 78px; height: 25px; font-size: 10.5px;
-}
 
 
 .pt-frames-list-head {
@@ -4166,7 +4141,6 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   <input type="file" id="pt-frames-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" multiple hidden>
   <!-- 粒子贴图的「序列帧」帧导入（2026-12-16）：多选，按文件名数字排序后
        追加到当前那张贴图的 sequenceData。data-seq-frame-target 记着是第几张图。 -->
-  <input type="file" id="pt-seq-frame-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" multiple hidden>
   <input type="file" id="pt-bg-input" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" hidden>
   <!-- 噪波「贴图力场」专用（2026-12-07）：单独一个 input，绝不能和粒子贴图 /
        背景图那两个混用，否则选来的灰度图会被当成一张粒子贴图参与抽样。 -->
@@ -16287,18 +16261,18 @@ window.addEventListener('unhandledrejection', function (event) {
       : (Number(b.rotMin) || 0);
 
     var imgIdx = pickImage(rng);
-    /* 序列帧贴图的错帧偏移（2026-12-16）：只有**贴图确实开了序列帧 + 错帧**时
-       才算一个值，而且用 hash2（按发射序号哈希）而不是 rng() ——
-       理由见粒子对象里 seqOffset 那段注释（不能扰动随机序列）。 */
-    var seqOff = 0;
+    /* 「起始序列帧」（2026-12-16 从「错帧」改成这个，照参考站2）：
+       'first'  = 所有粒子都从第 0 帧开始（偏移 0）
+       'random' = 每颗粒子在**全部帧**里挑一个起始帧
+       用 hash2（按发射序号哈希）而不是 rng() —— 理由见粒子对象里 seqStart
+       那段注释（多抽一个随机数会把整条随机序列往后挪位、把已调好的效果重新洗牌）。 */
+    var seqStartOff = 0;
     if (imgIdx >= 0) {
       var seqIm = s.appearance.images[imgIdx];
-      if (seqIm && seqIm.type === 'sequence' && seqIm.sequenceOffsetEnable) {
+      if (seqIm && seqIm.type === 'sequence' && String(seqIm.sequenceStart || '') === 'random') {
         var seqTotal = (seqIm.sequenceData || []).length;
         if (seqTotal > 0) {
-          var seqMax = Number(seqIm.sequenceOffsetMax);
-          if (!isFinite(seqMax) || seqMax <= 0) seqMax = seqTotal;
-          seqOff = Math.floor(hash2(sim.emitSeq, Number(b.seed) || 0) * seqMax) % seqTotal;
+          seqStartOff = Math.floor(hash2(sim.emitSeq, Number(b.seed) || 0) * seqTotal) % seqTotal;
         }
       }
     }
@@ -16393,15 +16367,14 @@ window.addEventListener('unhandledrejection', function (event) {
       nx: rng() * 6,
       ny: rng() * 6,
       img: imgIdx,
-      /* 序列帧贴图的**错帧**偏移（2026-12-16）。
-         ⚠️ 这里**故意不抽 rng()** —— 只在贴图开了「错帧」时才需要一个值，
-            而 rng 是在 spawnOne 里按固定顺序取的；多抽一个会把后面
-            gravRand / nx / ny 全部往后挪一位，等于给每个已经调好的效果
-            重新洗牌（那份导出指纹也会变）。所以照 spinRand 的做法，
-            用「本周期第几次发射 + 种子」做哈希 —— 均匀、可复现、不碰随机序列。
-         取值是 0 时（没开错帧 / 没开序列帧）这个字段不参与任何计算，
-         行为与加它之前逐字节相同。 */
-      seqOffset: seqOff,
+      /* 序列帧贴图的**起始帧偏移**（2026-12-16：从「错帧」改成「起始序列帧」，照参考站2）。
+         'first' 时是 0；'random' 时出生时抽一个 0..帧数-1 的值，整段生命周期不变。
+         ⚠️ 这里**故意不抽 rng()**：rng 是按固定顺序取的，多抽一个会把后面
+            gravRand / nx / ny 全部往后挪一位，等于给每个已经调好的效果重新洗牌
+            （那份导出指纹也会变）。所以照 spinRand 的做法，用「发射序号 + 种子」
+            做哈希 —— 均匀、可复现、不碰随机序列。导出侧也能用同一个式子算回来
+            （粒子的 gid 就是 emitSeq，见下面 gid 那一行）。 */
+      seqStart: seqStartOff,
       baseSize: baseSize,
       aw: aw, ah: ah,
       /* 本周期里的第几次发射。两个周期同序号的粒子参数完全一样，
@@ -17924,7 +17897,7 @@ window.addEventListener('unhandledrejection', function (event) {
 
      返回 -1 表示「这一帧不显示」（不循环 + 结束=隐藏）。
 
-     ⚠️ **错帧**（sequenceOffsetEnable）是「一堆粒子各播各的」的关键 ——
+     ⚠️ **起始序列帧**（sequenceStart：首帧 / 随机）是「一堆粒子各播各的」的关键 ——
         没有它，所有粒子同时出生就同时显示同一帧，看起来像一个整体在闪，
         完全没有「序列帧当粒子贴图」的感觉。参考站1 是勾选+上限，参考站2 是
         `sequenceStart` 枚举 + 运行时 `sequenceStartOffset`，我们用前者的形式。
@@ -17959,8 +17932,8 @@ window.addEventListener('unhandledrejection', function (event) {
     if (loop && String(im.sequenceLoopDir || '') === 'reverse') {
       idx = total - 1 - idx;
     }
-    /* 错帧：把每颗粒子的起始帧往后错开 */
-    var off = Number(p.seqOffset);
+    /* 起始序列帧：把每颗粒子的起始帧往后错开（'first' 时 off 就是 0） */
+    var off = Number(p.seqStart);
     if (isFinite(off) && off) idx = ((idx + Math.floor(off)) % total + total) % total;
 
     return (idx >= 0 && idx < total) ? idx : -1;
@@ -22122,40 +22095,6 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
-  /* 角度行：**切换按钮 + 滑杆 + 数字框**（2026-12-11 按用户要求，先用于风向）。
-     用户原话：「风的方向增加切换按钮按（0，90，180，270，0）这样切换，增加滑杆（0到360）」。
-     结构：一颗按钮（点一次 +90°，到 270 后回到 0）+ 一条 0~360 滑杆 + 一个数字框。
-     按钮和滑杆 / 数字框共用同一个 `data-path`，都靠 syncControls 回写；
-     按钮的点击走事件委托（`data-angle-step`），不在这里绑。 */
-  /* 角度行：**滑杆 + 数字框 + 后面一颗 90° 切换按钮**（2026-12-12 按用户要求）。
-     用户原话：「风方向的切换不要加图1中红框的UI，而是在输入框后增加切换按钮」，
-     随后澄清：「切换按钮放在输入框后，滑杆保留」。
-     所以布局沿用「滑杆 + 数字框」那一行（`.pt-slider-row`）：
-       第一列 = 标签 + 滑杆（滑杆吃掉标签右边的空白）
-       第二列 = 数字框（右边缘和别行对齐）
-       第三列 = 那颗 90° 按钮 —— 正好在**输入框后面**
-     按钮按 0 → 90 → 180 → 270 → 0 循环；点击走事件委托（`data-angle-step`）。 */
-  function fAngleRow(label, path, opts) {
-    opts = opts || {};
-    var min = (opts.min != null) ? opts.min : 0;
-    var max = (opts.max != null) ? opts.max : 360;
-    var step = (opts.step != null) ? opts.step : 1;
-    var attrs = ' data-path="' + path + '" data-kind="num" min="' + min + '" max="' + max + '" step="' + step + '"';
-    var aria = opts.ariaName || label;
-    return '<div class="pt-field pt-val-field pt-slider-row pt-angle-row"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
-      '<span class="pt-slider-lead">' +
-        '<span class="pt-label">' + label + '</span>' +
-        '<input class="pt-range" type="range"' + attrs + ' aria-label="' + aria + '（滑杆）">' +
-      '</span>' +
-      '<input class="pt-num" type="number"' + attrs + ' aria-label="' + aria + '">' +
-      /* 按钮外观与别的「切换」完全一致（2026-12-12 按用户要求）：
-         就是行尾那颗**倒三角**（`.pt-mode-arrow`，和循环行 / 固定随机那颗同款），
-         不再写「90°」两个字。点一下仍按 0→90→180→270→0 循环。 */
-      '<button class="pt-cycle-arrow pt-angle-step" type="button" data-angle-step="' + path + '"' +
-        ' aria-label="' + aria + ' 按 90 度切换">' +
-        '<span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
-      '</div>';
-  }
 
   /* 滑杆 + 数字框（2026-12-10 按用户要求加，用于「拖尾透明度 → 固定」）。
      两件控件**共用同一个 `data-path`** —— syncControls 是按 path 遍历所有元素的，
@@ -27401,8 +27340,15 @@ window.addEventListener('unhandledrejection', function (event) {
           sequenceEnd: (im && im.sequenceEnd === 'hide') ? 'hide' : 'hold',
           sequencePlayCount: (im && im.sequencePlayCount != null && isFinite(Number(im.sequencePlayCount)))
             ? Math.max(0.1, Number(im.sequencePlayCount)) : 1,
-          sequenceOffsetEnable: !!(im && im.sequenceOffsetEnable),
-          sequenceOffsetMax: (im && Number(im.sequenceOffsetMax)) || 0,
+          /* 「起始序列帧」（2026-12-16 从「错帧」改过来，照参考站2 的 sequenceStart）。
+             迁移：更早的工程里存的是 `sequenceOffsetEnable`（错帧开关）+ `sequenceOffsetMax`，
+             这里读一次把它们翻译成新字段 —— 开着错帧 = 'random'（那时范围默认也是满帧数，
+             语义与新字段一致），关着 = 'first'。旧字段**不再写回**（新存盘里只有
+             `sequenceStart`），所以它们会随着重新保存自然消失。 */
+          sequenceStart: (function () {
+            if (im && (im.sequenceStart === 'random' || im.sequenceStart === 'first')) return im.sequenceStart;
+            return (im && im.sequenceOffsetEnable) ? 'random' : 'first';
+          })(),
           /* 「这张序列是通过合并 <n> 张贴图来的」（2026-12-16）：
              关掉「序列」时要把它们还原回贴图列表。不存的话「存盘 → 重新打开 →
              关闭序列」就还原不出来了（少了那 15 张）。
@@ -27670,9 +27616,15 @@ window.addEventListener('unhandledrejection', function (event) {
     var n = list.length;
     var fps = Number(im.sequenceFps) || 30;
     var pc = Number(im.sequencePlayCount) || 1;
-    var offMax = Number(im.sequenceOffsetMax) || n;
-    var isFps = String(im.sequenceMode || '') === 'fps';
     var loopOn = im.sequenceLoop !== false;
+    /* 「起始序列帧」= 'first'（固定首帧）/ 'random'（随机帧）。
+       2026-12-16 从「错帧（开关 + 范围）」改成这个 —— 照**参考站2** 的
+       `sequenceStart`（它的选项是 `fixedFirstFrame` / `randomFrame`，
+       运行时每颗粒子有 `sequenceStartOffset`）。
+       语义：'first' = 所有粒子都从第 0 帧开始（= 原来「错帧」关着）；
+             'random' = 每颗粒子在全部帧里随机挑一个起始帧（= 原来「错帧」开着、
+                        范围取满帧数）。所以那个「范围 1~999」的不再需要，删掉了。 */
+    var startMode = (String(im.sequenceStart || '') === 'random') ? 'random' : 'first';
     var rows = '';
     /* 帧数（2026-12-16 按用户要求删掉「选择」按钮）：这行现在只显示**帧数**，
        是个纯提示。帧从哪来 —— 用「＋ 添加粒子贴图（可多选）」加图，
@@ -27711,64 +27663,19 @@ window.addEventListener('unhandledrejection', function (event) {
         '</span>' +
         '</span>';
     }
-    /* 错帧（参考站1 的 sequenceOffsetEnable + Max）：序列帧当粒子贴图的关键。
-       不开的话所有粒子同时出生就同时显示同一帧，看着像一个整体在闪。 */
+    /* 「起始序列帧」（2026-12-16 按用户要求把「错帧」改成这个，照参考站2）。
+       一个二态值格：首帧 / 随机。走专用属性 `data-img-seq-start` +
+       箭头 `[data-img-seq-start-toggle]`（和「混合模式」那颗同一个写法）。 */
     rows += '<span class="pt-img-row pt-field">' +
-      '<span class="pt-img-cap">错帧</span>' +
-      '<label class="pt-switch pt-img-seq-sw"><input type="checkbox" data-img-seq-offset-enable="' + i + '"' +
-        (im.sequenceOffsetEnable ? ' checked' : '') + ' aria-label="序列帧错帧"><i></i></label>' +
-      (im.sequenceOffsetEnable
-        ? '<input class="pt-num pt-img-seq-max" type="number" min="1" max="999" step="1"' +
-            ' data-img-seq-offset-max="' + i + '" value="' + offMax + '" aria-label="错帧范围（帧）">'
-        : '') +
+      '<span class="pt-img-cap">起始序列帧</span>' +
+      '<span class="pt-img-boxgrp">' +
+        '<span class="pt-cycle-val pt-img-valbox" data-img-seq-start-label="' + i + '">' +
+          (startMode === 'random' ? '随机' : '首帧') + '</span>' +
+        '<button class="pt-cycle-arrow" type="button" data-img-seq-start-toggle="' + i + '"' +
+          ' aria-label="起始序列帧：首帧 / 随机"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
+      '</span>' +
       '</span>';
     return rows;
-  }
-
-  /* 给「粒子贴图的序列帧」导入帧（2026-12-16 按用户要求加）。
-     和序列帧系统那套（addFramesImages）同一个路数：createObjectURL + Image 解码、
-     按文件名**数字排序**（frame2 排在 frame10 前面）、先按已知顺序占好槽位再填 ——
-     这样帧顺序始终跟文件名一致，不受解码快慢影响。
-     ⚠️ 解码好的 Image 顺手塞进 frameImgCache（spriteFor 的序列帧分支就是查它），
-        否则要等下一帧才显示。 */
-  function addSeqFramesToImage(imgIdx, files) {
-    var target = sys();
-    var im = target.appearance.images[imgIdx];
-    if (!im) return;
-    var picked = Array.prototype.slice.call(files || [])
-      .filter(function (f) { return /^image\//.test(f.type); });
-    if (!picked.length) return;
-    picked.sort(function (a, b) {
-      return String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' });
-    });
-    var pending = picked.length;
-    var slots = [];
-    picked.forEach(function (file, i) {
-      var url = URL.createObjectURL(file);
-      var img = new Image();
-      slots[i] = { name: file.name, url: url, w: 0, h: 0 };
-      img.onload = function () {
-        slots[i].w = img.width; slots[i].h = img.height;
-        frameImgCache[url] = img;            /* 立刻能画 */
-        doneOne();
-      };
-      img.onerror = function () { doneOne(); };
-      img.src = url;
-    });
-    function doneOne() {
-      if (--pending > 0) return;
-      /* 系统 / 贴图可能已经被删掉了，落不回原处就放弃 */
-      if (systems.indexOf(target) < 0) { status('序列帧已导入，但系统已被删除', 4000, true); return; }
-      var im2 = target.appearance.images[imgIdx];
-      if (!im2) { status('序列帧已导入，但那张贴图已被移除', 4000, true); return; }
-      var list = im2.sequenceData || (im2.sequenceData = []);
-      var added = 0;
-      slots.forEach(function (it) { if (it) { list.push(it); added++; } });
-      /* 错帧上限默认跟帧数走（参考站1 也是「上限默认 = 帧数」） */
-      if (!(Number(im2.sequenceOffsetMax) > 0)) im2.sequenceOffsetMax = list.length;
-      refreshSeqImage(imgIdx);
-      status('已加入 ' + added + ' 帧（共 ' + list.length + ' 帧）');
-    }
   }
 
   function renderImages() {
@@ -27790,7 +27697,7 @@ window.addEventListener('unhandledrejection', function (event) {
         '|' + (im.sequenceMode || '') + '|' + (im.sequenceFps || '') +
         '|' + (im.sequenceLoop === false ? 0 : 1) + '|' + (im.sequenceLoopDir || '') +
         '|' + (im.sequenceEnd || '') + '|' + (im.sequencePlayCount || '') +
-        '|' + (im.sequenceOffsetEnable ? 1 : 0) + '|' + (im.sequenceOffsetMax || '');
+        '|' + (im.sequenceStart || '');
     }).join('\n');
     if (sig === imagesSig) return;
     imagesSig = sig;
@@ -28558,7 +28465,7 @@ window.addEventListener('unhandledrejection', function (event) {
                  sequenceLoopDir 'forward'（参考站2 的 loop-reverse = 'reverse'）
                  sequenceEnd    'hold'（不循环时播完：保持末帧 / 'hide' 隐藏）
                  sequencePlayCount 1（支持小数，1.5 = 播一次半）
-                 sequenceOffsetEnable false + sequenceOffsetMax = 帧数（错帧）
+                 sequenceStart  'first'（固定首帧）/ 'random'（随机帧）
                  sequenceData   []（帧列表 [{name,url,w,h}]） */
             type: 'static',
             sequenceData: [],
@@ -28568,8 +28475,7 @@ window.addEventListener('unhandledrejection', function (event) {
             sequenceLoopDir: 'forward',
             sequenceEnd: 'hold',
             sequencePlayCount: 1,
-            sequenceOffsetEnable: false,
-            sequenceOffsetMax: 0
+            sequenceStart: 'first'
           });
           batch.set(slots[slots.length-1],order);
           const sorted=slots.filter(im=>batch.has(im)).sort((a,b)=>batch.get(a)-batch.get(b));
@@ -28691,6 +28597,17 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       return true;
     }
+    /* 起始序列帧：首帧 ↔ 随机（2026-12-16 按用户要求，照参考站2 的 sequenceStart） */
+    var st = t.closest('[data-img-seq-start-toggle]');
+    if (st) {
+      var si3 = parseInt(st.getAttribute('data-img-seq-start-toggle'), 10);
+      var sim3 = imgs && imgs[si3];
+      if (sim3) {
+        sim3.sequenceStart = (String(sim3.sequenceStart || '') === 'random') ? 'first' : 'random';
+        refreshSeqImage(si3);
+      }
+      return true;
+    }
     return false;
   }
 
@@ -28708,15 +28625,9 @@ window.addEventListener('unhandledrejection', function (event) {
     if ((hit = num('data-img-seq-playcount'))) {
       var v2 = Number(el.value);
       if (isFinite(v2) && v2 > 0) apply = function () { hit.im.sequencePlayCount = v2; };
-    } else if ((hit = num('data-img-seq-offset-max'))) {
-      var v3 = Number(el.value);
-      if (isFinite(v3) && v3 > 0) apply = function () { hit.im.sequenceOffsetMax = v3; };
     } else if ((hit = num('data-img-seq-loop'))) {
       var on = !!el.checked;
       apply = function () { hit.im.sequenceLoop = on; };
-    } else if ((hit = num('data-img-seq-offset-enable'))) {
-      var on2 = !!el.checked;
-      apply = function () { hit.im.sequenceOffsetEnable = on2; };
     }
     if (!apply) return false;
     apply();
@@ -30657,7 +30568,11 @@ window.addEventListener('unhandledrejection', function (event) {
             if (s.appearance.images[ssi].id === sid) imSeq = s.appearance.images[ssi];
           }
         }
-        var canSeq = imSeq && imSeq.type === 'sequence' && !imSeq.sequenceOffsetEnable &&
+        /* 「起始序列帧 = 随机」也照样逐帧导出（2026-12-16 按用户要求）：
+           每颗粒子**各有各的骨骼和 slot**，所以它自己的 attachment 轨道可以
+           从自己的起始帧开始 —— 见下面 boneOf 里按 gid 算出的 `startOff`。
+           以前这里用 `!sequenceOffsetEnable` 把随机起始整档挡掉了，是错的。 */
+        var canSeq = imSeq && imSeq.type === 'sequence' &&
           (imSeq.sequenceData || []).length > 1;
         if (canSeq) {
           var keys = [];
@@ -30846,7 +30761,18 @@ window.addEventListener('unhandledrejection', function (event) {
             playCount: Math.max(0.1, Number(imSeqG && imSeqG.sequencePlayCount) || 1),
             loop: !(imSeqG && imSeqG.sequenceLoop === false),
             dir: String(imSeqG && imSeqG.sequenceLoopDir || ''),
-            end: String(imSeqG && imSeqG.sequenceEnd || 'hold')
+            end: String(imSeqG && imSeqG.sequenceEnd || 'hold'),
+            /* 「起始序列帧 = 随机」时，每颗粒子在自己的起始帧开始（2026-12-16）。
+               和运行时**同一个式子**：`hash2(发射序号, 种子) × 帧数`。
+               导出的 gid 就是运行时的发射序号（见 spawnOne 里 `gid: sim.emitSeq++`），
+               所以这里能**原样算回来**，导出与预览一致。
+               取值：'first' → 0（所有粒子从第 0 帧开始）。 */
+            startOff: (String(imSeqG && imSeqG.sequenceStart || '') === 'random')
+              ? (function () {
+                  var tot = seqKeysG.length;
+                  return tot > 0 ? Math.floor(hash2(tr0.gid, Number(s.base && s.base.seed) || 0) * tot) % tot : 0;
+                })()
+              : 0
           };
         }
         order.push(tr0.gid);
@@ -31717,6 +31643,9 @@ window.addEventListener('unhandledrejection', function (event) {
                 break;
               }
               if (cfgS.dir === 'reverse') idxS = cfgS.total - 1 - idxS;
+              /* 起始序列帧的偏移（2026-12-16）：运行时是「先倒序、再 + 起始帧、取模」，
+                 这里保持完全相同的顺序，导出和预览才对得上。 */
+              if (cfgS.startOff) idxS = ((idxS + cfgS.startOff) % cfgS.total + cfgS.total) % cfgS.total;
               var nmS = seqF[idxS].name;
               var tSnap = snapT(tS);
               /* 同一帧格只留一个关键帧（量化后可能撞格） */
@@ -33584,7 +33513,7 @@ window.addEventListener('unhandledrejection', function (event) {
                     sequenceMode: mm.sequenceMode, sequenceFps: mm.sequenceFps,
                     sequenceLoop: mm.sequenceLoop, sequenceLoopDir: mm.sequenceLoopDir,
                     sequenceEnd: mm.sequenceEnd, sequencePlayCount: mm.sequencePlayCount,
-                    sequenceOffsetEnable: mm.sequenceOffsetEnable, sequenceOffsetMax: mm.sequenceOffsetMax
+                    sequenceStart: mm.sequenceStart
                   };
                 });
                 /* 第一张就用原 host 的 id（位置不变），其余插在它后面。
@@ -33930,24 +33859,7 @@ window.addEventListener('unhandledrejection', function (event) {
         onRotReset();
         return;
       }
-      /* 角度行的 90° 切换按钮（2026-12-11 按用户要求，先用于风向）：         按 0 → 90 → 180 → 270 → 0 循环。当前值先归一化到 [0,360)，
-         再取「下一个 90 的倍数」；已经落在中间值（如 45）时，
-         取下一个整 90（45 → 90），这样连点四次必然回到起点。 */
-      var astep = event.target.closest('[data-angle-step]');
-      if (astep) {
-        var apath = astep.getAttribute('data-angle-step');
-        var s2a = sys();
-        var cur = Number(pathGet(s2a, apath));
-        if (!isFinite(cur)) cur = 0;
-        var norm = ((cur % 360) + 360) % 360;
-        var next = (Math.floor(norm / 90 + 1e-9) + 1) * 90;
-        if (next >= 360) next = 0;
-        pathSet(s2a, apath, next);
-        syncPath(apath);
-        draw();
-        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
-        return;
-      }
+
       var ltgl = event.target.closest('[data-label-toggle]');
       if (ltgl) {
         onLabelToggle(ltgl);
@@ -34181,14 +34093,6 @@ window.addEventListener('unhandledrejection', function (event) {
         dom.framesInput.value = '';
       });
     }
-    /* 粒子贴图的序列帧导入（2026-12-16）：data-seq-frame-target 记着第几张图 */
-    if (dom.seqFrameInput) {
-      dom.seqFrameInput.addEventListener('change', function () {
-        var ti = parseInt(dom.seqFrameInput.getAttribute('data-seq-frame-target') || '-1', 10);
-        if (dom.seqFrameInput.files && dom.seqFrameInput.files.length) addSeqFramesToImage(ti, dom.seqFrameInput.files);
-        dom.seqFrameInput.value = '';
-      });
-    }
     dom.imgInput.addEventListener('change', function () {
       if (dom.imgInput.files && dom.imgInput.files.length) addImages(dom.imgInput.files);
       dom.imgInput.value = '';
@@ -34279,7 +34183,6 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.del = $('pt-del');
     dom.imgInput = $('pt-img-input');
     dom.framesInput = $('pt-frames-input');
-    dom.seqFrameInput = $('pt-seq-frame-input');
     dom.bgPick = $('pt-bg-pick');
     dom.bgToggle = $('pt-bg-toggle');
     dom.bgClear = $('pt-bg-clear');
