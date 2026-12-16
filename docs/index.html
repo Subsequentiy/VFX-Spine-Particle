@@ -15786,6 +15786,11 @@ window.addEventListener('unhandledrejection', function (event) {
   function changeFx(k,v){
     const s=sys();
     s.fx=Object.assign({},s.fx,{[k]:v});
+    /* 「复用骨骼」是**自动跟随条件**的（见 enforceEmissionRules 里那段说明）：
+       用户手动把它关掉时记一个标记，规则那边看到这个标记就不再自动打开他；
+       等他改了模式 / 无缝 / 拖尾（条件重新满足）时，标记会被清掉、恢复自动。
+       ⚠️ 只在**手动关**（v === false）时记；自动打开不经过这里。 */
+    if(k==='reuse')s.fx.reuseManual=(v?null:false);
     loopCache=Object.create(null);boneCountMemo.sig='';
     simOf(current).dirty=true;syncControls();seek(time);
     fxEl('report').textContent='';
@@ -25186,18 +25191,38 @@ window.addEventListener('unhandledrejection', function (event) {
   function enforceEmissionRules(path) {
     var s = sys();
     if (path === 'emission.mode' && s.emission.mode === 'stream') s.emission.seamless = true;
-    /* 「复用骨骼」只有在「持续 + 非无缝 + 无拖尾」时才生效（见 exportSpine 的
-       poolEnabled）。2026-12-15 按用户要求：条件不满足时把它**自动关掉** ——
-       否则会留下「勾着但导出时根本没生效」的状态，用户以为开了其实白开。
-       ⚠️ 三个条件任一不满足就关，和 poolEnabled 的判据完全一致。 */
-    if (s.fx && s.fx.reuse) {
+    /* 「复用骨骼」自动跟随条件（2026-12-16 按用户要求重做）。
+       用户原话：「我打开持续模式并且没有打开首尾循环，复用骨骼并没有自动打开」
+       —— 他要的是**条件满足时自动打开**，不是「可用但要自己勾」。
+
+       规则（判据和 exportSpine 的 poolEnabled 完全一致）：
+         · 「持续 + 非无缝 + 无拖尾」→ 自动置 **true**
+         · 任一条件不满足 → 自动置 **false**
+       ⚠️ 为什么不能「每次无条件强制跟随」：那样用户手动取消勾选之后，
+          下一次任何参数变动都会把它又打开（勾选框等于点不动）。
+          所以要区分「用户手动关掉的」—— 手动关时让 changeFx 记一下
+          `s.fx.reuseManual = false`，这里看到这个标记就不再自动打开；
+          一旦条件重新满足（用户切了模式 / 无缝 / 拖尾），标记清掉、恢复自动。 */
+    (function () {
+      if (!s.fx) s.fx = {};
       var reuseOk = s.emission.mode === 'stream' && !s.emission.seamless &&
         !(s.modifiers && s.modifiers.trail && s.modifiers.trail.enabled);
+      var want;
       if (!reuseOk) {
-        s.fx.reuse = false;
+        /* 条件不满足：无条件关掉（并清掉「手动关过」的标记 —— 下次条件满足要能自动开） */
+        want = false;
+        s.fx.reuseManual = null;
+      } else {
+        /* 条件满足：用户手动关过就尊重他，否则自动打开 */
+        want = (s.fx.reuseManual === false) ? false : true;
+      }
+      if (!!s.fx.reuse !== want) {
+        s.fx.reuse = want;
+        if (typeof loopCache === 'object') loopCache = Object.create(null);
+        boneCountMemo.sig = '';
         if (typeof syncExtras === 'function') syncExtras();
       }
-    }
+    })();
     /* 「每秒发射」和「粒子数量」切模式时互相同步（2026-12-12 按用户要求）。
        用户原话：「持续模式每秒发射我给 200，切换爆发模式也要是 200」。
        这两个是**同一个数量概念**的两种表达（每秒多少颗 / 一共多少颗），
