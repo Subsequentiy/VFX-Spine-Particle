@@ -2172,8 +2172,28 @@ body.particle-active .sidebar { display: none !important; }
   font-size: 10.5px; cursor: pointer;
 }
 .pt-img-seq-btn:hover { background: #232732; color: color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
-.pt-img-seq-num { grid-column: 2; width: 100%; height: 20px; font-size: 10.5px; }
-.pt-img-seq-sw { grid-column: 2; justify-self: start; }
+.pt-img-seq-num { grid-column: 4; width: 100%; height: 20px; font-size: 10.5px; }
+/* 开关（循环 / 错帧）**靠右对齐**（2026-12-16 按用户要求「循环和错帧的开光移动到右边
+   对齐」）：原来它们在网格第 2 列（紧贴标签，图上看是飘在左边的）。
+   现在放到第 4 列 —— 和「次数」的数字框、色块同一列（`justify-self: end` 贴右），
+   和整张卡片里所有控件的右边缘对齐。 */
+.pt-img-seq-sw { grid-column: 4; justify-self: end; }
+/* 「错帧范围」的数字框：错帧打开时才出现，**占第 3 列**（滑杆那一列）——
+   那样这一行是「标签 | 数字框 | 开关」，看起来和「透明度」那行同构。
+   ⚠️ 但此时开关（第 4 列）会和数字框**重叠**（实测：数字框 1495–1549、
+      开关 1515–1549）—— 因为第 4 列在字符关那一行只是「留白」。
+      所以**错帧打开时**把这一行的开关推到**第 5 列**（最后一列，
+      和别的行的 ↺ 同一条右边缘）；关着时它单独在第 4 列（靠右，和「循环」那颗对齐）。 */
+/* ⚠️ 选择器必须写成 `.pt-img-row > .pt-num.pt-img-seq-max`（比上面那条
+   `.pt-img-row > .pt-num { grid-column: 4 }` **更具体**）——
+   一开始只写 `.pt-img-seq-max`，被那条优先级更高的规则盖掉，
+   数字框仍落在第 4 列，和开关挤在一起（实测数字框 1495–1549、
+   开关 1536–1570，重叠 13px）。 */
+.pt-img-side .pt-img-row > .pt-num.pt-img-seq-max {
+  grid-column: 3; width: 100%; height: 20px; font-size: 10.5px;
+}
+/* 错帧那行的开关挪到第 5 列（用类而不是 :has() —— 老浏览器不支持 :has） */
+.pt-img-seq-sw.is-tight { grid-column: 5; }
 
 .pt-frames-list-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -25323,17 +25343,16 @@ window.addEventListener('unhandledrejection', function (event) {
             '</label>' +
           '</span>' +
         '</span>' +
+        /* 第二排（2026-12-16 按用户要求）：删掉「帧率」开关（帧率固定 30，不再可调，
+           见 fImageSeqBlock 里那句说明）；「倒序」**只在打开「序列」时显示**
+           （没有序列帧就没有倒序可谈），所以它单独包一个 span，由 syncImagesHead 控制显隐。 */
         '<span class="pt-imgs-head-row">' +
           '<span class="pt-imgs-toggles pt-imgs-toggles-seq">' +
             '<label class="pt-imgs-tg">' +
               '<span class="pt-imgs-tg-cap">序列</span>' +
               '<span class="pt-switch"><input type="checkbox" data-imgs-seq><i></i></span>' +
             '</label>' +
-            '<label class="pt-imgs-tg">' +
-              '<span class="pt-imgs-tg-cap">帧率</span>' +
-              '<span class="pt-switch"><input type="checkbox" data-imgs-fps><i></i></span>' +
-            '</label>' +
-            '<label class="pt-imgs-tg">' +
+            '<label class="pt-imgs-tg" data-imgs-rev-wrap>' +
               '<span class="pt-imgs-tg-cap">倒序</span>' +
               '<span class="pt-switch"><input type="checkbox" data-imgs-rev><i></i></span>' +
             '</label>' +
@@ -27641,23 +27660,16 @@ window.addEventListener('unhandledrejection', function (event) {
     var isFps = String(im.sequenceMode || '') === 'fps';
     var loopOn = im.sequenceLoop !== false;
     var rows = '';
-    /* 帧列表：张数 + 导入（2026-12-16 按用户要求删掉「清除」按钮 ——
-       清空帧列表让那张贴图变成「有序列帧却没有帧」的空壳，没意义；
-       要换图直接「选择」重新导入即可，要回到单张在标题行关掉「序列」。） */
+    /* 帧数（2026-12-16 按用户要求删掉「选择」按钮）：这行现在只显示**帧数**，
+       是个纯提示。帧从哪来 —— 用「＋ 添加粒子贴图（可多选）」加图，
+       再在标题行开关「序列」，就会把那些图合成 / 再合成一个序列。 */
     rows += '<span class="pt-img-row pt-field">' +
       '<span class="pt-img-cap">帧（' + n + '）</span>' +
-      '<button class="pt-img-seq-btn" type="button" data-img-seq-pick="' + i + '">选择</button>' +
       '</span>';
-    /* 帧率：只在「帧率」驱动下出现（「全程」模式下没有帧率这回事） */
-    if (isFps) {
-      rows += '<span class="pt-img-row pt-field">' +
-        '<span class="pt-img-cap">帧率</span>' +
-        '<input class="pt-num pt-img-seq-num" type="number" min="0.1" max="240" step="1"' +
-          ' data-img-seq-fps="' + i + '" value="' + fps + '" aria-label="序列帧帧率">' +
-        '<button class="pt-img-reset" type="button" data-img-seq-fps-reset="' + i + '"' +
-          ' aria-label="帧率重置为 30">↺</button>' +
-        '</span>';
-    }
+    /* 「帧率」这一行 2026-12-16 按用户要求**删掉**（连同标题行那颗「帧率」开关）：
+       帧率固定 **30**（和工具的时间轴帧率一致），不再可调 ——
+       目标帧率 = 时间轴帧率时，序列帧播起来就是「一帧对一帧」。
+       `sequenceFps` 字段仍留在模型里（默认 30），老工程里存过别的值也照旧生效。 */
     /* 播放次数（参考站1 的 sequencePlayCount，**支持小数**：1.5 = 播一次半） */
     rows += '<span class="pt-img-row pt-field">' +
       '<span class="pt-img-cap">次数</span>' +
@@ -27689,10 +27701,10 @@ window.addEventListener('unhandledrejection', function (event) {
        不开的话所有粒子同时出生就同时显示同一帧，看着像一个整体在闪。 */
     rows += '<span class="pt-img-row pt-field">' +
       '<span class="pt-img-cap">错帧</span>' +
-      '<label class="pt-switch pt-img-seq-sw"><input type="checkbox" data-img-seq-offset-enable="' + i + '"' +
+      '<label class="pt-switch pt-img-seq-sw' + (im.sequenceOffsetEnable ? ' is-tight' : '') + '"><input type="checkbox" data-img-seq-offset-enable="' + i + '"' +
         (im.sequenceOffsetEnable ? ' checked' : '') + ' aria-label="序列帧错帧"><i></i></label>' +
       (im.sequenceOffsetEnable
-        ? '<input class="pt-num pt-img-seq-num" type="number" min="1" max="999" step="1"' +
+        ? '<input class="pt-num pt-img-seq-max" type="number" min="1" max="999" step="1"' +
             ' data-img-seq-offset-max="' + i + '" value="' + offMax + '" aria-label="错帧范围（帧）">'
         : '') +
       '</span>';
@@ -27982,21 +27994,22 @@ window.addEventListener('unhandledrejection', function (event) {
     var pctCb = head.querySelector('[data-imgs-pct]');
     if (pivotCb) { pivotCb.checked = !!imagesPivotShown; pivotCb.disabled = empty; }
     if (pctCb) { pctCb.checked = !!imagesPctShown; pctCb.disabled = (empty || soleOne); }
-    /* 第二排三颗（序列 / 帧率 / 倒序，2026-12-16）：
-       它们是「全部贴图」的批量开关，所以勾选状态按 **全部一致** 来定 ——
-       只要有一张不是那个值就不勾（否则会显示出一个「混合状态」的假象）。
-       没有贴图时整块不可选（和轴心 / 占比 一致）。 */
+    /* 第二排（序列 / 倒序，2026-12-16）：
+       · 「序列」是**全部贴图**的批量开关 → 勾选状态按 **全部一致** 来定
+         （只要有一张不是序列帧就不勾，否则会显示出一个假的「混合状态」）。
+       · 「倒序」**只在打开「序列」时才显示**（按用户要求）：没有序列帧就没有
+         倒序可谈，留着只会让人以为它对单张贴图有用。
+       · 「帧率」开关已按用户要求删除（帧率固定 30，见 fImageSeqBlock）。 */
     var seqCb = head.querySelector('[data-imgs-seq]');
-    var fpsCb = head.querySelector('[data-imgs-fps]');
     var revCb = head.querySelector('[data-imgs-rev]');
-    if (seqCb || fpsCb || revCb) {
+    var revWrap = head.querySelector('[data-imgs-rev-wrap]');
+    if (seqCb || revCb) {
       var allSeq = n > 0 && imgs.every(function (im) { return im.type === 'sequence'; });
-      var allFps = n > 0 && imgs.every(function (im) { return String(im.sequenceMode || '') === 'fps'; });
       var allRev = n > 0 && imgs.every(function (im) { return String(im.sequenceLoopDir || '') === 'reverse'; });
       if (seqCb) { seqCb.checked = allSeq; seqCb.disabled = empty; }
-      /* 「帧率」「倒序」只在有序列帧贴图时才有意义 —— 一张序列帧都没有就置灰 */
-      if (fpsCb) { fpsCb.checked = allFps; fpsCb.disabled = (empty || !allSeq); }
-      if (revCb) { revCb.checked = allRev; revCb.disabled = (empty || !allSeq); }
+      /* 整颗「倒序」连标签一起隐藏（不是置灰）—— 用户要的是「只有开序列时才显示」 */
+      if (revWrap) revWrap.style.display = allSeq ? '' : 'none';
+      if (revCb) { revCb.checked = allRev; revCb.disabled = !allSeq; }
     }
   }
 
@@ -28611,16 +28624,6 @@ window.addEventListener('unhandledrejection', function (event) {
       return true;
     }
 
-    /* 导入帧（多选） */
-    var pk = t.closest('[data-img-seq-pick]');
-    if (pk) {
-      var pi2 = parseInt(pk.getAttribute('data-img-seq-pick'), 10);
-      if (dom.seqFrameInput) {
-        dom.seqFrameInput.setAttribute('data-seq-frame-target', String(pi2));
-        dom.seqFrameInput.click();
-      }
-      return true;
-    }
 
 
     /* 播放驱动：全程（lifetime）/ 帧率（fps） */
@@ -28635,14 +28638,6 @@ window.addEventListener('unhandledrejection', function (event) {
       return true;
     }
 
-    /* 帧率重置 */
-    var fr = t.closest('[data-img-seq-fps-reset]');
-    if (fr) {
-      var fi2 = parseInt(fr.getAttribute('data-img-seq-fps-reset'), 10);
-      var fim2 = imgs && imgs[fi2];
-      if (fim2) { fim2.sequenceFps = 30; refreshSeqImage(fi2); }
-      return true;
-    }
 
     /* 次数重置 */
     var pr2 = t.closest('[data-img-seq-playcount-reset]');
@@ -28690,10 +28685,7 @@ window.addEventListener('unhandledrejection', function (event) {
       return (imgs && imgs[i]) ? { i: i, im: imgs[i] } : null;
     }
     var hit = null, apply = null;
-    if ((hit = num('data-img-seq-fps'))) {
-      var v = Number(el.value);
-      if (isFinite(v) && v > 0) apply = function () { hit.im.sequenceFps = v; };
-    } else if ((hit = num('data-img-seq-playcount'))) {
+    if ((hit = num('data-img-seq-playcount'))) {
       var v2 = Number(el.value);
       if (isFinite(v2) && v2 > 0) apply = function () { hit.im.sequencePlayCount = v2; };
     } else if ((hit = num('data-img-seq-offset-max'))) {
@@ -33491,15 +33483,14 @@ window.addEventListener('unhandledrejection', function (event) {
        不再单独挂监听 —— buildProps 会在 bind 之前重建这一行，直接存元素引用
        会拿到被换掉的旧节点。 */
     dom.right.addEventListener('click', function (event) {
-      /* ===== 标题行第二排那三颗开关（序列 / 帧率 / 倒序，2026-12-16 加）=====
+      /* ===== 标题行第二排的开关（序列 / 倒序；「帧率」已按用户要求删掉）=====
          它们在模型里是**每张贴图各自**的属性，而标题行没有「当前选中哪张」，
          所以是**批量开关**：点一下把**全部贴图**一起设成同一个值。
          ⚠️ 必须放在「轴心 / 占比」和「折叠」两条分支**之前** ——
             它们也嵌在可点的标题行里，不先拦就会顺手把列表折叠掉。 */
       var tgSeq = event.target.closest ? event.target.closest('[data-imgs-seq]') : null;
-      var tgFps = event.target.closest ? event.target.closest('[data-imgs-fps]') : null;
       var tgRev = event.target.closest ? event.target.closest('[data-imgs-rev]') : null;
-      if (tgSeq || tgFps || tgRev) {
+      if (tgSeq || tgRev) {
         var imgsT = sys().appearance.images;
         if (!imgsT.length) return;              /* 空列表：不可选 */
         if (tgSeq) {
@@ -33597,10 +33588,6 @@ window.addEventListener('unhandledrejection', function (event) {
             }
             status(restoredAny ? ('已还原为 ' + imgsT.length + ' 张贴图') : '全部贴图已切回单张模式', 2400);
           }
-        } else if (tgFps) {
-          var toFps = tgFps.checked;
-          imgsT.forEach(function (im) { im.sequenceMode = toFps ? 'fps' : 'lifetime'; });
-          status(toFps ? '序列帧驱动：固定帧率' : '序列帧驱动：全程铺满', 2000);
         } else {
           var toRev = tgRev.checked;
           imgsT.forEach(function (im) { im.sequenceLoopDir = toRev ? 'reverse' : 'forward'; });
