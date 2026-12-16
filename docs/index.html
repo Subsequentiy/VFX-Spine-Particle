@@ -33344,16 +33344,47 @@ window.addEventListener('unhandledrejection', function (event) {
         var imgsT = sys().appearance.images;
         if (!imgsT.length) return;              /* 空列表：不可选 */
         if (tgSeq) {
-          /* 单张 ↔ 序列帧。切成序列帧时把**每张图自己**当第 1 帧塞进帧列表
-             （和卡片里那颗按钮同一套处理，见 onSeqImageClick）。 */
           var toSeq = tgSeq.checked;
-          imgsT.forEach(function (im) {
-            im.type = toSeq ? 'sequence' : 'static';
-            if (toSeq && !(im.sequenceData || []).length && im.url) {
-              im.sequenceData = [{ name: im.name || 'frame1.png', url: im.url, w: 0, h: 0 }];
+          if (toSeq) {
+            /* 打开「序列」：把**已经导入的那些图**直接当成一个序列 ——
+               不用重新导入（2026-12-16 按用户要求「如图打开序列后下面的图就是要
+               播放的序列图，现在还需要重新导入」）。
+               做法：第 1 张当序列的宿主，其帧列表 = 全部图（按**导入顺序**），
+               其余几张**从贴图列表里移除**（它们已经变成帧了，留着会变成
+               「同一张图出现两次」）。
+               ⚠️ 触发条件：只有**确实有多张图**时才合并；单张就只切模式
+                  （那张图自己当第 1 帧，和以前一样）。
+               ⚠️ 已经各自有帧列表的贴图（用户手动导过帧）：不合并 —— 那种情况
+                  下每张都是「一个完整序列」，硬合并会把帧混在一起。
+                  判断依据：所有贴图都**没有**自己的帧列表 才走合并。 */
+            var anyHasOwnFrames = imgsT.some(function (im) { return (im.sequenceData || []).length > 0; });
+            if (imgsT.length > 1 && !anyHasOwnFrames) {
+              var host = imgsT[0];
+              host.type = 'sequence';
+              host.sequenceData = imgsT.map(function (im) {
+                return { name: im.name || 'frame.png', url: im.url || '', w: 0, h: 0 };
+              }).filter(function (f) { return !!f.url; });
+              /* 其余几张移除（它们已经作为帧进了 host 的帧列表）。
+                 注意：不是删它们的像素，只是把它们从 appearance.images 里摘掉 ——
+                 url 还留在 host.sequenceData 里。 */
+              imgsT.length = 1;
+              imgsT[0] = host;
+              status('已把 ' + host.sequenceData.length + ' 张图合成为一个序列帧', 3000);
+            } else {
+              /* 单张 / 或者已有各自的帧列表：只切模式，各自独立 */
+              imgsT.forEach(function (im) {
+                im.type = 'sequence';
+                if (!(im.sequenceData || []).length && im.url) {
+                  im.sequenceData = [{ name: im.name || 'frame1.png', url: im.url, w: 0, h: 0 }];
+                }
+              });
+              status('全部贴图已切到序列帧模式', 2000);
             }
-          });
-          status(toSeq ? '全部贴图已切到序列帧模式' : '全部贴图已切回单张模式', 2000);
+          } else {
+            /* 关掉「序列」：切回单张。帧列表**保留**（下次再开还能用）。 */
+            imgsT.forEach(function (im) { im.type = 'static'; });
+            status('全部贴图已切回单张模式', 2000);
+          }
         } else if (tgFps) {
           var toFps = tgFps.checked;
           imgsT.forEach(function (im) { im.sequenceMode = toFps ? 'fps' : 'lifetime'; });
