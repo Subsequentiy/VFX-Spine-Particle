@@ -21433,11 +21433,14 @@ window.addEventListener('unhandledrejection', function (event) {
          原来只显示「复用前」，用户看不到复用到底省了多少）。
          M 是峰值并发的估算（见 pooledBonesEstimate），拿不到就只显示前半段。 */
       if (info.pooling) {
-        /* 带 `≈`：复用后的数是**估算**（峰值并发，寿命按上限取，所以偏保守、
-           可能比真实导出多 1~3 根）。精确值让用户点「检查导出」看。 */
+        /* 2026-12-16 二次调整（用户要求）：开启复用后**只显示复用后**的数字
+           （原来是 `59 → ≈21`，用户说只留后面那段）。
+           带 `≈`：复用后的数是**估算**（峰值并发，寿命按上限取，所以偏保守、
+           可能比真实导出多 1~3 根）。精确值让用户点「检查导出」看。
+           估算不出来时（pooled == null）退回显示复用前的数。 */
         var shown = (info.pooled != null)
-          ? (info.bones + ' → ≈' + info.pooled)
-          : ('复用前 ' + info.bones);
+          ? ('≈' + info.pooled)
+          : String(info.bones);
         put('perf-bones', shown);
         var bRow = document.getElementById('perf-bones');
         if (bRow && bRow.parentNode) {
