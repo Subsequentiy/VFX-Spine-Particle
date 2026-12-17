@@ -2598,15 +2598,23 @@ body.particle-active .sidebar { display: none !important; }
   display: inline-flex; align-items: center; justify-content: center;
   width: 16px; height: 16px; padding: 0; flex: none;
   border: 0; border-radius: 4px; background: transparent;
-  color: color-mix(in srgb, #7a8091 calc(var(--ui-accent-inv) * 100%), #000);
+  /* 2026-12-17 按用户要求：**开锁态也是金色**（和基础属性「大小」那颗锁一致）。
+     原来是灰（#7a8091）、只有 `.is-locked` 才变金 —— 用户发图说「图 1 的锁打开也会是带颜色的」。
+     现在两态都是 `--warn`（#f0b862），只靠**锁梁的形状**区分开 / 合。 */
+  /* ⚠️ 这里必须和「大小」那颗锁**用同一个颜色写法**（朴素 `#f0b862`）：
+     原来走的是 `color-mix(… var(--ui-accent-inv) …, #000)` —— 那个混色跟着界面亮度
+     补偿走，实测出来是 rgb(160,123,65)（偏暗），而「大小」锁是 rgb(240,184,98)。
+     用户要求「改成跟大小锁一样的颜色」，所以两处统一成朴素金色。 */
+  color: #f0b862;
   cursor: pointer;
 }
-.pt-scale-lock:hover { color: color-mix(in srgb, #cfd3dc calc(var(--ui-accent-inv) * 100%), #000); }
+.pt-scale-lock:hover { color: #ffd28a; }
 .pt-scale-lock-icon { width: 13px; height: 13px; display: block; }
 /* 开锁态：锁梁斜着抬起来（把那段 path 往上平移 + 转一点） */
 .pt-scale-lock-shackle { transform-origin: 5.6px 7px; transform: translateY(-1.6px) rotate(-24deg); transition: transform .12s; }
 /* 闭锁态：锁梁合上、颜色变亮 */
-.pt-scale-lock.is-locked { color:color-mix(in srgb, var(--warn, #f0b862) calc(var(--ui-accent-inv) * 100%), #000); }
+/* 闭锁态：颜色和开锁态一样是金色，只靠锁梁合上区分（见上面那条注释） */
+.pt-scale-lock.is-locked { color: #f0b862; }
 .pt-scale-lock.is-locked .pt-scale-lock-shackle { transform: none; }
 /* 两个框在 161px 里平分：gap 必须和 `.pt-mode-field` 的 `.pt-mode-inputs` 一样是 5px，
    否则 78+4+78=160 会让第一个框往右挪 1px（flex-end 对齐时）。
