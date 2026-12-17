@@ -2205,10 +2205,31 @@ body.particle-active .sidebar { display: none !important; }
    和「对象属性」其它行用同一套字号与间距。 */
 /* ===== 子发射器（2026-12-16）：每条规则一个带边框的小块，和参考站2 的列表一致 */
 .pt-sub-item {
-  border: 1px solid var(--line-soft); border-radius: 7px;
-  background: #12151c; padding: 7px 8px 3px; margin: 2px 0 4px;
+  /* 边框用 box-shadow 画（2026-12-17）：border 会占掉 1px×2 的宽度，
+     块内框就比外面「重力强度」的框窄 2px（实测 159 vs 161）。
+     box-shadow 不占位，块照样有边框观感，框宽则和外面**严格相等**。 */
+  box-shadow: 0 0 0 1px var(--line-soft); border-radius: 7px;
+  /* 左右 padding 必须为 0（2026-12-17）：块内每一行都用 `.pt-mode-field`，
+     而它的框宽是「吃满剩余」—— 只要块有左右 padding，块内框就会比外面
+     「重力强度」的框窄（8px×2 → 框窄 16px，实测 143 vs 161）。
+     去掉之后块内框宽 = 161px，和重力强度**严格相等**、左边缘也对齐。
+     上下 padding 保留，块仍然有边框和底色，和别的折叠组一套观感。 */
+  background: #12151c; padding: 7px 0 3px; margin: 2px 0 4px;
 }
 .pt-sub-add { width: 100%; border-style: dashed; }
+/* 子发射器块的标签格：标签 + 删除键并排（2026-12-17）。
+   ✕ 必须待在**标签格内** —— 三列网格多放一个元素就会掉进隐式行（跑到框下面）。 */
+.pt-sub-label { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+.pt-sub-label .pt-label { flex: none; white-space: nowrap; }
+/* 值格在 .pt-mode-field 里占中间那列（和「重力强度」的数字框同一个格子） */
+.pt-sub-item .pt-mode-field > .pt-cycle-val { width: 100%; }
+.pt-sub-del {
+  flex: none; width: 16px; height: 16px; padding: 0; line-height: 14px;
+  font-size: 11px; text-align: center;
+  border: 1px solid var(--line-soft); border-radius: 4px;
+  background: #14171d; color: #f28b82; cursor: pointer;
+}
+.pt-sub-del:hover { background: #221a1c; color: #ff9b92; }
 /* 系统列表里的子行（2026-12-16，照参考站2 的缩进分支）：不可选、不参与拖动 */
 .pt-item-row-sub { }
 .pt-sub-item-row { cursor: default; padding-left: 22px; opacity: .92; }
@@ -2492,8 +2513,12 @@ body.particle-active .sidebar { display: none !important; }
   font-family: var(--mono);
 }
 
-/* 基础属性：固定 / 随机 —— 点箭头直接切换 */
-.pt-mode-field { grid-template-columns: 82px minmax(0, 1fr) 18px; }
+/* 基础属性：固定 / 随机 —— 点箭头直接切换。
+   ⚠️ 必须写成 **`.pt-field.pt-mode-field`**（双类）：`.pt-field.pt-val-field` 也是双类、
+   还定义在更前面 —— 单类的 `.pt-mode-field` 特异性不够，会被它压住。
+   （2026-12-17：`fNum` 用 `rowClass:'pt-mode-field'` 想让子发射器那两行也用这套网格时
+   踩到的就是这个坑：框宽仍是 val-field 的 69px。） */
+.pt-field.pt-mode-field { grid-template-columns: 82px minmax(0, 1fr) 18px; }
 .pt-mode-inputs { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .pt-mode-inputs .pt-num { width: 100%; min-width: 0; flex: 1 1 0; }
 .pt-mode-toggle {
@@ -22453,7 +22478,7 @@ window.addEventListener('unhandledrejection', function (event) {
        按钮时引入）。.pt-val-field 的列宽算式里本来就留了最后那 18px（夹在两段
        6px 的 gap 中间，正好是右栏那条 24px 的按钮留白），以前那里是空的，
        现在把按钮塞进去就自动落在和「位置」复位同一列上。 */
-    return '<div class="pt-field pt-val-field' + (opts.half ? ' pt-half-field' : '') + '"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
+    return '<div class="pt-field pt-val-field' + (opts.half ? ' pt-half-field' : '') + (opts.rowClass ? ' ' + opts.rowClass : '') + '"' + (opts.when ? ' data-when="' + opts.when + '"' : '') + '>' +
       '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + label + '</span>' +
       '<span class="pt-inline"><input class="pt-num" type="number"' + attrs + '></span>' +
       /* opts.reset（2026-12-12 按用户要求加）：行尾一颗复位按钮，点了把这一项
@@ -25809,18 +25834,35 @@ window.addEventListener('unhandledrejection', function (event) {
       var cond = 'modifiers.subOn=true';
       subBlock +=
         '<div class="pt-sub-item" data-when="' + cond + '">' +
-          '<div class="pt-field pt-half-field">' +
-            '<span class="pt-label">触发时机</span>' +
+          /* ⚠️ 整块 **5 行统一用 `.pt-mode-field`** —— 就是「重力强度」那一行的网格：
+               82px 标签 / minmax(0,1fr) 的框（吃满剩余 = 161px）/ 18px 行尾 ▾。
+             2026-12-17 修（用户：「目标系统选择框太长了改成和图 2 重力强度框一样的大小，
+             仔细一点改了好几版了」）：
+               · 上一版用 `pt-field full` —— 那是**单列网格**（`grid-template-columns:1fr`），
+                 值格 / ▾ / ✕ 全挤进同一格，▾ 于是掉到框左下方（用户截图的样子），
+                 看着就是「切换不了」；而且框被拉成整行 255px，太长。
+               · 也不能用 `pt-half-field`（框只有 69px）—— 它和 `pt-mode-field`
+                 的**标签列宽不同**（弹性 1fr vs 固定 82px），混用会让框的左边缘
+                 差 83px，整块看起来是歪的。
+               · 所以整块（含手写的「发射概率」「碰撞上限」两行，靠 fNum 的
+                 `rowClass:'pt-mode-field'` 覆盖网格）统一成同一套列，框宽 = 161px，
+                 和重力强度框**严格相等**、左边缘也严格对齐。 */
+          '<div class="pt-field pt-mode-field">' +
+            /* ✕ 删除键放进**标签格内**：网格只有 3 列，多出来的第 4 个元素会掉进
+               **隐式行**（又跑到框下面去）。标签格 82px 放得下「触发时机」+ ✕。 */
+            '<span class="pt-sub-label">' +
+              '<span class="pt-label">触发时机</span>' +
+              '<button class="pt-sub-del danger" type="button" data-sub-del="' + sb + '"' +
+                ' aria-label="删除这条子发射器">✕</button>' +
+            '</span>' +
             '<span class="pt-cycle-val" data-cycle-val="' + pth + '.timing"' +
               ' data-cycle-opts="birth:出生,death:死亡,collision:碰撞">' +
               subTimingLabel(subList[sb]) + '</span>' +
             '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="' + pth + '.timing"' +
               ' aria-label="触发时机：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
           '</div>' +
-          /* 目标系统：**整行宽**（2026-12-17 按用户要求「改成如图 1 这样的长的」）——
-             用 `pt-field full`（和「初始角度」那种整行输入框同一套列宽），
-             而不用 `pt-half-field`（那套只有半行宽）。 */
-          '<div class="pt-field full">' +
+          /* 目标系统：和「重力强度」一样的框宽 + ▾ 在框后（2026-12-17 按用户要求）。 */
+          '<div class="pt-field pt-mode-field">' +
             '<span class="pt-label">目标系统</span>' +
             (subOther.length
               ? '<span class="pt-cycle-val" data-cycle-val="' + pth + '.targetId"' +
@@ -25828,15 +25870,13 @@ window.addEventListener('unhandledrejection', function (event) {
                 '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="' + pth + '.targetId"' +
                   ' aria-label="目标系统：切换到下一个"><span class="pt-mode-arrow"></span></button>'
               : '<span class="pt-gold-hint">先加另一个粒子系统</span>') +
-            '<button class="pt-preset-act danger" type="button" data-sub-del="' + sb + '"' +
-              ' aria-label="删除这条子发射器">✕</button>' +
           '</div>' +
           fNum('发射概率', pth + '.probability',
-            { step: 0.05, min: 0, max: 1, when: cond, ariaName: '子发射器触发概率' }) +
-          /* 继承：多选。**只有点行尾那颗 ▾ 才展开**（2026-12-17 按用户要求
-             「继承框的展开改成点击框后的切换按钮再展开」）—— 值格本身点了不展开，
-             和工具里其它「值 + ▾」行的手感一致。 */
-          '<div class="pt-field full">' +
+            { step: 0.05, min: 0, max: 1, when: cond, rowClass: 'pt-mode-field',
+              ariaName: '子发射器触发概率' }) +
+          /* 继承：多选。**只有点行尾那颗 ▾ 才展开**（2026-12-17 按用户要求）
+             —— 值格本身点了不展开，和工具里其它「值 + ▾」行的手感一致。 */
+          '<div class="pt-field pt-mode-field">' +
             '<span class="pt-label">继承</span>' +
             '<span class="pt-cycle-val" data-sub-inherit-label="' + sb + '">' + subInheritLabel(subList[sb]) + '</span>' +
             '<button class="pt-cycle-arrow" type="button" data-sub-inherit-open="' + sb + '"' +
@@ -25844,7 +25884,7 @@ window.addEventListener('unhandledrejection', function (event) {
           '</div>' +
           fNum('碰撞上限', pth + '.collisionLimit',
             { step: 1, min: 1, max: 99, when: cond + ';' + pth + '.timing=collision',
-              ariaName: '碰撞触发次数上限' }) +
+              rowClass: 'pt-mode-field', ariaName: '碰撞触发次数上限' }) +
         '</div>';
     }
     var subRows =
@@ -27434,6 +27474,16 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!isFinite(index) || index < 0 || index >= systems.length) return;
     current = index;
     sim = simOf(current);
+    /* ⚠️ 换系统必须**重建面板**（2026-12-17 修用户报「粒子1无法切换粒子2作为目标系统」）。
+       原因：右栏里有一类是**行数随系统变化**的动态块 —— 「子发射器」的规则条数
+       （`modifiers.subs.length`）、以及目标下拉里「除自己以外的粒子系统」清单。
+       这两样都是在 buildPanels 里算出来、拼成固定 HTML 的，syncControls 只刷**值**、
+       不会改**行数**。所以只调 renderList + syncControls 的话，切到另一个系统后面板
+       还是**上一个系统**的样子：规则条数不对、目标下拉里甚至列着已经被删掉的系统
+       （用户看到的就是「目标只能选某一个 / 切不动」）。
+       buildPanels 换掉的是整个右栏 innerHTML，但它本来就处理了折叠状态
+       （见 groupOpenMemo），切系统整块换内容也正是用户预期。 */
+    buildPanels();
     renderList();
     syncControls();
     refreshTransport();
@@ -27453,6 +27503,9 @@ window.addEventListener('unhandledrejection', function (event) {
     systems.push(newSystem(systems.length));
     current = systems.length - 1;
     syncSims();
+    /* 同上（2026-12-17）：新增系统会让**别的系统**的目标下拉多出一个候选，
+       所以面板要重建 */
+    buildPanels();
     renderList();
     syncControls();
     refreshTransport();
@@ -27466,6 +27519,7 @@ window.addEventListener('unhandledrejection', function (event) {
     systems.push(newFramesSystem(systems.length));
     current = systems.length - 1;
     syncSims();
+    buildPanels();
     renderList();
     syncControls();
     refreshTransport();
@@ -27497,6 +27551,8 @@ window.addEventListener('unhandledrejection', function (event) {
     systems.push(clone);
     current = systems.length - 1;
     syncSims();
+    /* 同上（2026-12-17）：多了一个系统 → 别的系统的目标下拉要多一个候选，重建面板 */
+    buildPanels();
     renderList();
     syncControls();
     refreshTransport();
@@ -27534,6 +27590,9 @@ window.addEventListener('unhandledrejection', function (event) {
     sims.splice(current, 1);
     if (current >= systems.length) current = systems.length - 1;
     syncSims();
+    /* 同上（2026-12-17）：删系统会让**别的系统**的目标下拉里少一个候选 —— 被删的
+       那个还留在别人的回调里会指向空气，必须重建面板 */
+    buildPanels();
     renderList();
     syncControls();
     refreshTransport();
