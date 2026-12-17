@@ -3159,7 +3159,14 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 .pt-dope-len { font: 9px var(--mono); color: var(--dim); flex: none; }
 .pt-dope-main { min-width: 0; display: flex; flex-direction: column; }
 .pt-dope-scroll { overflow-x: auto; overflow-y: hidden; }
-.pt-dope-grid { display: block; cursor: ew-resize; touch-action: none; }
+/* 时间轴光标（2026-12-17 按用户要求）：**手形**。
+   原来是 `ew-resize`（左右双向箭头）—— 那个图标在暗示「可左右平移」，
+   可实际拖动是定位播放头，语义不符。现在：
+     · 常态 `grab`（「这里可以拖」）
+     · 拖动中 `grabbing`（握紧的手，见 .is-panning）
+   放大到有东西可平移时，拖动才真的平移内容；没放大时拖动仍是连续定位播放头。 */
+.pt-dope-grid { display: block; cursor: grab; touch-action: none; }
+.pt-dope-grid.is-panning { cursor: grabbing; }
 .pt-dope-foot {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 10px; border-top: 1px solid var(--line-soft);
@@ -4030,7 +4037,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
         <div class="pt-dope-list" id="pt-dope-list"></div>
         <div class="pt-dope-main">
           <div class="pt-dope-scroll" id="pt-dope-scroll">
-            <canvas class="pt-dope-grid" id="pt-dope-grid" aria-label="时间轴轨道：点或拖动可定位"></canvas>
+            <canvas class="pt-dope-grid" id="pt-dope-grid" aria-label="时间轴轨道：单击定位播放头；放大后可按住拖动画布平移，光标为抓取手势"></canvas>
           </div>
           <div class="pt-dope-foot">
             <button class="pt-play" id="pt-play" type="button" aria-label="播放 / 暂停">❚❚</button>
@@ -22578,6 +22585,15 @@ window.addEventListener('unhandledrejection', function (event) {
     }
   }
 
+  /* 时间轴内容能不能左右平移（放大后才有可能）：
+     canvas 的 CSS 宽度超过滚动容器的可视宽度时才有东西可平移。
+     —— 没放大时 canvas 正好铺满（`drawDope` 里 `w = max(vw, ppf*n+10)`），
+        这时拖动**仍然按老行为定位播放头**，否则用户会觉得「拖了没反应」。 */
+  function dopeCanPan() {
+    var sc = dom.dopeScroll;
+    return !!(sc && sc.scrollWidth > sc.clientWidth + 1);
+  }
+
   function dopeSeekAt(clientX) {
     var cv = dom.dopeCanvas;
     if (!cv) return;
@@ -22586,24 +22602,60 @@ window.addEventListener('unhandledrejection', function (event) {
     seekCoalesced(clamp(f, 0, dopeFrames()) / SPINE_FPS);
   }
 
+  /* 时间轴拖动（2026-12-17 按用户要求「增加时间轴拖动功能，拖动时显示拖动图标（手）」）。
+     ——
+     ⚠️ 这个 canvas 原来的 `cursor: ew-resize`（左右双向箭头）**语义和实际行为不符**：
+        光标在暗示「左右拖拽平移」，可实际拖动是**定位播放头**。现在按用户要求做成真正的拖动：
+          · **放大后（有东西可平移）**：按住拖动 = **平移时间轴内容**，光标 `grab` → 拖动中 `grabbing`；
+            这时**单击（按下到抬起之间几乎没动）= 定位播放头**（最常用的「跳到某一帧」保留）。
+          · **没放大（内容正好铺满，平移没有意义）**：拖动仍然 = 连续定位播放头（老手感不变），
+            只在拖动过程中也换成手形光标，满足「拖动时显示手」。
+       用 4px 的位移阈值区分「单击」和「拖动」：按下时**先不 seek**，等抬起时再决定。 */
+  var DOPE_PAN_SLOP = 4;
+
   function onDopePointerDown(event) {
     var cv = event.currentTarget;
     event.preventDefault();
     if (playing) setPlaying(false);
-    dopeDrag = { cv: cv };
+    var pan = dopeCanPan();
+    dopeDrag = {
+      cv: cv,
+      pan: pan,
+      panning: false,
+      startX: event.clientX,
+      startScroll: pan ? dom.dopeScroll.scrollLeft : 0
+    };
     try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (err) { }
-    dopeSeekAt(event.clientX);
+    /* 可平移时**先不下发 seek** —— 等抬起时看是单击还是拖动（见 onDopePointerUp）。
+       不可平移时保持老行为：按下即定位，拖动即连续定位。 */
+    if (!pan) dopeSeekAt(event.clientX);
   }
 
   function onDopePointerMove(event) {
     if (!dopeDrag || dopeDrag.cv !== event.currentTarget) return;
+    if (dopeDrag.pan) {
+      var dx = event.clientX - dopeDrag.startX;
+      if (!dopeDrag.panning && Math.abs(dx) >= DOPE_PAN_SLOP) {
+        dopeDrag.panning = true;
+        dopeDrag.cv.classList.add('is-panning');
+      }
+      if (dopeDrag.panning) {
+        event.preventDefault();
+        dom.dopeScroll.scrollLeft = dopeDrag.startScroll - dx;
+      }
+      return;
+    }
     dopeSeekAt(event.clientX);
   }
 
   function onDopePointerUp(event) {
     if (!dopeDrag) return;
     var cv = dopeDrag.cv;
+    var wasPanClick = dopeDrag.pan && !dopeDrag.panning;   /* 可平移状态下「没拖动」= 单击 */
     dopeDrag = null;
+    cv.classList.remove('is-panning');
+    /* 单击定位（可平移状态下按下时没 seek，这里补上；拖动过就不改播放头了） */
+    if (wasPanClick) dopeSeekAt(event.clientX);
     /* 松手时把最后一帧压着的那次 seek 立刻落下去，别等 rAF（拖完停在哪儿就是哪儿） */
     flushSeek();
     try {
