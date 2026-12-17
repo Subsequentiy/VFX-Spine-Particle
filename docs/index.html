@@ -16412,23 +16412,6 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     return -1;
   }
-  /* 本系统**是否正被别的系统当作子发射目标**（2026-12-17）。
-     只要有一条开着的规则指向它，就返回 true —— 这时它不自行发射（见 stepSim 开头）。
-     本来就没人指向它时直接返回 false，零副作用（老工程 / 默认场景逐字节不变）。 */
-  function subTargetedByAny(target) {
-    if (!target) return false;
-    for (var i = 0; i < systems.length; i++) {
-      var s = systems[i];
-      if (!s || s === target) continue;
-      var md = s.modifiers;
-      if (!md || !md.subOn || !Array.isArray(md.subs)) continue;
-      for (var j = 0; j < md.subs.length; j++) {
-        var cfg = md.subs[j];
-        if (cfg && String(cfg.targetId || '') === target.id) return true;
-      }
-    }
-    return false;
-  }
 
   /* 这一条规则要继承哪些属性（**多选**，照参考站2）：
      `inherit` 是数组。老工程 / 旧写法可能是字符串 'none' / 'all' —— 一并兼容。 */
@@ -16802,16 +16785,10 @@ window.addEventListener('unhandledrejection', function (event) {
     var prev = sim.t;
     var now = prev + dt;
     sim.t = now;
-    /* 「这个系统是别的系统的**子发射目标**」（2026-12-17 修用户报的「选了系统3 死亡时
-       播放系统2，但没有生效，现在好像是同时播放的」）。
-       根因：被选成目标的那个系统**自己还在按自己的发射参数正常发射** ——
-       于是用户看到的是「A 和 B 一起在播」，而且分不清哪些粒子是被触发出来的。
-       sub-emitter 的语义应该是「B 只在被触发时才出现」，所以：
-         · 只要**有任何一个系统**把本系统选成子发射目标（且那条规则开着），
-           本系统就**不自行发射**，粒子全部来自触发；
-         · 想让它同时自行发射，就别把它当目标，或者把对应规则关掉。
-       判定放在 stepSim 开头算一次（每帧一次，成本可忽略）。 */
-    var asSubTarget = subTargetedByAny(s);
+    /* 2026-12-17 按用户要求**撤销**了「被当作目标的系统不再自行发射」那条压制。
+       用户原话：「当作目标的系统不会停止自行发射」—— 子发射器是**额外**生成，
+       目标系统照常按自己的发射参数走。想让它「只靠触发出现」，自己把它的
+       发射数量设成 0 即可（那是用户的参数，不该由代码替他决定）。 */
 
     if (s.emission.mode === 'burst') {
       var bt = Number(s.emission.time) || 0;
@@ -16821,7 +16798,7 @@ window.addEventListener('unhandledrejection', function (event) {
            每个时刻的速率 = (count / 持续时间) × 曲线倍率。
            曲线形状决定「集中在前半段 / 中间 / 后半段」。
            窗口长度取 0 时退化成原来的一次性爆发（下面 while 会把它们一次放完）。 */
-        if (!sim.mute && !asSubTarget && !sim.burstDone) {
+        if (!sim.mute && !sim.burstDone) {
           var bd = Math.max(0, Number(s.emission.duration) || 0);
           var cnt = Math.max(0, Number(s.emission.count) || 0);
           if (now >= bt && now <= bt + bd) {
@@ -16836,11 +16813,11 @@ window.addEventListener('unhandledrejection', function (event) {
           }
           if (now > bt + bd) sim.burstDone = true;
         }
-      } else if (!sim.mute && !asSubTarget && !sim.burstDone && now >= bt) {
+      } else if (!sim.mute && !sim.burstDone && now >= bt) {
         spawnBurst();
         sim.burstDone = true;
       }
-    } else if (!sim.mute && !asSubTarget) {
+    } else if (!sim.mute) {
       var st = Number(s.emission.streamStart) || 0;
       var dur = Math.max(0, Number(s.emission.duration) || 0);
       if (now >= st && now <= st + dur) {
