@@ -4231,7 +4231,9 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
              · 复用骨骼 → 移进「导出设置」（它本来就是导出时才对拍的选择）
              · 本地参数草稿 → **整条删除**（用户要求）
            组空了就整组删掉，不留空壳。 -->
-      <details class="pt-group" id="pt-export-group" open>
+      <!-- 「导出设置」2026-12-17 按用户要求**默认折叠**（`open` 去掉）：
+           导出不是每次都用，展开着占一屏地方。点标题就展开，和「录制视频」那组一样。 -->
+      <details class="pt-group" id="pt-export-group">
         <summary class="pt-group-head"><span class="pt-group-title">导出设置</span></summary>
         <div class="pt-fold-body">
         <div class="pt-fields">
@@ -4316,34 +4318,45 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           </div>
 
 
-          <div id="fx-report" style="font-size:11px;overflow-wrap:anywhere;line-height:1.5;grid-column:1/-1"></div>
-          <div class="pt-field full">
-            <button class="pt-btn primary pt-export-spine" id="pt-export-spine" type="button">导出 Spine</button>
-          </div>
-          <!-- 「导出 Spine 包」（2026-12-16 按用户要求加在「导出 Spine」下面）：
-               一次把「一份可直接拖进 Spine 的文件夹」导出来 ——
-                 <文件夹名>/images/*.png  用到的贴图
-                 <文件夹名>/<名>_spine.json
-                 <文件夹名>/<名>.vfxproj.json   导出数据（工程数据）
-               文件夹名在旁边的输入框里填（默认用导出文件名那套 base）。
-               走的是浏览器目录选择器（showDirectoryPicker），只在安全上下文可用；
-               不支持时退回「逐个文件下载」并说清楚（不静默失败）。 -->
-          <!-- 包名那一行 2026-12-17 按用户要求改成**和「速度」行同一套网格**：
-               标签在左（82px）、输入框在右（1fr）—— 框的宽度和左右位置与「速度」
-               那一行严格一致（见 .pt-field.pt-mode-field 的三列定义）。
-               原来它是 `pt-field full`（单列），标签、框、按钮全挤在一列里，
-               框又短又窄。按钮移到下面单独一行。 -->
-          <div class="pt-field pt-mode-field">
-            <span class="pt-label">包名</span>
-            <div class="pt-mode-inputs">
-              <input class="pt-num" type="text" id="pt-pack-name" value="VFX_Pack"
-                aria-label="导出 Spine 包的文件夹名">
+
+        </div>
+        </div>
+      </details>
+      <!-- 「导出」动作用的那一块 2026-12-17 按用户要求**单独分离**出来（用户图 1）：
+           导出 Spine 按钮 + 包名 + 导出 Spine 包按钮 —— 原来是藏在「导出设置」里面
+           （要先展开「导出设置」才按得到导出，反直觉：设置和「按导出」是两件事）。
+           现在独立成一组，和「导出设置」并列；它是**默认展开**的 ——
+           这几个按钮是常用动作，不该要展开才看得见。
+           报告区（`#fx-report`）跟着留在这边：它显示的是「最近一次导出」的结果，
+           和按钮挨着看最直观。 -->
+      <details class="pt-group" id="pt-export-action-group" open>
+        <summary class="pt-group-head"><span class="pt-group-title">导出</span></summary>
+        <div class="pt-fold-body">
+          <div class="pt-fields">
+            <div id="fx-report" style="font-size:11px;overflow-wrap:anywhere;line-height:1.5;grid-column:1/-1"></div>
+            <div class="pt-field full">
+              <button class="pt-btn primary pt-export-spine" id="pt-export-spine" type="button">导出 Spine</button>
+            </div>
+            <!-- 「导出 Spine 包」（2026-12-16 按用户要求加在「导出 Spine」下面）：
+                 一次把「一份可直接拖进 Spine 的文件夹」导出来 ——
+                   <文件夹名>/images/*.png  用到的贴图
+                   <文件夹名>/<名>_spine.json
+                   <文件夹名>/<名>.vfxproj.json   导出数据（工程数据）
+                 走的是浏览器目录选择器（showDirectoryPicker），只在安全上下文可用；
+                 不支持时退回「逐个文件下载」并说清楚（不静默失败）。 -->
+            <!-- 包名那一行 2026-12-17 按用户要求改成**和「速度」行同一套网格**：
+                 标签在左（82px）、输入框在右（1fr）。按钮在下面单独一行。 -->
+            <div class="pt-field pt-mode-field">
+              <span class="pt-label">包名</span>
+              <div class="pt-mode-inputs">
+                <input class="pt-num" type="text" id="pt-pack-name" value="VFX_Pack"
+                  aria-label="导出 Spine 包的文件夹名">
+              </div>
+            </div>
+            <div class="pt-field full">
+              <button class="pt-btn primary" id="pt-export-pack" type="button">导出 Spine 包</button>
             </div>
           </div>
-          <div class="pt-field full">
-            <button class="pt-btn primary" id="pt-export-pack" type="button">导出 Spine 包</button>
-          </div>
-        </div>
         </div>
       </details>
     </aside>
