@@ -20685,7 +20685,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var px = cx + wp[0] * zoom;
     var py = cy - wp[1] * zoom;
     var ssc = sysScaleAbs(s);
-    /* 序列帧自己的「缩放」已移除（2026-12-16 按用户要求）：大小一律走\n       「对象属性」里的系统级缩放（就是下面 ssc 那两个值），这里固定 1。 */
+    /* 序列帧自己的「缩放」已移除（2026-12-16 按用户要求）：大小一律走
+       「对象属性」里的系统级缩放（就是下面 ssc 那两个值），这里固定 1。 */
     var sc = 1;
     var w = img.width * sc * zoom * ssc[0];
     var h = img.height * sc * zoom * ssc[1];
@@ -22664,15 +22665,23 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 这个系统当前「从第几秒开始」（秒）。爆发 = 延迟发射 emission.time，
      持续 = 开始时间 emission.streamStart —— 和界面上那两行输入框是同一对字段。 */
   function dopeClipTimeOf(s) {
-    if (!s || !s.emission) return 0;
+    if (!s) return 0;
+    /* 序列帧系统（2026-12-17 按用户要求「导入序列帧图片后，序列帧图片的轨道条无法拖动」）：
+       它的时间字段是 `frames.delay`（**按帧存**，不是秒）—— 这里统一换算成**秒**返回，
+       拖动逻辑一律按秒算，写出时再换回帧（见 dopeSetClipTime）。 */
+    if (isFrames(s)) return (Number(s.frames && s.frames.delay) || 0) / SPINE_FPS;
+    if (!s.emission) return 0;
     return (String(s.emission.mode || '') === 'burst')
       ? (Number(s.emission.time) || 0)
       : (Number(s.emission.streamStart) || 0);
   }
 
   function dopeSetClipTime(s, sec) {
-    if (!s || !s.emission) return;
+    if (!s) return;
     var v = Math.max(0, Math.round(sec * SPINE_FPS) / SPINE_FPS);   /* 吸到整帧，和输入框一致 */
+    /* 序列帧：写回 `frames.delay`（**帧**为单位，它的模型就是帧） */
+    if (isFrames(s)) { s.frames.delay = Math.max(0, Math.round(sec * SPINE_FPS)); return; }
+    if (!s.emission) return;
     if (String(s.emission.mode || '') === 'burst') s.emission.time = v;
     else s.emission.streamStart = v;
   }
@@ -22684,10 +22693,15 @@ window.addEventListener('unhandledrejection', function (event) {
      只改这一个框（不调整个 syncControls）：拖动是每帧都来的，全量刷新太重。
      换算和 syncControls 里那句一致：`data-unit="frames"` 的框显示**整数帧**。 */
   function dopeSyncClipInput(s) {
-    if (!dom.right || !s || !s.emission) return;
-    var p = (String(s.emission.mode || '') === 'burst') ? 'emission.time' : 'emission.streamStart';
+    if (!dom.right || !s) return;
+    var p;
+    if (isFrames(s)) p = 'frames.delay';        /* 序列帧的「延迟」框（本身就是帧） */
+    else if (!s.emission) return;
+    else p = (String(s.emission.mode || '') === 'burst') ? 'emission.time' : 'emission.streamStart';
     var el = dom.right.querySelector('[data-path="' + p + '"]');
     if (!el || el === document.activeElement) return;
+    /* 三种字段的界面单位都是**帧**：emission 存秒（乘 FPS），frames.delay 存的本来就是帧
+       （dopeClipTimeOf 已把它换算成秒，这里再乘回来正好抵消）。 */
     el.value = String(Math.round(dopeClipTimeOf(s) * SPINE_FPS));
   }
 
@@ -22703,7 +22717,9 @@ window.addEventListener('unhandledrejection', function (event) {
       startX: event.clientX,
       startScroll: dom.dopeScroll ? dom.dopeScroll.scrollLeft : 0,
       /* clip 模式 = 拖轨道条（移动这个系统的时间）；null = 平移视图 */
-      clipSys: (s && !isFrames(s)) ? rowSys : null,
+      /* 序列帧系统的轨道条**也能拖**（2026-12-17 按用户要求修）：
+         它改的是 `frames.delay`（见 dopeClipTimeOf / dopeSetClipTime 的序列帧分支）。 */
+      clipSys: s ? rowSys : null,
       startClip: s ? dopeClipTimeOf(s) : 0
     };
     try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (err) { }
@@ -34341,7 +34357,8 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!active) return;
       /* 左上角那颗骨骼数徽标现在能吃鼠标（为了出 title 提示），
          滚轮停在它上面时别顺手把画布缩放了 —— 用户是想看说明，不是想缩放。 */
-      /* 左上角那行 HUD 2026-12-15 已删除，原来这里有一句「点是 HUD 就吞掉事件」，\n         随元素一起去掉了（面板本身是 pointer-events:none，不会挡事件）。 */
+      /* 左上角那行 HUD 2026-12-15 已删除，原来这里有一句「点是 HUD 就吞掉事件」，
+         随元素一起去掉了（面板本身是 pointer-events:none，不会挡事件）。 */
       event.preventDefault();
       if (event.ctrlKey || event.metaKey || !event.shiftKey) {
         zoomCentered(event.deltaY < 0 ? 1.12 : 1 / 1.12);
@@ -34497,7 +34514,8 @@ window.addEventListener('unhandledrejection', function (event) {
     stage.addEventListener('pointerdown', function (event) {
       if (!active) return;
       /* 骨骼数徽标盖在画布左上角，按下去不该开始平移视角（它上面的点击只是看提示） */
-      /* 左上角那行 HUD 2026-12-15 已删除，原来这里有一句「点是 HUD 就吞掉事件」，\n         随元素一起去掉了（面板本身是 pointer-events:none，不会挡事件）。 */
+      /* 左上角那行 HUD 2026-12-15 已删除，原来这里有一句「点是 HUD 就吞掉事件」，
+         随元素一起去掉了（面板本身是 pointer-events:none，不会挡事件）。 */
       if (event.button !== 0 && event.button !== 1) return;
       /* 绘制轨道模式：先看有没有点到节点 / 控制柄，有就拖它，
          没有则落回平移视角（这样仍然可以边平移边画）。 */
