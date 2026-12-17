@@ -4290,13 +4290,11 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
                开着时序列帧会被导成「一个 slot + 每帧一个 region + attachment 轨道」
                （见 buildFramesPart），关着时跳过并在报告里说明。 -->
           <div class="pt-field">
-            <span class="pt-label">导出序列帧<span class="pt-gold-inline">（实验性）</span></span>
+            <span class="pt-label">导出序列帧</span>
             <label class="pt-switch"><input type="checkbox" id="fx-export-frames" aria-label="导出序列帧"><i></i></label>
           </div>
-          <div class="pt-field full">
-            <span class="pt-gold-hint">开启后序列帧会导成逐帧切换的附件轨道（需另配贴图）</span>
-          </div>
-          <div class="pt-field full"><button class="pt-btn" id="fx-check" type="button">检查导出</button></div>
+
+
           <div id="fx-report" style="font-size:11px;overflow-wrap:anywhere;line-height:1.5;grid-column:1/-1"></div>
           <div class="pt-field full">
             <button class="pt-btn primary pt-export-spine" id="pt-export-spine" type="button">导出 Spine</button>
@@ -16601,11 +16599,14 @@ window.addEventListener('unhandledrejection', function (event) {
       }catch(e){status(e.message,4000,true)}
     };
     if(fxEl('clear'))fxEl('clear').onclick=()=>changeFx('outline',[]);
-    fxEl('check').onclick=()=>exportSpine(true);
+    /* ⚠️ 原来这里绑「检查导出」按钮（exportSpine(true)）—— 2026-12-17 按用户要求
+     把那个按钮整块删掉了，绑定同样删掉；exportSpine 现在只走「导出」一条路。 */
+
     /* 「保存 glow.png」那个按钮 2026-12-15 按用户要求删除（连同这行绑定一起删）——
        默认贴图就是一张白方块 / 软光斑，自己截图就有，没必要单列一个导出。
        fxEl('glow') 会返回 null，不删绑定这行会直接抛 TypeError。 */
-    /* 画布底色那套逻辑 2026-12-16 按用户要求**整块删掉**（BG_LIST / applyBg /\n       值格 / 箭头 / 点击）。画布底色由 CSS 的棋盘格默认样式决定，不再可切。 */
+    /* 画布底色那套逻辑 2026-12-16 按用户要求**整块删掉**（BG_LIST / applyBg /
+       值格 / 箭头 / 点击）。画布底色由 CSS 的棋盘格默认样式决定，不再可切。 */
 
     /* 拟合误差滑杆 ↔ 数字框 双向同步（2026-12-15 按用户要求）：
        用户指定的档位是**不等距**的 0.1 / 0.25 / 0.5 / 0.75 / 1 / 1.25 / 1.5 / 1.75 / 2，
@@ -16661,9 +16662,7 @@ window.addEventListener('unhandledrejection', function (event) {
      —— 见 bakeParticles 里 subReplayStart / subReplayDrain。 */
   var subDepth = 0;
   var subReplay = null;      /* null = 不在烘焙；[] = 正在收集事件 */
-  function subCfgOf(s) {
-    return (s && s.modifiers && s.modifiers.sub) ? s.modifiers.sub : null;
-  }
+
   function subTargetIndex(s, targetId) {
     if (!targetId) return -1;
     for (var i = 0; i < systems.length; i++) {
@@ -22596,13 +22595,6 @@ window.addEventListener('unhandledrejection', function (event) {
     }
   }
 
-  /* 时间轴可平移的范围（像素）：
-     canvas 比容器宽的部分才是真正能滚的；**铺满时是 0**（没有内容可以看更远）。
-     保留这个函数只为「跟播放头自动滚动」等地方判断有没有可滚区间。 */
-  function dopeCanPan() {
-    var sc = dom.dopeScroll;
-    return !!(sc && sc.scrollWidth > sc.clientWidth + 1);
-  }
 
   function dopeSeekAt(clientX) {
     var cv = dom.dopeCanvas;
@@ -23094,12 +23086,13 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     inputs += input(maxPath, modePath + '=random', '最大', ariaName + ' 最大');
 
-    /* 标签格的文字可以做成一个按钮（opts.labelToggle）—— 用来放「和这一行同义、
+    /* 标签格右侧可以挂一颗**锁**（opts.labelToggle）—— 用它表达「和这一行同义、
        但只是一个 on / off 的开关」，最典型的例子是「大小」后面那颗「分离 XY」：
        它本来自己占一整行，可它描述的正是「大小」这一行怎么解释，摆成独立一行
-       反而要人自己把两件事连起来。第二十五轮做成文字后面的小方框，第二十九轮
-       用户说「把方格去掉，改成点击大小文字即可分离 XY，再次点击取消分离 XY」，
-       于是文字本身变成按钮；开关是开的时候文字变紫（见 .pt-label-toggle.on）。 */
+       反而要人自己把两件事连起来。
+       历史：第二十五轮做成文字后面的小方框（`.pt-label-check`，已删）、
+       第二十九轮改成「点文字本身切换」、2026-12-17 用户要求改成**文字后面一颗锁**
+       （`.pt-lock`，纯 CSS 画的，金色；开 / 合只靠锁梁形状区分，见下面的样式注释）。 */
     var labelHtml = label;
     /* 显示文字可以很短（用户要求「重力强度」就叫「强度」），但读屏念出来
        得能分清是哪一行 —— 影响器里有三行都叫「强度」。opts.ariaName 就是
@@ -23113,7 +23106,7 @@ window.addEventListener('unhandledrejection', function (event) {
            开锁（🔓 断开）  = 分离出「大小 X」「大小 Y」两行
          文字本身不再当按钮用（避免「点字就能切换」那种误触），
          点锁才切 —— 和工具里其它「点图标切一个开关」的控件一致。
-         锁的样子用文字符号，跟着 `base.scaleXY` 的值在 syncControls 里换（见那里）。 */
+         锁是纯 CSS 画的（.pt-lock / .pt-lock-ico），开 / 合只靠锁梁形状区分；\n         状态由 syncControls 给按钮挂 / 摘 on 类（两态都是金色）。 */
       labelHtml = '<span class="pt-label-text">' + label + '</span>' +
         '<button class="pt-lock" type="button" data-label-toggle="' + ltg.path +
         '" aria-label="' + label + '：分离 / 合并 X Y 轴" aria-pressed="false">' +
@@ -34053,7 +34046,7 @@ window.addEventListener('unhandledrejection', function (event) {
     };
   }
 
-  function exportSpine(checkOnly) {
+  function exportSpine() {
     if (spineBusy) return;
     /* 和录制互斥：见 recordMp4 开头的说明（并发会让导出的时间轴长度出错） */
     if (recBusy) {
@@ -34073,7 +34066,8 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 「有系统未加载贴图，将引用默认 glow…继续导出？」那个 confirm 2026-12-16 按
        用户要求**去掉**（「如图 1 这个以后不再提示」）—— 导出流程本来就对这个情况
        有兜底（贴图没像素时用内建白块 / glow 顶替），每次弹一个框只是打断操作。
-       `checkOnly`（「检查导出」按钮）那一步也不弹。 */
+       （2026-12-17 又按用户要求把「检查导出」按钮整块删掉，checkOnly 这条参数
+        也一并拆了 —— exportSpine 现在只走「导出」一条路。） */
     spineBusy = true;
     var wasPlaying = playing;
     /* 上一次拖动可能还压着一次没落的 seek：先落定再记时间，恢复时才回到用户看到的帧 */
@@ -34092,9 +34086,9 @@ window.addEventListener('unhandledrejection', function (event) {
       if(!bundle.json || !bundle.json.animations || !bundle.json.bones.length || !bundle.frames)throw Error('导出数据为空');
       const names=new Set(bundle.json.bones.map(b=>b.name));
       if(names.size!==bundle.json.bones.length||bundle.json.slots.some(slot=>!names.has(slot.bone)))throw Error('骨骼名称或插槽引用异常');
-      if(checkOnly!==true && bundle.dropped && !confirm('有 '+bundle.dropped+' 个粒子超过限制，将从动画中省略。仍要导出？')){status('已取消导出');return}
-      if(checkOnly!==true) downloadBlob(new Blob([bundle.bytes], { type: 'application/json' }), bundle.name);
-      document.getElementById('fx-report').textContent=(checkOnly===true?'最近检查':'最近导出')+' · '+bundle.version.label+' · '+bundle.json.bones.length+' 骨骼 / '+bundle.json.slots.length+' 插槽 / '+bundle.frames+' 关键帧 / '+(bundle.bytes.length/1024).toFixed(1)+' KiB'+(bundle.dropped?' · 丢弃 '+bundle.dropped:'')+'。'+(bundle.framesSkipped?'（有 '+bundle.framesSkipped+' 个序列帧系统未导出：在「导出设置」里开启『导出序列帧』即可带上）':'')+(bundle.framesExportCount?('（含 '+bundle.framesExportCount+' 个序列帧系统）'):'');
+      if(bundle.dropped && !confirm('有 '+bundle.dropped+' 个粒子超过限制，将从动画中省略。仍要导出？')){status('已取消导出');return}
+      downloadBlob(new Blob([bundle.bytes], { type: 'application/json' }), bundle.name);
+      document.getElementById('fx-report').textContent='最近导出 · '+bundle.version.label+' · '+bundle.json.bones.length+' 骨骼 / '+bundle.json.slots.length+' 插槽 / '+bundle.frames+' 关键帧 / '+(bundle.bytes.length/1024).toFixed(1)+' KiB'+(bundle.dropped?' · 丢弃 '+bundle.dropped:'')+'。'+(bundle.framesSkipped?'（有 '+bundle.framesSkipped+' 个序列帧系统未导出：在「导出设置」里开启『导出序列帧』即可带上）':'')+(bundle.framesExportCount?('（含 '+bundle.framesExportCount+' 个序列帧系统）'):'');
       /* 把导出的动画名字逐个报出来（2026-11-12）：用户反复问「衔接动画到底生成了
          没有」，只说「N 段衔接动画」他还是得去 Spine 里数。这里直接列名字，
          和导出设置里那份「将导出的动画」对得上，一眼就能确认。 */
@@ -34103,7 +34097,7 @@ window.addEventListener('unhandledrejection', function (event) {
         : '';
       var curveNote = bundle.curves ? ' · ' + bundle.curves + ' 段曲线' : '';
       var sysNote = bundle.systems > 1 ? ' · ' + bundle.systems + ' 个系统' : '';
-      status((checkOnly===true?'检查完成 ':'已导出 ') + bundle.bones + ' 个粒子骨骼' + sysNote + ' · ' + bundle.version.label +
+      status('已导出 ' + bundle.bones + ' 个粒子骨骼' + sysNote + ' · ' + bundle.version.label +
         ' · ' + bundle.frames + ' 关键帧' + curveNote + animNote + ' · '+(bundle.bytes.length/1024).toFixed(1)+' KiB' +
         (bundle.dropped ? '（超上限丢弃 ' + bundle.dropped + ' 个）' : ''));
     }).catch(function (err) {
@@ -35085,7 +35079,9 @@ window.addEventListener('unhandledrejection', function (event) {
       event.preventDefault();
       seek(0);
       setPlaying(true);
-      status('从头重播（Q）', 1200);
+      /* 这里**不弹 status**（2026-12-17 按用户要求：「右上角不再显示这个文字」——
+         按 Q 时右上角会闪一句「从头重播（Q）」，他不要这个提示）。
+         重播动作本身照常执行，时间轴那颗「重播」按钮仍保留它自己的提示。 */
     });
     /* 工程存取（2026-11-13）。导入是破坏性的：先确认，再让用户选文件。
        confirm 放在按钮这一层而不是 applyProject 里 —— 取消选文件也算「没打算
