@@ -3552,7 +3552,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v3.4</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v3.5</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3680,7 +3680,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v3.4</span>
+          <span class="version">v3.5</span>
         </div>
       </div>
     </aside>
@@ -16083,12 +16083,18 @@ window.addEventListener('unhandledrejection', function (event) {
       y += Math.sin(aa) * cr;
       ang = aa * 180 / Math.PI;
     } else {
-      /* 点：发射方向只有「随机」（2026-11-03 第二十一轮），循环时按次序转方向。
-         2026-11-03 第二十三轮起这一行在界面上整行置灰（用户要的是「点不可
-         选」，第二十二轮记成了圆 / 锥形）。值本来就只有一个，置灰只是把
-         「点没有别的方向可挑」写出来。越界的 angleMode 由
-         enforceEmissionRules 收回来，所以非循环这一支直接抽随机角度。 */
-      ang = cyc ? cycleAngle(seq) : rng() * 360;
+      /* 点：发射方向 **随机 / 固定**（2026-12-17 按用户要求
+         「发射器类型点支持切换发射方向（随机和固定）」）。
+         原来这一支只有「随机」（2026-11-03 第二十一轮定的），所以界面上那一行
+         只有一个选项、点不动（还特意加了置灰）。现在两档都有了：
+           · 随机 = 每颗粒子朝任意方向（`rng() * 360`）
+           · 固定 = 用「固定角度」那一行的 `emitter.emitAngle`
+         循环（`cyc`）时仍按次序转方向 —— 循环是「方向按序号推进」，优先级最高，
+         和随机/固定不冲突（用户切了循环就按循环走，关掉就回到这两档）。
+         ⚠️ 固定档**不多抽随机数**，所以打开固定时随机序列不受影响。 */
+      if (cyc) ang = cycleAngle(seq);
+      else if (String(e.angleMode || '') === 'fixed') ang = Number(e.emitAngle) || 0;
+      else ang = rng() * 360;
     }
     return { x: x, y: y, ang: ang };
   }
@@ -16365,6 +16371,24 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     return -1;
   }
+  /* 本系统**是否正被别的系统当作子发射目标**（2026-12-17）。
+     只要有一条开着的规则指向它，就返回 true —— 这时它不自行发射（见 stepSim 开头）。
+     本来就没人指向它时直接返回 false，零副作用（老工程 / 默认场景逐字节不变）。 */
+  function subTargetedByAny(target) {
+    if (!target) return false;
+    for (var i = 0; i < systems.length; i++) {
+      var s = systems[i];
+      if (!s || s === target) continue;
+      var md = s.modifiers;
+      if (!md || !md.subOn || !Array.isArray(md.subs)) continue;
+      for (var j = 0; j < md.subs.length; j++) {
+        var cfg = md.subs[j];
+        if (cfg && String(cfg.targetId || '') === target.id) return true;
+      }
+    }
+    return false;
+  }
+
   /* 这一条规则要继承哪些属性（**多选**，照参考站2）：
      `inherit` 是数组。老工程 / 旧写法可能是字符串 'none' / 'all' —— 一并兼容。 */
   function subInheritParts(cfg) {
@@ -16737,6 +16761,16 @@ window.addEventListener('unhandledrejection', function (event) {
     var prev = sim.t;
     var now = prev + dt;
     sim.t = now;
+    /* 「这个系统是别的系统的**子发射目标**」（2026-12-17 修用户报的「选了系统3 死亡时
+       播放系统2，但没有生效，现在好像是同时播放的」）。
+       根因：被选成目标的那个系统**自己还在按自己的发射参数正常发射** ——
+       于是用户看到的是「A 和 B 一起在播」，而且分不清哪些粒子是被触发出来的。
+       sub-emitter 的语义应该是「B 只在被触发时才出现」，所以：
+         · 只要**有任何一个系统**把本系统选成子发射目标（且那条规则开着），
+           本系统就**不自行发射**，粒子全部来自触发；
+         · 想让它同时自行发射，就别把它当目标，或者把对应规则关掉。
+       判定放在 stepSim 开头算一次（每帧一次，成本可忽略）。 */
+    var asSubTarget = subTargetedByAny(s);
 
     if (s.emission.mode === 'burst') {
       var bt = Number(s.emission.time) || 0;
@@ -16746,7 +16780,7 @@ window.addEventListener('unhandledrejection', function (event) {
            每个时刻的速率 = (count / 持续时间) × 曲线倍率。
            曲线形状决定「集中在前半段 / 中间 / 后半段」。
            窗口长度取 0 时退化成原来的一次性爆发（下面 while 会把它们一次放完）。 */
-        if (!sim.mute && !sim.burstDone) {
+        if (!sim.mute && !asSubTarget && !sim.burstDone) {
           var bd = Math.max(0, Number(s.emission.duration) || 0);
           var cnt = Math.max(0, Number(s.emission.count) || 0);
           if (now >= bt && now <= bt + bd) {
@@ -16761,11 +16795,11 @@ window.addEventListener('unhandledrejection', function (event) {
           }
           if (now > bt + bd) sim.burstDone = true;
         }
-      } else if (!sim.mute && !sim.burstDone && now >= bt) {
+      } else if (!sim.mute && !asSubTarget && !sim.burstDone && now >= bt) {
         spawnBurst();
         sim.burstDone = true;
       }
-    } else if (!sim.mute) {
+    } else if (!sim.mute && !asSubTarget) {
       var st = Number(s.emission.streamStart) || 0;
       var dur = Math.max(0, Number(s.emission.duration) || 0);
       if (now >= st && now <= st + dur) {
@@ -25406,8 +25440,13 @@ window.addEventListener('unhandledrejection', function (event) {
          现在的方向是什么，只是点不动。
          点、锥形这两行不再需要「爆发 / 非循环」那两条条件（反正不能用）；
          圆、矩形仍然照旧，保留着「爆发 / 非循环」的可用条件。 */
-      fCycle('发射方向', 'emitter.angleMode', [['random', '随机']],
-        'emitter.type=point', true, 'emitter.type!=point') +
+      /* 「点」的发射方向：**随机 / 固定**（2026-12-17 按用户要求）。
+         以前只有「随机」一个选项、而且整行被 `data-off-when` 置灰
+         （那时确实是「点没有别的方向可挑」）。现在两档都能选：
+         选「固定」时，下面那行「固定角度」自动可用（它的 when 就是
+         `emitter.angleMode=fixed`），模拟侧也真的读 `emitter.emitAngle`。 */
+      fCycle('发射方向', 'emitter.angleMode', [['random', '随机'], ['fixed', '固定']],
+        'emitter.type=point', true) +
       fCycle('发射方向', 'emitter.angleMode', [['radial', '径向'], ['fixed', '固定']],
         'emitter.type=circle', true, 'emission.mode=burst,emitter.angleOrder!=cycle') +
       fCycle('发射方向', 'emitter.angleMode', [['radial', '径向'], ['fixed', '固定']],
@@ -25716,7 +25755,7 @@ window.addEventListener('unhandledrejection', function (event) {
        · 目标系统下拉：列出除自己以外的粒子系统（动态）；没有别的系统时给一句提示，
          但仍然保留「＋ 新增子发射器」——用户先加系统再回来选。
        · 「继承」是多选（照参考站2：无 / 所有属性 / 颜色 / 大小 / 旋转 / 生命周期），
-         值格显示摘要，点它展开一个勾选面板（见 bindSubInherit / data-sub-inherit）。
+         值格显示摘要，**点行尾那颗 ▾ 才展开**（见 data-sub-inherit-open）。
        · 老工程里的单条 `modifiers.sub` 已由 applyProject 迁进 `subs[0]`。 */
     var subList = (sys().modifiers && Array.isArray(sys().modifiers.subs)) ? sys().modifiers.subs : [];
     var subBlock = '';
@@ -25733,8 +25772,11 @@ window.addEventListener('unhandledrejection', function (event) {
             '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="' + pth + '.timing"' +
               ' aria-label="触发时机：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
           '</div>' +
-          '<div class="pt-field pt-half-field">' +
-            '<span class="pt-label">目标</span>' +
+          /* 目标系统：**整行宽**（2026-12-17 按用户要求「改成如图 1 这样的长的」）——
+             用 `pt-field full`（和「初始角度」那种整行输入框同一套列宽），
+             而不用 `pt-half-field`（那套只有半行宽）。 */
+          '<div class="pt-field full">' +
+            '<span class="pt-label">目标系统</span>' +
             (subOther.length
               ? '<span class="pt-cycle-val" data-cycle-val="' + pth + '.targetId"' +
                   ' data-cycle-opts="' + subOptsAttr(subOther) + '">' + subTargetLabel(subList[sb], subOther) + '</span>' +
@@ -25746,13 +25788,14 @@ window.addEventListener('unhandledrejection', function (event) {
           '</div>' +
           fNum('发射概率', pth + '.probability',
             { step: 0.05, min: 0, max: 1, when: cond, ariaName: '子发射器触发概率' }) +
-          /* 继承：多选。值格是一个只读摘要，点它展开勾选面板。
-             ⚠️ 用专用属性（data-sub-inherit）而不是 data-cycle-val：它不是「切下一个」，
-                是弹一个多选面板（见 bindSubInherit）。 */
-          '<div class="pt-field pt-half-field">' +
+          /* 继承：多选。**只有点行尾那颗 ▾ 才展开**（2026-12-17 按用户要求
+             「继承框的展开改成点击框后的切换按钮再展开」）—— 值格本身点了不展开，
+             和工具里其它「值 + ▾」行的手感一致。 */
+          '<div class="pt-field full">' +
             '<span class="pt-label">继承</span>' +
-            '<span class="pt-cycle-val" data-sub-inherit="' + sb + '">' + subInheritLabel(subList[sb]) + '</span>' +
-            '<span class="pt-mode-arrow" aria-hidden="true"></span>' +
+            '<span class="pt-cycle-val" data-sub-inherit-label="' + sb + '">' + subInheritLabel(subList[sb]) + '</span>' +
+            '<button class="pt-cycle-arrow" type="button" data-sub-inherit-open="' + sb + '"' +
+              ' aria-label="继承：展开多选"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
           '</div>' +
           fNum('碰撞上限', pth + '.collisionLimit',
             { step: 1, min: 1, max: 99, when: cond + ';' + pth + '.timing=collision',
@@ -26385,14 +26428,13 @@ window.addEventListener('unhandledrejection', function (event) {
     );
   }
 
-  /* 每种发射器类型允许的「发射方向」（2026-11-03 第二十一轮按用户要求收窄）：
-     点只有随机，圆 / 矩形有径向 + 固定，锥形只有径向。
-     列表第一项就是这一类「越界时退回去」的默认值。「四散」整条删掉了。
-     第二十二轮曾把圆的「固定」删掉（当时以为圆要置灰），第二十三轮用户
-     更正后原样还回来 —— 界面上不可选的只有**点**和**锥形**，而这两类的
-     列表本来就各只有一项，所以这张表跟第二十一轮完全一样。 */
+  /* 每种发射器类型允许的「发射方向」（2026-11-03 第二十一轮按用户要求收窄，
+     2026-12-17 给「点」加回「固定」）：
+       **点：随机 + 固定**（用户要求「发射器类型点支持切换发射方向（随机和固定）」）
+       圆 / 矩形 / 边缘：径向 + 固定；锥形：径向。
+     列表第一项就是这一类「越界时退回去」的默认值。 */
   var ANGLE_MODES = {
-    point: ['random'],
+    point: ['random', 'fixed'],
     circle: ['radial', 'fixed'],
     rect: ['radial', 'fixed'],
     /* 边缘（2026-12-15 按用户要求加）：和圆 / 矩形同一套 —— 径向 = 从图片中心
@@ -28259,7 +28301,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   /* 子发射器的「＋ 新增 / ✕ 删除 / 继承多选」交互（2026-12-16）
-     放在右栏的点击委托里（见 `data-sub-add` / `data-sub-del` / `data-sub-inherit`）。 */
+     放在右栏的点击委托里（见 `data-sub-add` / `data-sub-del` / `data-sub-inherit-open`）。 */
   function onSubClick(event) {
     var t = event.target;
     if (!t || !t.closest) return false;
@@ -28296,9 +28338,10 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       return true;
     }
-    var inh = t.closest('[data-sub-inherit]');
+    /* 继承的展开入口（2026-12-17）：只有行尾那颗 ▾ 才展开，值格点了不展开 */
+    var inh = t.closest('[data-sub-inherit-open]');
     if (inh) {
-      toggleSubInheritPanel(inh, parseInt(inh.getAttribute('data-sub-inherit'), 10));
+      toggleSubInheritPanel(inh, parseInt(inh.getAttribute('data-sub-inherit-open'), 10));
       return true;
     }
     var pick = t.closest('[data-sub-inh-pick]');
@@ -28327,8 +28370,8 @@ window.addEventListener('unhandledrejection', function (event) {
     buildPanels(); syncControls();
     if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
     /* 面板重建会把浮层也灭掉 —— 重开一个，保持「一直展开」的手感 */
-    var again = document.querySelector('[data-sub-inherit="' + pi + '"]');
-    renderSubInheritPanel(pi, again);
+    var again = document.querySelector('[data-sub-inherit-open="' + pi + '"]');
+    renderSubInheritPanel(pi, again || document.querySelector('[data-sub-inherit-label="' + pi + '"]'));
   }
   /* 继承多选浮层：挂在 body 上（position:fixed，按值格的位置算），
      点外面 / 再点一次值格 就关掉。 */
@@ -28381,7 +28424,7 @@ window.addEventListener('unhandledrejection', function (event) {
     if (subInhOpen < 0) return;
     var pop = document.getElementById('pt-sub-inh-pop');
     if (pop && (pop === ev.target || pop.contains(ev.target))) return;
-    if (ev.target && ev.target.closest && ev.target.closest('[data-sub-inherit]')) return;
+    if (ev.target && ev.target.closest && ev.target.closest('[data-sub-inherit-open]')) return;
     closeSubInheritPanel();
   }, true);
 
@@ -35781,7 +35824,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   window.__particleEditor = {
-    version: '3.4',
+    version: '3.5',
     enter: enter,
     leave: leave,
     getState: function () {
