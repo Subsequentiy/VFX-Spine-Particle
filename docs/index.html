@@ -16468,16 +16468,33 @@ window.addEventListener('unhandledrejection', function (event) {
           ov.colorMode = String(cfg.colorMode || 'add');
         }
       }
-      /* 导出重放：记下「这一刻、往这个目标、这个位置速度大小」 */
+      /* 导出重放：记下「这一刻、往这个目标、这个位置速度大小」（还有这一次要生几颗） */
+      var emitCount = subEmitCount(systems[ti]);
       if (subReplay) subReplay.push({ t: sim.t, targetId: cfg.targetId, x: ov.x, y: ov.y,
         vx: ov.vx, vy: ov.vy, scale: ov.scale, rot: ov.rot, life: ov.life,
-        color: ov.color, colorMode: ov.colorMode, srcName: s.name });
-      /* 真的在目标系统里生一颗：临时把「当前系统」切过去，生完再切回来 */
+        color: ov.color, colorMode: ov.colorMode, count: emitCount, srcName: s.name });
+      /* 触发：和**参考站2 一致**—— 每颗源粒子的事件让目标系统**执行一次完整发射**
+         （按目标自己的爆发数量 `target.emission.count` 颗），不是只生一颗。
+         ⚠️ 证据（参考站2 导出的 Spine JSON）：源 3 颗 × 目标 burstCount 5 → 目标骨骼 15 根
+            = 3 × 5；我把源改成 1 颗 → 3 根（每次仍按目标的 burstCount）。 */
       var back = simIndex;
       focusSim(ti);
       subDepth++;
-      try { spawnOne(ov); } finally { subDepth--; focusSim(back); }
+      try {
+        for (var k2 = 0; k2 < emitCount; k2++) spawnOne(ov);
+      } finally { subDepth--; focusSim(back); }
     }
+  }
+
+  /* 一次触发要往目标系统里生几颗（2026-12-17）：**目标自己的发射数量**。
+     目标 burst/stream 的 count 是 0（比如用户只想要触发、不想要自己发）时，
+     退回「1 颗」—— 否则触发了却一颗都看不见。
+     ⚠️ 参数必须是**目标系统**（不是 sys()：调用点还没切过去，sys() 还是源系统）。 */
+  function subEmitCount(target) {
+    var b = target && target.emission;
+    var n = b ? (Number(b.count) || 0) : 0;
+    if (n < 1) n = 1;
+    return Math.round(n);
   }
 
   /* 导出重放：把事件队列里属于 `targetId`、时刻 ≤ nowT 的事件补成真粒子。
@@ -16490,10 +16507,20 @@ window.addEventListener('unhandledrejection', function (event) {
     for (var i = 0; i < subReplay.length; i++) {
       var ev = subReplay[i];
       if (ev.targetId !== targetId || ev.t > nowT + 1e-9) { keep.push(ev); continue; }
+      /* 和预览同一条语义（2026-12-17）：一次事件生**目标系统的发射数量**颗。
+         事件里带了当时的 count（`ev.count`）；没有就退回 1 颗。
+         ⚠️ 这里必须用记下来的 count，不能现读 sys() —— 烘焙中途用户改参数的话
+            两边会不一致，而导出要能复现预览。 */
+      var cnt = Math.max(1, Math.round(Number(ev.count) || 1));
       subDepth++;
-      try { spawnOne({ x: ev.x, y: ev.y, vx: ev.vx, vy: ev.vy, scale: ev.scale }); }
+      try {
+        for (var k2 = 0; k2 < cnt; k2++) {
+          spawnOne({ x: ev.x, y: ev.y, vx: ev.vx, vy: ev.vy, scale: ev.scale,
+            rot: ev.rot, life: ev.life, color: ev.color, colorMode: ev.colorMode });
+        }
+      }
       finally { subDepth--; }
-      spawned++;
+      spawned += cnt;
     }
     subReplay = keep;
     return spawned;
