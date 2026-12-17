@@ -16438,6 +16438,44 @@ window.addEventListener('unhandledrejection', function (event) {
     return -1;
   }
 
+  /* 本系统**是否正被别的系统当作子发射目标**（2026-12-17，照参考站2）。
+     只要有一条开着的规则指向它，就返回 true —— 这时它不自行发射（见 stepSim 开头），
+     粒子全部来自触发。没人指向它时直接返回 false，零副作用（默认场景逐字节不变）。 */
+  function subTargetedByAny(target) {
+    if (!target) return false;
+    for (var i = 0; i < systems.length; i++) {
+      var s = systems[i];
+      if (!s || s === target) continue;
+      var md = s.modifiers;
+      if (!md || !md.subOn || !Array.isArray(md.subs)) continue;
+      for (var j = 0; j < md.subs.length; j++) {
+        var cfg = md.subs[j];
+        if (cfg && String(cfg.targetId || '') === target.id) return true;
+      }
+    }
+    return false;
+  }
+  /* 谁把我当目标（给界面提示用，返回源系统名字数组）。 */
+  function subTargetedByNames(target) {
+    var names = [];
+    if (!target) return names;
+    for (var i = 0; i < systems.length; i++) {
+      var s = systems[i];
+      if (!s || s === target) continue;
+      var md = s.modifiers;
+      if (!md || !md.subOn || !Array.isArray(md.subs)) continue;
+      for (var j = 0; j < md.subs.length; j++) {
+        var cfg = md.subs[j];
+        if (cfg && String(cfg.targetId || '') === target.id) {
+          var nm = String(s.name || ('系统 ' + (i + 1)));
+          if (names.indexOf(nm) < 0) names.push(nm);
+          break;
+        }
+      }
+    }
+    return names;
+  }
+
   /* 这一条规则要继承哪些属性（**多选**，照参考站2）：
      `inherit` 是数组。老工程 / 旧写法可能是字符串 'none' / 'all' —— 一并兼容。 */
   function subInheritParts(cfg) {
@@ -16837,10 +16875,24 @@ window.addEventListener('unhandledrejection', function (event) {
     var prev = sim.t;
     var now = prev + dt;
     sim.t = now;
-    /* 2026-12-17 按用户要求**撤销**了「被当作目标的系统不再自行发射」那条压制。
-       用户原话：「当作目标的系统不会停止自行发射」—— 子发射器是**额外**生成，
-       目标系统照常按自己的发射参数走。想让它「只靠触发出现」，自己把它的
-       发射数量设成 0 即可（那是用户的参数，不该由代码替他决定）。 */
+    /* 「这个系统正被别的系统当作**子发射目标**」→ 它**不自行发射**（2026-12-17 恢复，
+       这是**参考站2 的做法**，实测证据见下面）。
+       ——
+       参考站2 实测（读它的 Pinia 模型 + 数它导出的 Spine 骨骼）：
+         · 源 1 颗（生命 0.5）死亡 → 触发目标；目标 burstCount = 5、生命 2 秒
+         · 导出结果：目标**只有 5 根**粒子骨骼（不是「自家 5 + 触发 5 = 10」），
+           附件轨道是 `0 → null`（不存在）、`0.5333` 出现（= 源死亡那一刻）、`2.5` 消失
+       ⇒ 目标系统自己那批**根本没发**，它的 `burstCount` 只用来决定
+          「每次触发爆几颗」。所以参考站2 的 events 里**没有**「触发数量」这个字段
+          （只有 id / event / targetSystemId / probability / collisionLimit /
+            inherit / colorInheritMode）—— 压制之后本就不需要它。
+       ⇒ 好处：`burstCount` 一个参数同时搞定「自己不播」+「触发爆 N 颗」，
+          不会出现「设 0 让自己不播、结果触发只剩 1 颗」的两难。
+       ⚠️ 用户上一轮报的「粒子系统 1 不见了」就是因为当时他的规则方向设反了
+          （2 → 1），于是**系统 1 成了目标**、被这条压制关掉了自己的发射。
+          为避免再困惑，下面 buildPanels 里对「当前系统正被当作目标」加了一句金色提示。
+       判定放在 stepSim 开头算一次（每帧一次，成本可忽略）。 */
+    var asSubTarget = subTargetedByAny(s);
 
     if (s.emission.mode === 'burst') {
       var bt = Number(s.emission.time) || 0;
@@ -16850,7 +16902,7 @@ window.addEventListener('unhandledrejection', function (event) {
            每个时刻的速率 = (count / 持续时间) × 曲线倍率。
            曲线形状决定「集中在前半段 / 中间 / 后半段」。
            窗口长度取 0 时退化成原来的一次性爆发（下面 while 会把它们一次放完）。 */
-        if (!sim.mute && !sim.burstDone) {
+        if (!sim.mute && !asSubTarget && !sim.burstDone) {
           var bd = Math.max(0, Number(s.emission.duration) || 0);
           var cnt = Math.max(0, Number(s.emission.count) || 0);
           if (now >= bt && now <= bt + bd) {
@@ -16865,11 +16917,11 @@ window.addEventListener('unhandledrejection', function (event) {
           }
           if (now > bt + bd) sim.burstDone = true;
         }
-      } else if (!sim.mute && !sim.burstDone && now >= bt) {
+      } else if (!sim.mute && !asSubTarget && !sim.burstDone && now >= bt) {
         spawnBurst();
         sim.burstDone = true;
       }
-    } else if (!sim.mute) {
+    } else if (!sim.mute && !asSubTarget) {
       var st = Number(s.emission.streamStart) || 0;
       var dur = Math.max(0, Number(s.emission.duration) || 0);
       if (now >= st && now <= st + dur) {
@@ -25417,7 +25469,19 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function buildPanels() {
+    /* 「本系统正被别的系统当作子发射目标」时，在此处显示一句金色提示（2026-12-17）。
+       被当作目标的系统**不会自行发射**（照参考站2，见 stepSim 开头的 asSubTarget），
+       粒子全部来自触发 —— 用户如果不知道这条规则，会以为「这个系统怎么不出粒子了」
+       （他上一轮报的「粒子系统 1 不见了」就是这么来的：当时规则方向设反了，
+       被当成目标的其实是系统 1）。这里直接把「谁在触发我」写出来。 */
+    var asTargetNames = subTargetedByNames(sys());
+    var asTargetHint = asTargetNames.length
+      ? '<div class="pt-field full pt-sub-target-hint">' +
+          '<span class="pt-gold-hint">本系统正被「' + escapeHtml(asTargetNames.join('、')) +
+          '」当作子发射目标，因此不再自行发射，粒子只在被触发时出现</span></div>'
+      : '';
     var emission =
+      asTargetHint +
       /* 时间轴时长不设输入框：它永远是算出来的（最后一个粒子消失的时刻；
          首尾循环时是周期），改它就等于改「持续时间」和「生命」，暴露出来只会
          让人以为是两个互相打架的开关。模型里仍保留 timeline.duration 作为镜像值，
