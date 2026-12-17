@@ -15490,7 +15490,9 @@ window.addEventListener('unhandledrejection', function (event) {
        会被截断；长的那个播完后短的那个只是没粒子而已。 */
     var d = 0.1;
     for (var i = 0; i < systems.length; i++) {
-      var di = naturalDuration(systems[i]);
+      /* 用 subChainEnd：子发射器把触发出来的那一串也盖进时间轴
+         （2026-12-17，见 subChainEnd 那段说明）。没有子发射器时它 == naturalDuration。 */
+      var di = subChainEnd(systems[i], 0);
       if (di > d) d = di;
     }
     return d;
@@ -15604,6 +15606,45 @@ window.addEventListener('unhandledrejection', function (event) {
     return Math.max(TIMELINE_MIN, Math.min(timelineCap(), Math.ceil((end + maxLife(s)) * 10 - 1e-9) / 10));
   }
 
+  /* 子发射器把时间轴**往后撑**（2026-12-17 按用户要求修「并没有在 1 死亡的时候播放 2」）。
+     ——
+     根因：时间轴原来只算「本系统发射结束 + 本系统最长生命」。用户的工程里源系统
+     生命 1 秒、时间轴正好也是 1 秒，于是**源粒子的死亡落在时间轴最后一刻**：
+     死亡事件发生在 `age >= life` 的那一步，而浮点累加让 age 差一丝到不了 1
+     （0.9999999…），真正越界的是**下一步**，可那一步已经在时间轴外面了 ——
+     触发永远不发，目标系统始终是 0 颗。
+     （对照实验确认：把源系统生命改成 0.3，死亡落在时间轴中间，触发立刻正常。）
+
+     修法：算「这条子发射链什么时候彻底播完」——
+       本系统的自然时长，以及「触发时刻 + 目标系统的自然时长」取最大。
+       · timing = death  → 触发时刻就是本系统最后一颗粒子的死亡时刻 ≈ 本系统时长
+       · timing = birth  → 触发时刻 ≈ 0（最早出生）
+       · timing = collision → 说不准，保守取本系统时长（碰撞最晚也就到那时）
+       `depth` 防环（A→B、B→A 这种互相触发）。
+     默认场景没有子发射器时**一个分支都不走**，返回值与 naturalDuration 完全相同
+     （导出指纹不受影响）。 */
+  function subChainEnd(s, depth) {
+    var end = naturalDuration(s);
+    if (!s || depth > 4) return end;
+    var md = s.modifiers;
+    if (!md || !md.subOn || !Array.isArray(md.subs) || !md.subs.length) return end;
+    if (isFrames(s)) return end;
+    for (var i = 0; i < md.subs.length; i++) {
+      var cfg = md.subs[i];
+      if (!cfg || !cfg.targetId) continue;
+      var tgt = null;
+      for (var j = 0; j < systems.length; j++) {
+        if (systems[j] && systems[j].id === cfg.targetId && systems[j] !== s) { tgt = systems[j]; break; }
+      }
+      if (!tgt || isFrames(tgt)) continue;
+      var timing = String(cfg.timing || '');
+      var trigAt = (timing === 'birth') ? 0 : end;
+      var chain = trigAt + subChainEnd(tgt, depth + 1);
+      if (chain > end) end = chain;
+    }
+    return end;
+  }
+
   /* 时间轴时长是算出来的，不是填出来的：duration() 直接用 naturalDuration()，
      timeline.duration 只是跟着同步的一个镜像值（导出 / getState 用），
      界面上是只读的。
@@ -15611,7 +15652,7 @@ window.addEventListener('unhandledrejection', function (event) {
      但每个系统自己「该活多久」是各自算的，导出时按它算时长。 */
   function syncTimelineDuration() {
     for (var i = 0; i < systems.length; i++) {
-      systems[i].timeline.duration = naturalDuration(systems[i]);
+      systems[i].timeline.duration = subChainEnd(systems[i], 0);
     }
   }
 
