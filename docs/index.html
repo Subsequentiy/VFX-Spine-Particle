@@ -2421,19 +2421,31 @@ body.particle-active .sidebar { display: none !important; }
    多余，改成直接点文字 —— 点一下分离、再点一下合并。所以文字变成一个
    看起来还是文字、鼠标移上去才现形的按钮：变紫 + 点线，宽度还是文字本身
    的宽度，82px 的标签格里「大小」两个字照旧放得下。 */
-.pt-label-toggle {
-  display: inline; padding: 0; margin: 0; border: 0; background: none;
-  font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer;
-  border-bottom: 1px dotted transparent;
+/* 「大小」标签后面那颗**锁**（2026-12-17 按用户要求，用户图 1 的样子）：
+   锁住 = 大小 X/Y 合并（`.pt-lock.on` 不挂，画成闭合锁）
+   开锁 = 分离出「大小 X」「大小 Y」两行（挂 `.pt-lock.on`，画成开口锁 + 金色）
+   图标用 `::before` 画（纯 CSS，不依赖字体），禁止选中文字。 */
+.pt-label-text { white-space: nowrap; }
+.pt-lock {
+  flex: none; width: 15px; height: 15px; margin-left: 3px; padding: 0;
+  display: inline-grid; place-items: center; vertical-align: -2px;
+  border: 0; border-radius: 4px; background: transparent; cursor: pointer;
+  color: var(--muted);
 }
-.pt-label-toggle:hover { color:color-mix(in srgb, #c4b5fd calc(var(--ui-accent-inv) * 100%), #000); border-bottom-color:color-mix(in srgb, rgba(167, 139, 250, 0.7) calc(var(--ui-accent-inv) * 100%), rgba(0, 0, 0, 0.7)); }
-.pt-label-toggle:focus-visible { outline:1px solid color-mix(in srgb, rgba(167, 139, 250, 0.8) calc(var(--ui-accent-inv) * 100%), rgba(0, 0, 0, 0.8)); outline-offset: 2px; }
-/* 开关是开的时候（现在只有「大小 X / 大小 Y」两行会看到 —— 分离着的时候
-   它们才出现）文字常亮：点它就是把 XY 合并回去。 */
-.pt-label-toggle.on { color:color-mix(in srgb, #c4b5fd calc(var(--ui-accent-inv) * 100%), #000); border-bottom-color:color-mix(in srgb, rgba(167, 139, 250, 0.55) calc(var(--ui-accent-inv) * 100%), rgba(0, 0, 0, 0.55)); }
-.pt-off .pt-label-toggle { cursor: not-allowed; }
-.pt-off .pt-label-toggle:hover { color: inherit; border-bottom-color: transparent; }
-
+.pt-lock:hover { background: rgba(255, 255, 255, .08); color: var(--text); }
+.pt-lock:focus-visible { outline: 1px solid color-mix(in srgb, rgba(167, 139, 250, 0.8) calc(var(--ui-accent-inv) * 100%), transparent); }
+/* 锁体：一个圆角方块 + 上面一段弧形锁梁 */
+.pt-lock-ico { position: relative; width: 9px; height: 7px; border: 1.4px solid currentColor; border-radius: 2px; margin-top: 4px; }
+.pt-lock-ico::before {
+  content: ''; position: absolute; left: 50%; bottom: 100%;
+  width: 6px; height: 5px; margin-left: -3px; margin-bottom: 0.5px;
+  border: 1.4px solid currentColor; border-bottom: 0; border-radius: 3px 3px 0 0;
+}
+/* 开锁：锁梁向右上挪开（左腿断开） */
+.pt-lock.on { color: #f0b862; }
+.pt-lock.on .pt-lock-ico::before { transform: translateX(3px) rotate(28deg); transform-origin: left bottom; }
+.pt-off .pt-lock { cursor: not-allowed; }
+.pt-off .pt-lock:hover { background: transparent; color: var(--muted); }
 /* 「位置复位」：2026-11-03 第二十五轮从「对象属性」搬进标题栏；第三十轮用户要求
    「把位置复位的文字删除只保留前面的符号，然后把他放到图1中红框位置」—— 红框就是
    「对象属性」XY 行右端那 18px 的小按钮位。于是它又搬回 buildProps 的 XY 行里，
@@ -22867,8 +22879,17 @@ window.addEventListener('unhandledrejection', function (event) {
        （变量已在函数开头声明，这里不能再 var 一次。） */
     if (opts.labelToggle) {
       var ltg = opts.labelToggle;
-      labelHtml = '<button class="pt-label-toggle" type="button" data-label-toggle="' + ltg.path +
-        '" aria-label="' + label + '">' + label + '</button>';
+      /* 2026-12-17 按用户要求：把「点文字本身」改成**文字后面挂一颗锁图标**
+         （用户图 1 的样子）。锁 = `base.scaleXY` 那个开关：
+           锁住（闭合、金色）= 大小 X/Y 合并成一行（现在的「大小」）
+           开锁（🔓 断开）  = 分离出「大小 X」「大小 Y」两行
+         文字本身不再当按钮用（避免「点字就能切换」那种误触），
+         点锁才切 —— 和工具里其它「点图标切一个开关」的控件一致。
+         锁的样子用文字符号，跟着 `base.scaleXY` 的值在 syncControls 里换（见那里）。 */
+      labelHtml = '<span class="pt-label-text">' + label + '</span>' +
+        '<button class="pt-lock" type="button" data-label-toggle="' + ltg.path +
+        '" aria-label="' + label + '：分离 / 合并 X Y 轴" aria-pressed="false">' +
+        '<span class="pt-lock-ico" aria-hidden="true"></span></button>';
     }
 
     return '<div class="pt-field pt-mode-field"' + (opts.when ? ' data-when="' + opts.when + '"' : '') +
@@ -26006,9 +26027,13 @@ window.addEventListener('unhandledrejection', function (event) {
          这一行怎么解释，挨在一起才对。勾上之后下面立刻换成「大小 X / 大小 Y」
          两行，各自还是「值 + ▾ 切固定随机」的老样子；没勾的时候只有「大小」
          一行，取值路径和以前完全一样（base.scale*），老效果不用改任何参数。 */
-      fModeRow('大小', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY!=true', labelToggle: { path: 'base.scaleXY', title: '点一下分离 X / Y 轴（宽高各用一条曲线），再点一下合并' } }) +
-      fModeRow('大小 X', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY=true', labelToggle: { path: 'base.scaleXY', title: '点一下合并回一个「大小」（取消分离 X / Y）' } }) +
-      fModeRow('大小 Y', 'base.scaleYMode', 'base.scaleYMin', 'base.scaleYMax', { step: 0.1, min: 0.01, fixedPath: 'base.scaleY', when: 'base.scaleXY=true', labelToggle: { path: 'base.scaleXY', title: '点一下合并回一个「大小」（取消分离 X / Y）' } }) +
+      fModeRow('大小', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY!=true', labelToggle: { path: 'base.scaleXY' } }) +
+      /* 分离之后照用户图 2 / 图 3 的样式（2026-12-17）：
+         第一行标签「大小 X」带锁（点它合回去），第二行标签就一个「y」
+         （和数学里的 x / y 轴一致，不再重复写「大小」）。
+         第二行**不再挂锁** —— 两行都挂会显得重复，而合回去的机会留一个就够。 */
+      fModeRow('大小 X', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY=true', labelToggle: { path: 'base.scaleXY' } }) +
+      fModeRow('y', 'base.scaleYMode', 'base.scaleYMin', 'base.scaleYMax', { step: 0.1, min: 0.01, fixedPath: 'base.scaleY', when: 'base.scaleXY=true' }) +
       /* 初始角度在「面向运动」开着时整行变灰、控件连同那颗「固定 / 随机」
          切换按钮一起按不动：基准角度已经由速度方向接管，再让人能拨这个值，
          改完看不到变化，只会以为是坏了。
