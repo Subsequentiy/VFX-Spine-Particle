@@ -2527,10 +2527,16 @@ body.particle-active .sidebar { display: none !important; }
    表头文字仍在 82px 那一格，所以整行是：表头 / 轴名 / 数值框 / ▾。
    ⚠️ 四列的总宽算式必须和「重力强度」那种三列行对齐 —— 多出来的 18px 从数值框里让，
       所以数值框比普通 mode-field 行窄 18px（这是必然的，轴名得有地方放）。 */
-.pt-field.pt-mode-field.pt-axis-field { grid-template-columns: 82px 18px minmax(0, 1fr) 18px; }
+/* 带轴名的行（2026-12-17 第二版）：列定义**和普通 mode-field 完全相同**
+   （82px / 1fr / 18px）—— 轴名放进标签格内，所以数值框的左右边缘和「生命」
+   那些行严格对齐。第一版给它单开 18px 一列，数值框就窄了 18px，用户能看出来。 */
+.pt-field.pt-mode-field.pt-axis-field { grid-template-columns: 82px minmax(0, 1fr) 18px; }
+/* 标签格里「文字 + 轴名」分两端：文字（含锁）靠左，轴名靠右 —— 于是轴名正好
+   落在数值框的左边缘前面，观感上就是「框前那个 X / y」。 */
+.pt-label.pt-has-axis { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .pt-axis-name {
-  display: block; font-size: 11px; color: var(--muted);
-  text-align: left; line-height: 25px; pointer-events: none;
+  margin-left: auto; font-size: 11px; color: var(--muted);
+  line-height: 25px; pointer-events: none; flex: none;
 }
 .pt-mode-inputs { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .pt-mode-inputs .pt-num { width: 100%; min-width: 0; flex: 1 1 0; }
@@ -2645,6 +2651,10 @@ body.particle-active .sidebar { display: none !important; }
   gap: 8px; padding: 0;
 }
 .pt-life-name { font-size: 10.5px; color: var(--muted); letter-spacing: .2px; }
+/* 「名字 + 锁」贴在一起（2026-12-17 按用户要求「锁离文字近点」）：
+   原来头部是 space-between，锁被推到整行中间、和名字隔着一整个行宽。 */
+.pt-life-title { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.pt-life-title .pt-lock { width: 14px; height: 14px; }
 /* 不再额外加左右内边距：外层 .pt-fold-body 已经有 10px，
    这里再加就会让生命期这一块的开关比别的开关往左缩 10px。 */
 .pt-life-body { display: grid; gap: 5px; padding: 0; }
@@ -22942,22 +22952,20 @@ window.addEventListener('unhandledrejection', function (event) {
         '<span class="pt-lock-ico" aria-hidden="true"></span></button>';
     }
 
-    /* 轴前缀格（2026-12-17 按用户要求）：分离 X / Y 之后，「X」「y」要显示在
-       **数值框的前面**（用户图 1 红框那个位置）。
-       做法：多给一列 18px 的格子专门放轴名 —— 表头文字仍然留在最左的标签格里，
-       红框那种「X 在框前」的观感由这一格提供。
-       不加这一格的话轴名只能挤在标签格里（「大小 X」），用户要的位置就不对。
-       ⚠️ 列定义必须和 `.pt-field.pt-mode-field` 对上（82px / 18px / 1fr / 18px），
-          见 CSS 里 `.pt-mode-field.pt-axis-field`。 */
-    var axisHtml = opts.axis
-      ? '<span class="pt-axis-name">' + opts.axis + '</span>'
-      : '';
+    /* 轴名（X / y）**放进标签格里、靠右端**（2026-12-17 第二版，按用户要求
+       「Xy 的输入框跟上面的生命框大小位置改成一样」）：
+       第一版给它单开了一列 18px，结果数值框比普通行窄 18px —— 用户一眼就看出来。
+       现在整行仍是**和普通 mode-field 完全相同的三列**（82px / 1fr / 18px），
+       轴名只是标签格里的第二个元素（左端还是「大小」+ 锁），所以框的左右边缘
+       和「生命」「速度」那些行严格对齐。 */
     var rowCls = 'pt-field pt-mode-field' + (opts.axis ? ' pt-axis-field' : '');
 
     return '<div class="' + rowCls + '"' + (opts.when ? ' data-when="' + opts.when + '"' : '') +
       (opts.offWhen ? ' data-off-when="' + opts.offWhen + '"' : '') + '>' +
-      '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + labelHtml + '</span>' +
-      axisHtml +
+      '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + (opts.axis ? ' pt-has-axis' : '') + '">' +
+        labelHtml +
+        (opts.axis ? '<span class="pt-axis-name">' + opts.axis + '</span>' : '') +
+      '</span>' +
       '<div class="pt-mode-inputs">' + inputs + '</div>' +
       /* opts.cycle 给了几个值，那颗 ▾ 就在这几个值之间轮（2026-12-08 按用户要求）：
          拖尾的「长度」用它做三态 —— 一个值=固定、两个值=随机、曲线=生命周期内长度。
@@ -23409,16 +23417,27 @@ window.addEventListener('unhandledrejection', function (event) {
     var isScale = (key === 'scale');
     var xy = isScale && sys().life && !!sys().life.scaleXY;
     var yBase = isScale ? 'life.scaleY' : '';
+    /* 锁只在「生命周期内缩放」**开关开着**时才出现（2026-12-17 按用户要求：
+       「锁只有开启生命周期内缩放才会显示」）。
+       ⚠️ 用 `data-when="life.scale.on=true"` 控显隐，**不要**在生成时判断它的值 ——
+          头部是 buildPanels 时拼死的字符串，开关一拨不重建面板就看不见变化
+          （实测：打开开关后锁还是不出现）。`updateVisibility` 会遍历所有
+          `[data-when]` 元素，给按钮挂上就行。
+       另外锁要**贴着名字**（原来被 space-between 推到了最右边，和名字隔着一整个行宽）：
+       把「名字 + 锁」包进一个 .pt-life-title 小组，开关仍然靠右。 */
     return '<div class="pt-life" data-life="' + key + '"' +
       (opts.when ? ' data-when="' + opts.when + '"' : '') +
       (opts.offWhen ? ' data-off-when="' + opts.offWhen + '"' : '') + '>' +
-      '<div class="pt-life-head"><span class="pt-life-name">' + title + '</span>' +
-      (isScale
-        ? '<button class="pt-lock" type="button" data-label-toggle="life.scaleXY"' +
-          ' aria-label="生命周期内缩放：分离 / 合并 X Y 轴" aria-pressed="' + (xy ? 'true' : 'false') + '">' +
-          '<span class="pt-lock-ico" aria-hidden="true"></span></button>'
-        : '') +
-      '<label class="pt-switch"><input type="checkbox" data-path="' + path + '.on" data-kind="check" aria-label="' + title + '"><i></i></label>' +
+      '<div class="pt-life-head">' +
+        '<span class="pt-life-title"><span class="pt-life-name">' + title + '</span>' +
+        (isScale
+          ? '<button class="pt-lock" type="button" data-label-toggle="life.scaleXY"' +
+            ' data-when="' + path + '.on=true"' +
+            ' aria-label="生命周期内缩放：分离 / 合并 X Y 轴" aria-pressed="' + (xy ? 'true' : 'false') + '">' +
+            '<span class="pt-lock-ico" aria-hidden="true"></span></button>'
+          : '') +
+        '</span>' +
+        '<label class="pt-switch"><input type="checkbox" data-path="' + path + '.on" data-kind="check" aria-label="' + title + '"><i></i></label>' +
       '</div>' +
       '<div class="pt-life-body" data-when="' + path + '.on=true">' +
       '<div class="pt-life-range"><span class="pt-life-range-label">' + (xy ? '范围 X' : '范围') + '</span>' +
@@ -24644,7 +24663,9 @@ window.addEventListener('unhandledrejection', function (event) {
       event.preventDefault();
       /* 分离 XY 时：抓到哪条线上的手柄，就把「当前编辑轴」也切过去 ——
          否则下面的预设 / 插值 / 选点行还停在上一条轴，改的会是另一份配置。 */
-      if (key === 'scale' && (info.axis || 'x') !== lifeAxis &&
+      /* ⚠️ 这里用 `info.key`，不能用 `key` —— 这个函数里没有声明 key
+         （2026-12-17 第一版写成 key 直接抛 ReferenceError，曲线就拖不动了）。 */
+      if (info.key === 'scale' && (info.axis || 'x') !== lifeAxis &&
           sys().life && sys().life.scaleXY) {
         lifeAxis = (info.axis || 'x'); syncLifeAxisBtns(); syncLifePresetAndInterp();
       }
@@ -24658,7 +24679,7 @@ window.addEventListener('unhandledrejection', function (event) {
       return;
     }
     event.preventDefault();
-    if (key === 'scale' && (info.hit.axis || 'x') !== lifeAxis &&
+    if (info.key === 'scale' && (info.hit.axis || 'x') !== lifeAxis &&
         sys().life && sys().life.scaleXY) {
       lifeAxis = (info.hit.axis || 'x'); syncLifeAxisBtns(); syncLifePresetAndInterp();
     }
