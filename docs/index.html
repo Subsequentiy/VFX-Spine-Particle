@@ -15784,6 +15784,9 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 一个周期里的第几次发射：0、1、2…… 每周期从 0 重新数，
          两个周期里同序号的粒子参数完全一样，导出时靠它把两次发射认成同一根骨骼。 */
       emitSeq: 0,
+      /* 子发射的**批次号**（2026-12-17）：每触发一次 +1，同一次触发生出来的
+         那批粒子共用同一个号。导出时按它把一批粒子归到一根分组骨骼下面。 */
+      subBatchSeq: 0,
       /* 导出「结束衔接动画」时把发射关掉，让现存的粒子自然死光。 */
       mute: false,
       /* 「死亡」预览用的标记（2026-11-12）：这一份 sim 当前是不是处在
@@ -16007,6 +16010,9 @@ window.addEventListener('unhandledrejection', function (event) {
     sim.burstDone = false;
     sim.spawnCarry = 0;
     sim.emitSeq = 0;
+    /* 子发射的批次号也归零（2026-12-17）：每次重算都从「第 0 批」开始，
+       导出分批才能和预览一致。 */
+    sim.subBatchSeq = 0;
     sim.mute = false;
     /* 重置之后还没推过任何一拍。预热那段 advanceTo 会把标记立起来，
        但它最后又把 sim.t 拨回 0，所以下面两个出口都要重新清掉 ——
@@ -16626,8 +16632,14 @@ window.addEventListener('unhandledrejection', function (event) {
       var back = simIndex;
       focusSim(ti);
       subDepth++;
+      /* 给这一批子粒子打个**批次号**（2026-12-17 按用户要求）：
+         导出时要把「同一次触发生出来的那一批」归到一根分组骨骼下面
+         （`Particle System 2_GEN` → `<名>_G0`、`<名>_G1` …，每批一根）。
+         `subBatchSeq` 按系统各记一份（存在 sim 上，复位时清 0），
+         源粒子每触发一次就 +1 —— 所以「触发 2 次」= 批次 0 和 1 两批。 */
+      var batchId = (sim.subBatchSeq = (sim.subBatchSeq || 0) + 1);
       try {
-        for (var k2 = 0; k2 < emitCount; k2++) spawnOne(ov);
+        for (var k2 = 0; k2 < emitCount; k2++) spawnOne(ov, batchId);
       } finally { subDepth--; focusSim(back); }
     }
   }
@@ -16658,11 +16670,14 @@ window.addEventListener('unhandledrejection', function (event) {
          ⚠️ 这里必须用记下来的 count，不能现读 sys() —— 烘焙中途用户改参数的话
             两边会不一致，而导出要能复现预览。 */
       var cnt = Math.max(1, Math.round(Number(ev.count) || 1));
+      /* 每个事件 = 一次触发 = **一个批次**（和 subEmit 同一套编号），
+         这样导出的分组和预览的分批完全一致（2026-12-17）。 */
+      var drainBatch = (sim.subBatchSeq = (sim.subBatchSeq || 0) + 1);
       subDepth++;
       try {
         for (var k2 = 0; k2 < cnt; k2++) {
           spawnOne({ x: ev.x, y: ev.y, vx: ev.vx, vy: ev.vy, scale: ev.scale,
-            rot: ev.rot, life: ev.life, color: ev.color, colorMode: ev.colorMode });
+            rot: ev.rot, life: ev.life, color: ev.color, colorMode: ev.colorMode }, drainBatch);
         }
       }
       finally { subDepth--; }
@@ -16672,7 +16687,7 @@ window.addEventListener('unhandledrejection', function (event) {
     return spawned;
   }
 
-  function spawnOne(ov) {
+  function spawnOne(ov, batchId) {
     if (sim.particles.length >= MAX_PARTICLES) return;
     var s = sys();
     var b = s.base;
@@ -16858,6 +16873,10 @@ window.addEventListener('unhandledrejection', function (event) {
          没有颜色继承时是 undefined，绘制侧一行都不走 —— 普通粒子逐字节不变。 */
       subColor: (ov && ov.color) ? String(ov.color) : undefined,
       subColorMode: (ov && ov.colorMode) ? String(ov.colorMode) : undefined,
+      /* 这一颗是**第几次触发生成的**（2026-12-17 按用户要求）：
+         导出时同一批（同一个数字）归到一根分组骨骼下面 —— 见导出里
+         「触发批次分组骨骼」。普通粒子没有这个字段（undefined）。 */
+      subBatch: (batchId != null) ? batchId : undefined,
       baseSize: baseSize,
       aw: aw, ah: ah,
       /* 本周期里的第几次发射。两个周期同序号的粒子参数完全一样，
@@ -31076,6 +31095,12 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 记下这颗发射序号用的是哪张贴图（2026-12-14）：骨槽的混合模式要按贴图走，
              贴图色也要乘进颜色轨 —— 都在后面 boneOf / simplifyAn 里读。 */
           rec = { tex: key, imgIdx: p.img, keys: [], dead: false, end: 0, gid: trackId };
+          /* 这一根骨骼属于**哪一次触发**（2026-12-17 按用户要求）：
+             导出时同一批的粒子骨骼要一起挂到一根「分组子骨骼」下面，
+             而不是全部平铺在 _GEN 下（用户：触发 2 次、每次 100 颗粒子，
+             希望 _GEN 下是两根分组骨骼、每组 100 颗）。
+             普通粒子（自己发射的）没有 `subBatch`，保持挂 _GEN。 */
+          rec.batch = (p.subBatch != null) ? p.subBatch : null;
           if (texKeys.indexOf(key) < 0) texKeys.push(key);
           byObj.set(p, rec);
           recs.push(rec);
@@ -31350,6 +31375,9 @@ window.addEventListener('unhandledrejection', function (event) {
       tracks.push({
         gid: gid,
         tex: tex,
+        /* 这一根骨骼属于哪一次触发（2026-12-17）：导出按它插「分组子骨骼」。
+           同一条轨道（同一个 gid）必定来自同一批，取第一条即可。 */
+        batch: (list.length ? (list[0].batch != null ? list[0].batch : null) : null),
         /* 该发射序号用的贴图下标（2026-12-14）：槽位混合模式要按**这张贴图**取，
            所以必须从这里带出去 —— 下面 boneOf 会读它。
            ⚠️ 这个字段一定要显式带上：tracks 是从 recs **重新构造**的新对象，
@@ -31879,7 +31907,10 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 槽位混合模式按**这张贴图**取（2026-12-14）；老工程 / 没设过的贴图
            由 imgBlend() 回落到系统级那一档，导出结果与以前逐字节相同。 */
         boneOf[tr0.gid] = { bone: bn, slot: bn, att: texName[ti0], tex: textures[ti0],
-          blend: imgBlend(tr0.imgIdx != null && tr0.imgIdx >= 0 ? s.appearance.images[tr0.imgIdx] : null, s) };
+          blend: imgBlend(tr0.imgIdx != null && tr0.imgIdx >= 0 ? s.appearance.images[tr0.imgIdx] : null, s),
+          /* 这一根粒子骨骼归到哪一批（2026-12-17）：非空时它会被挂到
+             `<系统名>_G<n>` 那根分组骨骼下面（见下面 batchBones / boneDef.parent）。 */
+          batch: (tr0.batch != null) ? tr0.batch : null };
         /* 序列帧逐帧导出（2026-12-16）：把该贴图的全部帧附件名 + 每帧的
            tex info 一起记进 boneOf，后面 attachment 轨道要用它们逐帧切。
            `seqFrames` 为空 = 这张不是（或不能）逐帧导出的贴图 → 走原来的单附件逻辑。 */
@@ -31921,6 +31952,36 @@ window.addEventListener('unhandledrejection', function (event) {
         order.push(tr0.gid);
       }
       if (!order.length) return null;
+
+      /* ===== 触发批次的**分组子骨骼**（2026-12-17 按用户要求）=====
+         用户：「我子粒子触发了两次，一次是 100 粒子，你现在导出子粒子的时候，
+         是把 200 粒子都放 Particle System 2_GEN 了。修改一下 Particle System 2_GEN
+         下增加分骨骼（如触发了两次，就是两份骨骼，一份骨骼里 100 粒子）」。
+         所以：被触发生成的粒子**按批次**归到一根中间骨骼下面 ——
+           root
+             └ Particle System 2_GEN
+                 ├ Particle System 2_G1   ← 第 1 次触发生成的那一批
+                 │   ├ Particle System 2_0 … _99
+                 └ Particle System 2_G2   ← 第 2 次触发生成的那一批
+                     ├ Particle System 2_100 … _199
+         · 分组骨骼只做**层级容器**（静止姿态 0,0，不带任何动画轨道）——
+           骨骼没有「出现 / 消失」的概念，所以它一直在场景里，这不影响外观。
+         · 普通粒子（自己发射的、没有 subBatch）照旧直接挂 `_GEN`，老工程逐字节不变。
+         · 名字用 `<系统名>_G<n>`（和粒子骨骼 `<系统名>_<序号>` 不会撞）。 */
+      var batchBones = {};
+      var batchList = [];
+      order.forEach(function (gid) {
+        var bInfo = boneOf[gid];
+        var bB = bInfo && bInfo.batch;
+        if (bB != null && !batchBones[bB]) {
+          var gName = sysName + '_G' + bB;
+          batchBones[bB] = gName;
+          /* 只写名字和父级（x/y/length 都是 0，按现有 genBone 的写法省略，json 干净） */
+          batchList.push({ name: gName, parent: genName });
+        }
+      });
+      /* 分组骨骼必须**排在粒子骨骼之前** push 进 bones：Spine 解析时父骨骼要先存在。 */
+      for (var bb = 0; bb < batchList.length; bb++) bones.push(batchList[bb]);
 
       /* 每段动画各自精简一遍；接缝处的两段先并成一条时间轴再精简，
          中间的空档是摘掉附件的区间，插值过去也看不见。 */
@@ -32051,7 +32112,10 @@ window.addEventListener('unhandledrejection', function (event) {
           if (it.color.length === 1) p.color = it.color[0].color;
         }
         pose[gid] = p;
-        var boneDef = { name: info.bone, parent: genName };
+        /* 父骨骼：属于某次触发的粒子挂到那根**分组子骨骼**下面
+           （2026-12-17 按用户要求，见上面 batchBones 的说明）；否则挂 `_GEN`。 */
+        var boneParent = (info.batch != null && batchBones[info.batch]) ? batchBones[info.batch] : genName;
+        var boneDef = { name: info.bone, parent: boneParent };
         if (Math.abs(p.x) > 1e-6) boneDef.x = spineR4(p.x);
         if (Math.abs(p.y) > 1e-6) boneDef.y = spineR4(p.y);
         if (Math.abs(p.rot) > 1e-6) boneDef.rotation = spineR4(p.rot);
