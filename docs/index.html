@@ -15359,7 +15359,14 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 循环：开着播到底回到第 0 帧接着播；关掉播完之后按下面的 `end` 处理。
            默认 **false**（2026-12-16 按用户要求从 true 改成 false）——
            序列帧多数是「播一次就完」的特效（爆炸、打击），默认循环反而要每次去关。 */
+        /* 播放次数（2026-12-17 按用户要求：把「循环」开关改成「次数」，默认 1 次）。
+           `loop: true` 的老工程在读取时折算成「无限次」（见 framesCountOf）。 */
         loop: false,
+        /* 播放次数（2026-12-17）：默认 1（播一遍就完）。0 表示无限循环（等价老的 loop）。 */
+        count: 1,
+        /* 倍速（2026-12-17 按用户要求加，参考 VFX 页那套：0.5 / 1 / 2 / 3）。
+           2×/3× = 每张图占 2/3 帧的时长（更慢）；0.5× = 隔一张丢一张（更快）。 */
+        speed: 1,
         /* 播完怎么办（2026-12-16 按用户要求加）：'hide' = 消失 / 'hold' = 保持最后一帧。
            默认 **hide（消失）**（用户原话「序列帧不开循环最后一帧不会消失」——
            他要的是播完就没了）。
@@ -15707,6 +15714,9 @@ window.addEventListener('unhandledrejection', function (event) {
     for (var i = 0; i < systems.length; i++) {
       /* 用 subChainEnd：子发射器把触发出来的那一串也盖进时间轴
          （2026-12-17，见 subChainEnd 那段说明）。没有子发射器时它 == naturalDuration。 */
+      /* 空的序列帧系统不参与「总时长」的挑选（2026-12-17）：它没有时间轴内容，
+         不该把时间轴撑起来让人以为有东西可播。 */
+      if (isFrames(systems[i]) && !framesContentCount(systems[i])) continue;
       var di = subChainEnd(systems[i], 0);
       if (di > d) d = di;
     }
@@ -15787,8 +15797,16 @@ window.addEventListener('unhandledrejection', function (event) {
       var n = (fr.list && fr.list.length) || 0;
       var fps = Math.max(0.1, Number(fr.fps) || 30);
       var fd = Math.max(0, Number(fr.delay) || 0) / SPINE_FPS;   /* 延迟按帧存，这里换成秒 */
-      if (!n) return Math.max(0.1, fd);
-      return Math.max(0.1, fd + n / fps);
+      /* ⚠️ 兜底从 0.1 秒收到**一帧**（2026-12-17）：0.5× 倍速下 4 张图只有
+         2 帧 = 0.0667 秒，被 0.1 秒的兜底一撑就变成 3 帧，时间轴上显示的长度
+         和实际不符。总时长那边（`duration()`）仍有 0.1 秒兜底，除零保护不受影响。 */
+      if (!n) return Math.max(1 / SPINE_FPS, fd);
+      /* 一遍的时长 = 输出张数 × 每张占的帧数 / fps（倍速 2× 时变长、0.5× 时变短） */
+      var one = framesOutOf(s) * framesHoldOf(s) / fps;
+      var c = framesCountOf(s);
+      /* 次数 0 = 无限循环：时间轴按「一个周期」算（和粒子的首尾循环同一套语义） */
+      var times = c <= 0 ? 1 : c;
+      return Math.max(1 / SPINE_FPS, fd + one * times);
     }
     var e = s.emission;
     /* 先算出「发射窗口结束」时刻，下面几条分支都要用 */
@@ -20667,6 +20685,44 @@ window.addEventListener('unhandledrejection', function (event) {
        · 延迟按**帧**存（和粒子「延迟发射」同一单位），先换成秒
        · 循环开着：播到底回到第 0 帧接着播
        · 循环关掉：播完**停在最后一帧**（不是消失 —— 序列帧动画播完定格更符合直觉） */
+  /* ===== 序列帧的「次数」与「倍速」（2026-12-17 按用户要求）=====
+     次数：把原来的「循环」开关改成「次数」，默认 1 次。
+       · count >= 1 → 播 count 遍；播完按 `end`（hide 消失 / hold 保持末帧）
+       · count = 0（或留空）→ 无限循环（等价原来的 loop: true）
+       · 老工程里 `loop: true` 且没有 count 的 → 折成 0（无限）
+     倍速：照 VFX 页那套（0.5 / 1 / 2 / 3）——
+       · 2× / 3× = 每张图占 2 / 3 帧的时长（**更慢**）
+       · 0.5× = 隔一张丢一张（**更快**） */
+  var FRAMES_SPEEDS = [0.5, 1, 2, 3];
+
+  function framesSpeedOf(s) {
+    var sp = Number(s && s.frames && s.frames.speed);
+    return FRAMES_SPEEDS.indexOf(sp) >= 0 ? sp : 1;
+  }
+  /* 每张图占几个 fps 帧（2× / 3× → 2 / 3；其它 → 1） */
+  function framesHoldOf(s) {
+    var sp = framesSpeedOf(s);
+    return sp >= 2 ? Math.round(sp) : 1;
+  }
+  /* 0.5× 时隔一张丢一张（步长 2） */
+  function framesDropOf(s) { return framesSpeedOf(s) === 0.5 ? 2 : 1; }
+  /* 一次循环**实际输出**多少张（0.5× 时是原张数的一半，向上取整） */
+  function framesOutOf(s) {
+    var fr = s.frames || {};
+    var n = (fr.list && fr.list.length) || 0;
+    if (!n) return 0;
+    var drop = framesDropOf(s);
+    return drop > 1 ? Math.ceil(n / drop) : n;
+  }
+  /* 播放次数；0 = 无限循环。老工程（只有 loop 布尔、没有 count）折过来。 */
+  function framesCountOf(s) {
+    var fr = s.frames || {};
+    if (fr.count == null) return fr.loop === true ? 0 : 1;
+    var c = Math.floor(Number(fr.count));
+    if (!isFinite(c) || c < 0) c = 1;
+    return c;
+  }
+
   function frameIndexOf(s) {
     var fr = s.frames || {};
     var n = (fr.list && fr.list.length) || 0;
@@ -20675,16 +20731,23 @@ window.addEventListener('unhandledrejection', function (event) {
     var delay = Math.max(0, Number(fr.delay) || 0) / SPINE_FPS;
     var u = time - delay;
     if (u < 0) return -1;                        /* 还在延迟里 */
-    var idx = Math.floor(u * fps);
-    if (idx < 0) idx = 0;
-    if (fr.loop === false) {
-      /* 不循环：播过最后一帧之后按 `end` 处理（2026-12-16）。
-         'hide'（默认）= 返回 -1，调用方直接不画 —— 用户要的「最后一帧消失」；
-         'hold' = 停在最后一帧（定格）。 */
-      if (idx >= n) return (String(fr.end || 'hide') === 'hold') ? (n - 1) : -1;
-      return idx;
+    /* 倍速：先按「每张图占 hold 帧」算已经输出了第几张，再按 drop 跳着取原图 */
+    var hold = framesHoldOf(s);
+    var drop = framesDropOf(s);
+    var outN = framesOutOf(s);
+    var outIdx = Math.floor(Math.floor(u * fps) / hold);
+    if (outIdx < 0) outIdx = 0;
+    var count = framesCountOf(s);
+    if (count <= 0) {
+      /* 无限循环：按「一次循环的输出张数」取模，再乘回 drop 取到原图 */
+      return ((outIdx % outN) + outN) % outN * drop;
     }
-    return ((idx % n) + n) % n;
+    var totalOut = outN * count;
+    if (outIdx >= totalOut) {
+      /* 播完：按 `end` 处理（'hide' 消失 / 'hold' 保持末帧） */
+      return (String(fr.end || 'hide') === 'hold') ? ((outN - 1) * drop) : -1;
+    }
+    return (outIdx % outN) * drop;
   }
 
   /* 取当前帧那一项（含解码好的 Image）+ 在画布上的尺寸。
@@ -22378,7 +22441,18 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function dopeFrames() { return Math.max(1, Math.round(duration() * SPINE_FPS)); }
 
-  function dopeFramesOf(s) { return Math.max(1, Math.round(naturalDuration(s) * SPINE_FPS)); }
+  /* 序列帧系统「有没有内容」= 导入了至少一张图片。
+     没有图片时它**不该在时间轴上占时间**（2026-12-17 按用户要求：
+     「我都没有导入序列帧图片，但是时间轴却能播放」）。 */
+  function framesContentCount(s) {
+    return (s && s.frames && Array.isArray(s.frames.list)) ? s.frames.list.length : 0;
+  }
+
+  function dopeFramesOf(s) {
+    /* 空的序列帧系统：轨道长度 0（左列显示 0、右边不画条），见 framesContentCount */
+    if (isFrames(s) && !framesContentCount(s)) return 0;
+    return Math.max(1, Math.round(naturalDuration(s) * SPINE_FPS));
+  }
 
   /* 这个系统**第一次被触发**的帧号（2026-12-17 按用户要求：
      「粒子2 在粒子1 死亡的时候触发，那粒子2 的时间轴是不是应该在红框位置」）。
@@ -22556,6 +22630,9 @@ window.addEventListener('unhandledrejection', function (event) {
         f1 += shift;
         f2 = Math.min(n, dopeFramesOf(s) + shift);
       }
+      /* 空的序列帧系统：只画这一行的底色和分隔线，**不画条**
+         （没有图片就没有内容，画一条空条会让人以为「有东西在播」）。 */
+      if (isFrames(s) && !framesContentCount(s)) return;
       var col = dopeColor(i);
       var by = y + 6, bh2 = DOPE_ROW - 12;
       var bx = fx(f0);
@@ -26049,11 +26126,15 @@ window.addEventListener('unhandledrejection', function (event) {
          它是最标准的「标签 + 右端胶囊开关」两列行，开关右边缘和「大小跟随缩放」
          那几颗落在同一条线上。原来这里用的是 pt-half-field（三列），
          开关会停在中间那一列、比别的开关靠左。 */
-      fCheck('循环', 'frames.loop') +
-      /* 「播完 」= hold / hide（2026-12-16 按用户要求加，名字叫「结束」）。
-         只在**循环关掉**时显示（循环开着永远不会「播完」，那一行没意义）。
-         条件写法 `;` 是 AND：frames.loop=false 才出现。 */
-      fCycle('结束', 'frames.end', [['hide', '消失'], ['hold', '保持']], 'frames.loop=false', true) +
+      /* 「循环」开关 2026-12-17 按用户要求改成「次数」（默认 1 次）。
+         次数 = 1 时播完按「结束」处理；0 / 留空 = 无限循环。
+         老工程里 `loop: true` 的，读取时折成无限次（见 framesCountOf）。 */
+      framesFieldRow('次数', 'frames.count', { step: 1, min: 0, resetTo: 1 }) +
+      '<div class="pt-field full"><span class="pt-hint">0 = 无限循环</span></div>' +
+      /* 倍速（2026-12-17 按用户要求加，照 VFX 页那套 0.5 / 1 / 2 / 3）。 */
+      fCycle('倍速', 'frames.speed', [['0.5', '0.5×'], ['1', '1×'], ['2', '2×'], ['3', '3×']], null, true) +
+      /* 「结束」：只在**次数的确是 1 次**时才有意义（0 = 永远循环，永远播不完）。 */
+      fCycle('结束', 'frames.end', [['hide', '消失'], ['hold', '保持']], 'frames.count!=0', true) +
       /* 「缩放」这一行 2026-12-16 按用户要求删除：序列帧的大小直接用「对象属性」
          里那个系统级缩放（它本来就乘到序列帧尺寸上，见 frameDrawInfo）。
          序列帧面板只留它自己独有的参数。 */
@@ -32094,7 +32175,14 @@ window.addEventListener('unhandledrejection', function (event) {
     var slotName = tree + '_FS';
     var fps = Math.max(0.1, Number(fr.fps) || 30);
     var delaySec = Math.max(0, Number(fr.delay) || 0) / SPINE_FPS;
-    var loop = fr.loop !== false;
+    /* 次数 / 倍速（2026-12-17 按用户要求）：导出也要照预览那套走 ——
+       · count = 0 → 无限循环（attachment 轨道只写一个周期，Spine 里循环播放）
+       · count = N → 写 N 个周期，最后一个周期末尾按 `end` 决定补不补「隐藏帧」
+       · 倍速 2×/3× → 每张图占 2/3 帧的时间；0.5× → 隔一张丢一张（只导出用到的那些图） */
+    var count = framesCountOf(sysObj);
+    var hold = framesHoldOf(sysObj);
+    var drop = framesDropOf(sysObj);
+    var loop = count <= 0;
     var endMode = String(fr.end || 'hide') === 'hold' ? 'hold' : 'hide';
     var ssc = sysScaleAbs(sysObj);
     var opacity = Number(fr.opacity);
@@ -32161,14 +32249,28 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 静止姿态不挂附件（和粒子一样的做法：Setup 里空着，切 Animate 才看得到） */
     slots.push(slotDef);
 
-    /* attachment 轨道的关键帧：帧 i 从 t_i 开始显示 */
+    /* attachment 轨道的关键帧（2026-12-17 按用户要求加次数 / 倍速）：
+       · 实际用到的原帧下标：0, drop, 2*drop, …（0.5× 时隔一张丢一张）
+       · 每个周期写 framesOutOf 个关键帧；连续周期里**同一张图**会重复出现，
+         但 Spine 的 attachment 关键帧只在「名字变化」时有意义，重复的会去重
+         （见下面那个 sameAsPrev 判断）。 */
+    var useIdx = [];
+    for (var u0 = 0; u0 < attNames.length; u0 += drop) useIdx.push(u0);
+    var perCycle = useIdx.length;
     var tAtt = [];
-    for (var k = 0; k < attNames.length; k++) {
-      var t = delaySec + k / fps;
-      tAtt.push({ time: spineR4(t), name: attNames[k] });
+    var cycles = loop ? 1 : count;           /* 无限循环只写一个周期，让 Spine 自己循环 */
+    for (var cyc = 0; cyc < cycles; cyc++) {
+      for (var j = 0; j < perCycle; j++) {
+        var t = delaySec + (cyc * perCycle + j) * hold / fps;
+        var nm = attNames[useIdx[j]];
+        /* 同一个名字连着出现时不再写一条（否则轨道里全是重复关键帧） */
+        var prev = tAtt[tAtt.length - 1];
+        if (prev && prev.name === nm) continue;
+        tAtt.push({ time: spineR4(t), name: nm });
+      }
     }
-    /* 播完之后 */
-    var endTime = delaySec + attNames.length / fps;
+    /* 一轮的总时长（含倍速与次数） */
+    var endTime = delaySec + (loop ? perCycle : perCycle * cycles) * hold / fps;
     if (!loop) {
       if (endMode === 'hide') {
         /* 补一个「无附件」关键帧 —— Spine 的 attachment 关键帧不写 name 就是隐藏 */
@@ -34267,9 +34369,35 @@ window.addEventListener('unhandledrejection', function (event) {
           new Blob([bundle.bytes], { type: 'application/json' }));
         await packWriteFile(root, packName + '.vfxproj.json',
           new Blob([JSON.stringify(serializeProject(), null, 2)], { type: 'application/json' }));
+        /* 录制视频并放进包里（2026-12-17 按用户要求）。
+           ⚠️ recBusy / spineBusy 在这里都算「忙」—— 录制函数开头会查 spineBusy 直接返回，
+              所以先把 spineBusy 放掉、录完再由 finally 统一收尾（见下）。
+              不支持 WebCodecs 时**不阻断**打包：跳过视频、在状态里说清楚。 */
+        var recNote = '';
+        var recFile = '';
+        spineBusy = false;                      /* 让 recordMp4 能进得来（它开头查 spineBusy） */
+        if (recSupported()) {
+          try {
+            status('正在录制视频…');
+            var recOut = await recordMp4({ noDownload: true });
+            if (recOut && recOut.blob) {
+              /* 包内的视频名就用「<包名>_<动画名>.mp4」，和 json / vfxproj 同一套命名 */
+              recFile = packName + '.mp4';
+              await packWriteFile(root, recFile, recOut.blob);
+              recNote = ' · 视频 ' + recFile;
+            } else {
+              recNote = ' · 视频没录出来（跳过）';
+            }
+          } catch (eRec) {
+            console.error('[打包时录视频]', eRec);
+            recNote = ' · 视频录制失败（' + (eRec && eRec.message ? eRec.message : '未知错误') + '）';
+          }
+        } else {
+          recNote = ' · 这个浏览器不支持录制（跳过视频）';
+        }
         status('已导出 Spine 包：' + packName + '/ · images ' + wrote + '/' + files.length + ' 张'
           + (missed.length ? ('（' + missed.length + ' 张没有像素，跳过了）') : '')
-          + ' · json + 工程数据', 9000);
+          + ' · json + 工程数据' + recNote, 9000);
       } catch (err) {
         status('导出 Spine 包失败：' + (err && err.message ? err.message : '未知错误'), 9000, true);
       } finally {
@@ -36518,7 +36646,11 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 主流程：把「当前预览的那一段」录成一个 mp4 下载。
      录哪一段跟着右上角「动画」列表选的走（idle / born / die），
      也就是录你正在看的这一段，不用另开一个「录哪段」的下拉。 */
-  async function recordMp4() {
+  /* `opts.noDownload = true`：**不下载**，把结果 return 出去（2026-12-17 按用户要求：
+     「导出 Spine 包时，会自动录制视频放到包中」—— 打包流程要先拿到 blob 再写进文件夹）。
+     不传 opts 时行为与以前完全一样（下载 + 状态栏）。 */
+  async function recordMp4(opts) {
+    opts = opts || {};
     if (recBusy) return;
     /* 导出和录制共用同一批 sim，必须互斥（2026-12-04 修复）。
        两边都会 seek / focusSim / advanceTo，而且都用 baking 挡住别的重算 ——
@@ -36711,6 +36843,8 @@ window.addEventListener('unhandledrejection', function (event) {
          所以现在不管是哪个分辨率、录几遍，都叫 `Particle System 1_idle.mp4`。 */
       var fname = safeFileName(sys().name, 'particle') + '_' + segName + '.mp4';
       var blob = new Blob([bytes], { type: 'video/mp4' });
+      /* 打包流程要的是**文件字节**，不是下载 —— 由调用方（exportSpinePack）写进包 */
+      if (opts.noDownload) return { blob: blob, bytes: bytes, fname: fname, w: size.w, h: size.h };
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
       a.href = url;
