@@ -2217,10 +2217,10 @@ body.particle-active .sidebar { display: none !important; }
   background: #12151c; padding: 7px 0 3px; margin: 2px 0 4px;
 }
 .pt-sub-add { width: 100%; border-style: dashed; }
-/* 子发射器块的标签格：标签 + 删除键并排（2026-12-17）。
-   ✕ 必须待在**标签格内** —— 三列网格多放一个元素就会掉进隐式行（跑到框下面）。 */
-.pt-sub-label { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
-.pt-sub-label .pt-label { flex: none; white-space: nowrap; }
+/* ✕ 删除键独占一条极矮的右对齐行（2026-12-17 按用户要求）：
+   右端与下面那行的 18px ▾ 列对齐 —— 视觉上正好在切换按钮**上方**。
+   高度压到 13px，尽量不占地方。 */
+.pt-sub-delrow { display: flex; justify-content: flex-end; height: 13px; margin-bottom: 1px; }
 /* 值格在 .pt-mode-field 里占中间那列（和「重力强度」的数字框同一个格子） */
 .pt-sub-item .pt-mode-field > .pt-cycle-val { width: 100%; }
 .pt-sub-del {
@@ -15670,6 +15670,89 @@ window.addEventListener('unhandledrejection', function (event) {
     return end;
   }
 
+  /* 导出烘焙顺序的拓扑排序（2026-12-17）：**子系统（目标）要排在源系统之后**。
+     做法：按「源 → 目标」的有向边做 Kahn 排序（入度 0 的先烤）；
+     遇到环（A→B、B→A）就把剩下的按原顺序接上 —— 环没法排，原样保留。
+     不动 plans 本身（它还被别处按原顺序引用），返回一个新数组。 */
+  function subTopoOrder(plans) {
+    var n = plans.length;
+    var order = [];
+    var done = new Array(n);
+    var indeg = new Array(n);
+    var i, j;
+    for (i = 0; i < n; i++) indeg[i] = 0;
+    /* 边：src(i) → tgt(j)（按 systems 的 id 认） */
+    for (i = 0; i < n; i++) {
+      var src = systems[plans[i].index];
+      var md = src && src.modifiers;
+      if (!md || !md.subOn || !Array.isArray(md.subs)) continue;
+      for (var k = 0; k < md.subs.length; k++) {
+        var tid = md.subs[k] && md.subs[k].targetId;
+        if (!tid) continue;
+        for (j = 0; j < n; j++) {
+          if (j === i) continue;
+          if (systems[plans[j].index].id === tid) indeg[j]++;
+        }
+      }
+    }
+    var guard = 0;
+    while (order.length < n && guard++ < n * 2 + 8) {
+      var pick = -1;
+      for (i = 0; i < n; i++) if (!done[i] && indeg[i] <= 0) { pick = i; break; }
+      if (pick < 0) break;                     /* 有环：剩下的原样接上 */
+      done[pick] = true;
+      order.push(plans[pick]);
+      var ps = systems[plans[pick].index];
+      var pmd = ps && ps.modifiers;
+      if (pmd && pmd.subOn && Array.isArray(pmd.subs)) {
+        for (var m = 0; m < pmd.subs.length; m++) {
+          var mtid = pmd.subs[m] && pmd.subs[m].targetId;
+          if (!mtid) continue;
+          for (j = 0; j < n; j++) {
+            if (j === pick || done[j]) continue;
+            if (systems[plans[j].index].id === mtid) indeg[j]--;
+          }
+        }
+      }
+    }
+    for (i = 0; i < n; i++) if (!done[i]) order.push(plans[i]);
+    return order;
+  }
+
+  /* 面**被触发**的那一端：本系统要烤多长才够（2026-12-17 修「导出不会把子粒子导出」）。
+     与 subChainEnd 相反 —— 那个是「我触发别人、我该撑多久」，这个是
+     「别人触发我、我该撑多久」：对每条「别人 → 我」的规则，取
+     「源系统的触发时刻 + 我自己的寿命」，最后和本系统自己的时长取最大。
+       · 源规则 death      → 触发时刻 ≈ 源系统的自然时长（源最后一颗死亡那一刻）
+       · 源规则 birth      → 0
+       · 源规则 collision  → 保守取源系统时长
+     ⚠️ 这就是导出丢子粒子的根因：烘焙是**逐系统**的，`total` 原来取
+        `naturalDuration(s)` —— 目标系统自己只活 1 秒，而触发发生在源系统死亡的
+        2 秒处，帧循环最多跑到 1 秒，`subReplayDrainUpTo` 永远命中不了那个事件，
+        于是目标系统一颗粒子都没有、`buildOneSystem` 返回 null、整棵树被丢掉。
+        预览不受影响（预览按全局时间轴推所有系统），所以「预览对、导出空」。
+     没有源指向它时返回 naturalDuration(target)，老工程 / 默认场景逐字节不变。 */
+  function subTriggerSpanFor(target) {
+    var own = naturalDuration(target);
+    var end = own;
+    if (!target) return end;
+    for (var i = 0; i < systems.length; i++) {
+      var src = systems[i];
+      if (!src || src === target) continue;
+      var md = src.modifiers;
+      if (!md || !md.subOn || !Array.isArray(md.subs)) continue;
+      for (var j = 0; j < md.subs.length; j++) {
+        var cfg = md.subs[j];
+        if (!cfg || String(cfg.targetId || '') !== target.id) continue;
+        var timing = String(cfg.timing || '');
+        var trigAt = (timing === 'birth') ? 0 : naturalDuration(src);
+        var span = trigAt + own;
+        if (span > end) end = span;
+      }
+    }
+    return end;
+  }
+
   /* 时间轴时长是算出来的，不是填出来的：duration() 直接用 naturalDuration()，
      timeline.duration 只是跟着同步的一个镜像值（导出 / getState 用），
      界面上是只读的。
@@ -22091,6 +22174,30 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function dopeFramesOf(s) { return Math.max(1, Math.round(naturalDuration(s) * SPINE_FPS)); }
 
+  /* 这个系统**第一次被触发**的帧号（2026-12-17 按用户要求：
+     「粒子2 在粒子1 死亡的时候触发，那粒子2 的时间轴是不是应该在红框位置」）。
+     返回 -1 = 没被任何系统当作子发射目标（正常系统，条照原样从自己的发射起点画）。
+     多个源指向同一个目标时取**最早**那个；`birth` 触发算第 0 帧。 */
+  function subFirstTriggerFrame(target) {
+    var best = -1;
+    if (!target) return best;
+    for (var i = 0; i < systems.length; i++) {
+      var src = systems[i];
+      if (!src || src === target) continue;
+      var md = src.modifiers;
+      if (!md || !md.subOn || !Array.isArray(md.subs)) continue;
+      for (var j = 0; j < md.subs.length; j++) {
+        var cfg = md.subs[j];
+        if (!cfg || String(cfg.targetId || '') !== target.id) continue;
+        var timing = String(cfg.timing || '');
+        var at = (timing === 'birth') ? 0 : naturalDuration(src);
+        var fr = Math.round(at * SPINE_FPS);
+        if (best < 0 || fr < best) best = fr;
+      }
+    }
+    return best;
+  }
+
   function dopeViewWidth() { return dom.dopeScroll ? (dom.dopeScroll.clientWidth || 0) : 0; }
 
   /* 每帧多少像素。铺满时正好塞下整条时长；放大后画布比视口宽，横向滚动。 */
@@ -22210,6 +22317,17 @@ window.addEventListener('unhandledrejection', function (event) {
       var f0 = Math.round(start * SPINE_FPS);
       var f1 = Math.max(f0 + 1, Math.round(end * SPINE_FPS));
       var f2 = Math.min(n, dopeFramesOf(s));
+      /* 被触发的系统：整条**右移**到「第一次触发的那一帧」开始
+         （2026-12-17 按用户要求）。它自己本来那套发射窗口（start/end）
+         在触发之前是不存在的（目标系统被压制、不自行发射），
+         所以窗口刻度也跟着一起平移同样的帧数，别让刻度落在 0 处。 */
+      var trigF = subFirstTriggerFrame(s);
+      if (trigF > 0) {
+        var shift = trigF;
+        f0 += shift;
+        f1 += shift;
+        f2 = Math.min(n, dopeFramesOf(s) + shift);
+      }
       var col = dopeColor(i);
       var by = y + 6, bh2 = DOPE_ROW - 12;
       var bx = fx(f0);
@@ -25898,27 +26016,17 @@ window.addEventListener('unhandledrejection', function (event) {
       var cond = 'modifiers.subOn=true';
       subBlock +=
         '<div class="pt-sub-item" data-when="' + cond + '">' +
-          /* ⚠️ 整块 **5 行统一用 `.pt-mode-field`** —— 就是「重力强度」那一行的网格：
-               82px 标签 / minmax(0,1fr) 的框（吃满剩余 = 161px）/ 18px 行尾 ▾。
-             2026-12-17 修（用户：「目标系统选择框太长了改成和图 2 重力强度框一样的大小，
-             仔细一点改了好几版了」）：
-               · 上一版用 `pt-field full` —— 那是**单列网格**（`grid-template-columns:1fr`），
-                 值格 / ▾ / ✕ 全挤进同一格，▾ 于是掉到框左下方（用户截图的样子），
-                 看着就是「切换不了」；而且框被拉成整行 255px，太长。
-               · 也不能用 `pt-half-field`（框只有 69px）—— 它和 `pt-mode-field`
-                 的**标签列宽不同**（弹性 1fr vs 固定 82px），混用会让框的左边缘
-                 差 83px，整块看起来是歪的。
-               · 所以整块（含手写的「发射概率」「碰撞上限」两行，靠 fNum 的
-                 `rowClass:'pt-mode-field'` 覆盖网格）统一成同一套列，框宽 = 161px，
-                 和重力强度框**严格相等**、左边缘也严格对齐。 */
+          /* ✕ 删除键：**放在「触发时机」那颗切换按钮 ▾ 的正上方**（2026-12-17 按用户要求）。
+             它独占一条极矮的右对齐行（`justify-content:flex-end`），
+             右端和下面那一行的 18px ▾ 列**对齐**，所以看上去正好压在 ▾ 上面。
+             为什么不塞进「触发时机」行的格子：三列网格里多放一个元素会掉进**隐式行**
+             （跑到框下面去）—— 上一轮就是这么错的。 */
+          '<div class="pt-sub-delrow">' +
+            '<button class="pt-sub-del danger" type="button" data-sub-del="' + sb + '"' +
+              ' aria-label="删除这条子发射器">✕</button>' +
+          '</div>' +
           '<div class="pt-field pt-mode-field">' +
-            /* ✕ 删除键放进**标签格内**：网格只有 3 列，多出来的第 4 个元素会掉进
-               **隐式行**（又跑到框下面去）。标签格 82px 放得下「触发时机」+ ✕。 */
-            '<span class="pt-sub-label">' +
-              '<span class="pt-label">触发时机</span>' +
-              '<button class="pt-sub-del danger" type="button" data-sub-del="' + sb + '"' +
-                ' aria-label="删除这条子发射器">✕</button>' +
-            '</span>' +
+            '<span class="pt-label">触发时机</span>' +
             '<span class="pt-cycle-val" data-cycle-val="' + pth + '.timing"' +
               ' data-cycle-opts="birth:出生,death:死亡,collision:碰撞">' +
               subTimingLabel(subList[sb]) + '</span>' +
@@ -25959,9 +26067,11 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>' +
       (subOther.length ? '' :
         '<div class="pt-field full" data-when="modifiers.subOn=true">' +
-          '<span class="pt-gold-hint">场景里要有另一个粒子系统才能当目标</span></div>') +
-      '<div class="pt-field full" data-when="modifiers.subOn=true">' +
-        '<span class="pt-gold-hint">目标系统的粒子由本系统触发产生；导出会把触发时刻一起重放</span></div>';
+          '<span class="pt-gold-hint">场景里要有另一个粒子系统才能当目标</span></div>');
+        /* 2026-12-17 按用户要求删掉了这一句金色提示：
+           「目标系统的粒子由本系统触发产生；导出会把触发时刻一起重放」
+           —— 说明文字太长，而且导出重放现在确实生效了（见 buildOneSystem 的
+           subTriggerSpanFor / subChainEnd 两头撑够），不必再在面板里交代。 */
 
     var influence =
       fCheck('重力', 'modifiers.gravity.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
@@ -31528,11 +31638,19 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 主循环动画：开了首尾循环就先预热一个周期，第 0 帧就已经是稳态，
        第 P 帧的状态和第 0 帧严格相同 —— 接缝处不会整批消失再重新出现。
        时长按这一个系统自己算，不用 duration()：那是整条时间轴（所有系统里最长
-       的那个）的长度，短的系统会白录一段没有粒子的尾巴。 */
+       的那个）的长度，短的系统会白录一段没有粒子的尾巴。
+       ⚠️ 但子发射器要**两头都撑够**（2026-12-17，两个方向各修过一次）：
+         · `subTriggerSpanFor(s)` —— **被触发**的那一头：目标要活到「触发时刻 + 自己的寿命」。
+           不够的话帧循环走不到触发那一刻，drain 命不中，目标一颗粒子都没有 → 整棵树被丢。
+         · `subChainEnd(s, 0)` —— **触发别人**的那一头：源要撑到「目标也活完」。
+           不够的话源的粒子恰好在**最后一帧**才死亡（`age >= life` 的浮点判断差一丝，
+           真正越界的是下一步、而那一步已经在时长之外）→ **死亡事件根本不会被记进队列**
+           → 目标那边无事件可补。实测 `span` 已经是 3、但队列恒为 0，就是这个。
+       两害都归零之后：源烤到 3 秒（2 秒处死亡并记事件）、目标烤到 3 秒（2 秒处 drain 命中）。 */
     var mainBaked = await bakeParticles({
       system: idx,
       preRoll: seamless,
-      total: seamless ? period : naturalDuration(s)
+      total: seamless ? period : Math.max(subTriggerSpanFor(s), subChainEnd(s, 0))
     });
     if (!mainBaked.tracks.length) return null;
 
@@ -33214,14 +33332,21 @@ window.addEventListener('unhandledrejection', function (event) {
        烤到「作为目标」的系统时按时刻补出来（见 subReplayDrainUpTo）。
        结束时清回 null —— 不然之后的预览还会往队列里写，越积越多。 */
     subReplay = [];
-    for (var pj = 0; pj < plans.length; pj++) {
+    /* 烘焙顺序必须是「**源系统先在目标系统之前**」（2026-12-17）：
+       事件是在源系统烘焙、它的粒子死亡那一刻被记进 `subReplay` 的；
+       如果目标系统先烤，队列还是空的，drain 一个事件也取不到 ——
+       子粒子照样丢（而且「预览会播」照样骗人）。用户把源系统排在目标后面时
+       尤其明显。这里按「谁指向谁」做一次拓扑排序（源在前），环就放弃重排。 */
+    var bakeOrder = subTopoOrder(plans);
+    for (var pj = 0; pj < bakeOrder.length; pj++) {
+      var pjPlan = bakeOrder[pj];
       /* 序列帧系统不走粒子烘焙（2026-12-16）：它没有模拟、没有关键帧要拟合，
          直接按「一个 slot + 每帧一个 region + attachment 轨道」造出来
          （见 buildFramesPart）。两边的产物同构，下面的合并逻辑一行都不用改。 */
-      var pjIndex = plans[pj].index;
+      var pjIndex = pjPlan.index;
       var one = isFrames(systems[pjIndex])
-        ? buildFramesPart(plans[pj], systems[pjIndex], ver, texNamer)
-        : await buildOneSystem(plans[pj]);
+        ? buildFramesPart(pjPlan, systems[pjIndex], ver, texNamer)
+        : await buildOneSystem(pjPlan);
       if (!one) { noTracks++; continue; }
       if (one.textures.length) parts.push(one);
     }
