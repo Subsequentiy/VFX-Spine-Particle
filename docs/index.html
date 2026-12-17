@@ -4037,7 +4037,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
         <div class="pt-dope-list" id="pt-dope-list"></div>
         <div class="pt-dope-main">
           <div class="pt-dope-scroll" id="pt-dope-scroll">
-            <canvas class="pt-dope-grid" id="pt-dope-grid" aria-label="时间轴轨道：单击定位播放头；放大后可按住拖动画布平移，光标为抓取手势"></canvas>
+            <canvas class="pt-dope-grid" id="pt-dope-grid" aria-label="时间轴轨道：拖动某个系统的轨道条可左右移动它的时间；拖标尺或空白处平移视图；单击定位播放头"></canvas>
           </div>
           <div class="pt-dope-foot">
             <button class="pt-play" id="pt-play" type="button" aria-label="播放 / 暂停">❚❚</button>
@@ -22613,28 +22613,59 @@ window.addEventListener('unhandledrejection', function (event) {
     seekCoalesced(clamp(f, 0, dopeFrames()) / SPINE_FPS);
   }
 
-  /* 时间轴拖动（2026-12-17 按用户要求「增加时间轴拖动功能，拖动时显示拖动图标（手）」）。
+  /* 时间轴拖动（2026-12-17 按用户要求）。
      ——
-     ⚠️ 这个 canvas 原来的 `cursor: ew-resize`（左右双向箭头）**语义和实际行为不符**：
-        光标在暗示「左右拖拽平移」，可实际拖动是**定位播放头**。
-     现在**一律按拖动处理**（不再分「放大了 / 没放大」两种分支 —— 那个分支让用户
-     「按住就直接跳到那帧，没办法拖动」，2026-12-17 第二版修）：
-       · **按下**：只记录起点，**不下发 seek**；
-       · **移动超过 3px**：进入平移 —— `scrollLeft` 跟着手走，光标变 `grabbing`；
-       · **抬起时如果一次都没移动过**：才当成**单击**，定位播放头（「跳到某一帧」保留）。
-     放大后（canvas 比容器宽）能平移看到更远的帧；铺满时本来就没有更远的内容可看，
-     平移自然没有位移 —— 但**不会再跳帧**，这正是用户报的那个毛病。 */
+     ⚠️ 这个 canvas 原来的 `cursor: ew-resize`（左右双向箭头）**语义和实际行为不符**。
+     现在的规则（第三版，按用户明确「我要的是能拖动这块（红框里的轨道条）」定的）：
+       · **拖某个系统的轨道条（那一行）**：把这个系统的动画**在时间上整体左右移动**
+         —— 也就是改它的「延迟发射」（爆发）或「开始时间」（持续），
+         单位按帧换算（和界面上那两行输入框同一套：模型里存秒、界面按帧）。
+       · **拖标尺行 / 空白处**：平移时间轴视图（放大后能看更远的帧）。
+       · **单击（按下到抬起一次都没移动）**：定位播放头 —— 保持最常用的「跳到某一帧」。
+     `DOPE_PAN_SLOP` 是「算拖动还是算单击」的位移阈值。 */
   var DOPE_PAN_SLOP = 3;
+
+  /* 某一行（0 基）对应的系统下标；标尺行 / 越界返回 -1。 */
+  function dopeRowSystem(clientY) {
+    var cv = dom.dopeCanvas;
+    if (!cv) return -1;
+    var rect = cv.getBoundingClientRect();
+    var y = clientY - rect.top;
+    if (y < DOPE_RULER) return -1;
+    var row = Math.floor((y - DOPE_RULER) / DOPE_ROW);
+    return (row >= 0 && row < systems.length) ? row : -1;
+  }
+
+  /* 这个系统当前「从第几秒开始」（秒）。爆发 = 延迟发射 emission.time，
+     持续 = 开始时间 emission.streamStart —— 和界面上那两行输入框是同一对字段。 */
+  function dopeClipTimeOf(s) {
+    if (!s || !s.emission) return 0;
+    return (String(s.emission.mode || '') === 'burst')
+      ? (Number(s.emission.time) || 0)
+      : (Number(s.emission.streamStart) || 0);
+  }
+
+  function dopeSetClipTime(s, sec) {
+    if (!s || !s.emission) return;
+    var v = Math.max(0, Math.round(sec * SPINE_FPS) / SPINE_FPS);   /* 吸到整帧，和输入框一致 */
+    if (String(s.emission.mode || '') === 'burst') s.emission.time = v;
+    else s.emission.streamStart = v;
+  }
 
   function onDopePointerDown(event) {
     var cv = event.currentTarget;
     event.preventDefault();
     if (playing) setPlaying(false);
+    var rowSys = dopeRowSystem(event.clientY);
+    var s = (rowSys >= 0) ? systems[rowSys] : null;
     dopeDrag = {
       cv: cv,
-      panning: false,
+      moved: false,
       startX: event.clientX,
-      startScroll: dom.dopeScroll ? dom.dopeScroll.scrollLeft : 0
+      startScroll: dom.dopeScroll ? dom.dopeScroll.scrollLeft : 0,
+      /* clip 模式 = 拖轨道条（移动这个系统的时间）；null = 平移视图 */
+      clipSys: (s && !isFrames(s)) ? rowSys : null,
+      startClip: s ? dopeClipTimeOf(s) : 0
     };
     try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (err) { }
   }
@@ -22642,20 +22673,32 @@ window.addEventListener('unhandledrejection', function (event) {
   function onDopePointerMove(event) {
     if (!dopeDrag || dopeDrag.cv !== event.currentTarget) return;
     var dx = event.clientX - dopeDrag.startX;
-    if (!dopeDrag.panning && Math.abs(dx) >= DOPE_PAN_SLOP) {
-      dopeDrag.panning = true;
+    if (!dopeDrag.moved && Math.abs(dx) >= DOPE_PAN_SLOP) {
+      dopeDrag.moved = true;
       dopeDrag.cv.classList.add('is-panning');
     }
-    if (dopeDrag.panning && dom.dopeScroll) {
-      event.preventDefault();
-      dom.dopeScroll.scrollLeft = dopeDrag.startScroll - dx;
+    if (!dopeDrag.moved) return;
+    event.preventDefault();
+    if (dopeDrag.clipSys != null) {
+      /* 拖轨道条：把这个系统的时间整体左右挪。1px = 1/ppf 帧。 */
+      var s = systems[dopeDrag.clipSys];
+      var dSec = dx / dopePpf(dopeViewWidth()) / SPINE_FPS;
+      dopeSetClipTime(s, dopeDrag.startClip + dSec);
+      /* 条要**跟着手实时动**：dopeSignature 里带了 emission.time / streamStart（见那里），
+         所以 syncDope 会因为签名变化重画；这里直接调一次让跟手更紧。 */
+      dopeSig = '';
+      syncDope();
+      refreshTransport();
+      scheduleResim();
+      return;
     }
+    if (dom.dopeScroll) dom.dopeScroll.scrollLeft = dopeDrag.startScroll - dx;
   }
 
   function onDopePointerUp(event) {
     if (!dopeDrag) return;
     var cv = dopeDrag.cv;
-    var wasClick = !dopeDrag.panning;      /* 一次都没移动过 = 单击 */
+    var wasClick = !dopeDrag.moved;      /* 一次都没移动过 = 单击 */
     dopeDrag = null;
     cv.classList.remove('is-panning');
     /* 单击才算定位（拖动过就不改播放头，免得「拖完播放头又跳一下」） */
