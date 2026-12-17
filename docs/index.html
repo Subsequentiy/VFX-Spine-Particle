@@ -2430,9 +2430,10 @@ body.particle-active .sidebar { display: none !important; }
   flex: none; width: 15px; height: 15px; margin-left: 3px; padding: 0;
   display: inline-grid; place-items: center; vertical-align: -2px;
   border: 0; border-radius: 4px; background: transparent; cursor: pointer;
-  color: var(--muted);
+  /* 2026-12-17 按用户要求：**关闭状态也是金色**（原来灰色），on 只是把锁梁打开。 */
+  color: #f0b862;
 }
-.pt-lock:hover { background: rgba(255, 255, 255, .08); color: var(--text); }
+.pt-lock:hover { background: rgba(255, 255, 255, .08); color: #ffd28a; }
 .pt-lock:focus-visible { outline: 1px solid color-mix(in srgb, rgba(167, 139, 250, 0.8) calc(var(--ui-accent-inv) * 100%), transparent); }
 /* 锁体：一个圆角方块 + 上面一段弧形锁梁 */
 .pt-lock-ico { position: relative; width: 9px; height: 7px; border: 1.4px solid currentColor; border-radius: 2px; margin-top: 4px; }
@@ -2441,11 +2442,11 @@ body.particle-active .sidebar { display: none !important; }
   width: 6px; height: 5px; margin-left: -3px; margin-bottom: 0.5px;
   border: 1.4px solid currentColor; border-bottom: 0; border-radius: 3px 3px 0 0;
 }
-/* 开锁：锁梁向右上挪开（左腿断开） */
+/* 开锁：锁梁向右上挪开（左腿断开）；颜色和关闭状态一样是金色，只靠形状区分 */
 .pt-lock.on { color: #f0b862; }
 .pt-lock.on .pt-lock-ico::before { transform: translateX(3px) rotate(28deg); transform-origin: left bottom; }
 .pt-off .pt-lock { cursor: not-allowed; }
-.pt-off .pt-lock:hover { background: transparent; color: var(--muted); }
+.pt-off .pt-lock:hover { background: transparent; color: #f0b862; }
 /* 「位置复位」：2026-11-03 第二十五轮从「对象属性」搬进标题栏；第三十轮用户要求
    「把位置复位的文字删除只保留前面的符号，然后把他放到图1中红框位置」—— 红框就是
    「对象属性」XY 行右端那 18px 的小按钮位。于是它又搬回 buildProps 的 XY 行里，
@@ -2521,6 +2522,16 @@ body.particle-active .sidebar { display: none !important; }
    （2026-12-17：`fNum` 用 `rowClass:'pt-mode-field'` 想让子发射器那两行也用这套网格时
    踩到的就是这个坑：框宽仍是 val-field 的 69px。） */
 .pt-field.pt-mode-field { grid-template-columns: 82px minmax(0, 1fr) 18px; }
+/* 带「轴前缀」的行（2026-12-17 按用户要求）：在**数值框前面**多一列 18px 放轴名
+   （分离后的 X / y，见 buildPanels 里「大小 X」「y」两行的 opts.axis）。
+   表头文字仍在 82px 那一格，所以整行是：表头 / 轴名 / 数值框 / ▾。
+   ⚠️ 四列的总宽算式必须和「重力强度」那种三列行对齐 —— 多出来的 18px 从数值框里让，
+      所以数值框比普通 mode-field 行窄 18px（这是必然的，轴名得有地方放）。 */
+.pt-field.pt-mode-field.pt-axis-field { grid-template-columns: 82px 18px minmax(0, 1fr) 18px; }
+.pt-axis-name {
+  display: block; font-size: 11px; color: var(--muted);
+  text-align: left; line-height: 25px; pointer-events: none;
+}
 .pt-mode-inputs { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .pt-mode-inputs .pt-num { width: 100%; min-width: 0; flex: 1 1 0; }
 .pt-mode-toggle {
@@ -22892,9 +22903,22 @@ window.addEventListener('unhandledrejection', function (event) {
         '<span class="pt-lock-ico" aria-hidden="true"></span></button>';
     }
 
-    return '<div class="pt-field pt-mode-field"' + (opts.when ? ' data-when="' + opts.when + '"' : '') +
+    /* 轴前缀格（2026-12-17 按用户要求）：分离 X / Y 之后，「X」「y」要显示在
+       **数值框的前面**（用户图 1 红框那个位置）。
+       做法：多给一列 18px 的格子专门放轴名 —— 表头文字仍然留在最左的标签格里，
+       红框那种「X 在框前」的观感由这一格提供。
+       不加这一格的话轴名只能挤在标签格里（「大小 X」），用户要的位置就不对。
+       ⚠️ 列定义必须和 `.pt-field.pt-mode-field` 对上（82px / 18px / 1fr / 18px），
+          见 CSS 里 `.pt-mode-field.pt-axis-field`。 */
+    var axisHtml = opts.axis
+      ? '<span class="pt-axis-name">' + opts.axis + '</span>'
+      : '';
+    var rowCls = 'pt-field pt-mode-field' + (opts.axis ? ' pt-axis-field' : '');
+
+    return '<div class="' + rowCls + '"' + (opts.when ? ' data-when="' + opts.when + '"' : '') +
       (opts.offWhen ? ' data-off-when="' + opts.offWhen + '"' : '') + '>' +
       '<span class="pt-label' + (opts.gold ? ' pt-gold' : '') + '">' + labelHtml + '</span>' +
+      axisHtml +
       '<div class="pt-mode-inputs">' + inputs + '</div>' +
       /* opts.cycle 给了几个值，那颗 ▾ 就在这几个值之间轮（2026-12-08 按用户要求）：
          拖尾的「长度」用它做三态 —— 一个值=固定、两个值=随机、曲线=生命周期内长度。
@@ -26032,8 +26056,8 @@ window.addEventListener('unhandledrejection', function (event) {
          第一行标签「大小 X」带锁（点它合回去），第二行标签就一个「y」
          （和数学里的 x / y 轴一致，不再重复写「大小」）。
          第二行**不再挂锁** —— 两行都挂会显得重复，而合回去的机会留一个就够。 */
-      fModeRow('大小 X', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY=true', labelToggle: { path: 'base.scaleXY' } }) +
-      fModeRow('y', 'base.scaleYMode', 'base.scaleYMin', 'base.scaleYMax', { step: 0.1, min: 0.01, fixedPath: 'base.scaleY', when: 'base.scaleXY=true' }) +
+      fModeRow('大小', 'base.scaleMode', 'base.scaleMin', 'base.scaleMax', { step: 0.1, min: 0.01, fixedPath: 'base.scale', when: 'base.scaleXY=true', labelToggle: { path: 'base.scaleXY' }, axis: 'X', ariaName: '大小 X' }) +
+      fModeRow('', 'base.scaleYMode', 'base.scaleYMin', 'base.scaleYMax', { step: 0.1, min: 0.01, fixedPath: 'base.scaleY', when: 'base.scaleXY=true', axis: 'y', ariaName: '大小 y' }) +
       /* 初始角度在「面向运动」开着时整行变灰、控件连同那颗「固定 / 随机」
          切换按钮一起按不动：基准角度已经由速度方向接管，再让人能拨这个值，
          改完看不到变化，只会以为是坏了。
