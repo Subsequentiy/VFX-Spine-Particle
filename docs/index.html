@@ -15370,13 +15370,55 @@ window.addEventListener('unhandledrejection', function (event) {
     } else {
       if (back || sim.dieMode) { resetSim(); sim.dieMode = false; sim.dirty = false; }
     }
-    advanceTo(tgt);
+    /* 被别的系统触发的目标：**按时刻重放**这一次重算期间收集到的触发事件
+       （2026-12-17 修「出生触发子粒子不生效」）。
+       不能只 `advanceTo(tgt)` —— 目标自己那套发射被压制（见 stepSim 的 asSubTarget），
+       它的粒子**只来自触发**；而 reset 已经把它们清掉了，不用事件重放就一颗都不会有。
+       这正是烘焙侧一直在用的那套「记录 + 重放」（见 subReplayDrainUpTo），
+       现在预览走同一套，两边不会再分叉。 */
+    if (!subReplayPreview(systems[i], tgt)) advanceTo(tgt);
     unfocusSim();
+  }
+
+  /* 预览侧的「触发事件重放」（2026-12-17）：把 `subReplay` 里属于本系统、
+     时刻 ≤ tgt 的事件按时间顺序放出来，中间该推进的时刻照常 `advanceTo`，
+     最后再推到 tgt。返回 true = 已经处理过（调用方就不要再 advanceTo 了）。
+     ⚠️ 事件**不从队列里删** —— 一次 seek 可能要对同一个目标重放多次
+        （来回拖动播放头），而队列在每次 stepAllTo 开头整体重建。 */
+  function subReplayPreview(target, tgt) {
+    if (!target || !subReplay || !subReplay.length) return false;
+    var evs = [];
+    for (var i = 0; i < subReplay.length; i++) {
+      var ev = subReplay[i];
+      if (ev.targetId === target.id && ev.t <= tgt + 1e-9) evs.push(ev);
+    }
+    if (!evs.length) return false;
+    evs.sort(function (a, b) { return a.t - b.t; });
+    for (var k = 0; k < evs.length; k++) {
+      var e2 = evs[k];
+      if (e2.t > sim.t + 1e-9) advanceTo(e2.t);
+      var cnt = Math.max(1, Math.round(Number(e2.count) || 1));
+      var bId = (sim.subBatchSeq = (sim.subBatchSeq || 0) + 1);
+      subDepth++;
+      try {
+        for (var m = 0; m < cnt; m++) spawnOne({ x: e2.x, y: e2.y }, bId);
+      } finally { subDepth--; }
+    }
+    advanceTo(tgt);
+    return true;
   }
 
   /* 把画布上所有系统推到 target 秒（时间轴只有一条，共用同一个播放头）。 */
   function stepAllTo(target) {
-    for (var i = 0; i < systems.length; i++) stepOne(i, target);
+    /* 预览也开一条触发事件队列（2026-12-17）：和烘焙的 subReplay 同一套机制 ——
+       源系统这一轮算的时候把触发事件记进来，轮到目标系统算时按时刻重放。
+       ⚠️ 用完必须清回 null：不然之后的零散 stepSim（拖发射器、烘焙以外的小重算）
+          会继续往里写，队列越积越多。 */
+    var prevReplay = subReplay;
+    subReplay = [];
+    try {
+      for (var i = 0; i < systems.length; i++) stepOne(i, target);
+    } finally { subReplay = prevReplay; }
   }
 
   /* 进入「死亡」预览的起点：预热一个周期拿到稳态，然后把发射关掉。
@@ -15775,6 +15817,9 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 子发射的**批次号**（2026-12-17）：每触发一次 +1，同一次触发生出来的
          那批粒子共用同一个号。导出时按它把一批粒子归到一根分组骨骼下面。 */
       subBatchSeq: 0,
+      /* 这一轮模拟里「第一次碰撞」发生的时刻（秒），没撞过是 null。
+         时间轴里被碰撞触发的系统按它决定条的起点（2026-12-17）。 */
+      subFirstHit: null,
       /* 导出「结束衔接动画」时把发射关掉，让现存的粒子自然死光。 */
       mute: false,
       /* 「死亡」预览用的标记（2026-11-12）：这一份 sim 当前是不是处在
@@ -16001,6 +16046,8 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 子发射的批次号也归零（2026-12-17）：每次重算都从「第 0 批」开始，
        导出分批才能和预览一致。 */
     sim.subBatchSeq = 0;
+    /* 第一次碰撞时刻也清掉：它只对「这一轮模拟」有意义（时间轴画条要用） */
+    sim.subFirstHit = null;
     sim.mute = false;
     /* 重置之后还没推过任何一拍。预热那段 advanceTo 会把标记立起来，
        但它最后又把 sim.t 拨回 0，所以下面两个出口都要重新清掉 ——
@@ -16567,6 +16614,10 @@ window.addEventListener('unhandledrejection', function (event) {
       var ti = subTargetIndex(s, cfg.targetId);
       if (ti < 0) continue;
       if (kind === 'collision') {
+        /* 记下「这一轮模拟里第一次碰撞的时刻」（2026-12-17）：时间轴里被碰撞触发的
+           系统要把条画在**真实碰撞那一刻**，而不是源系统的总时长上。
+           只记第一次（后面更晚的碰撞不覆盖），resetSim 时清空。 */
+        if (sim.subFirstHit == null) sim.subFirstHit = Number(sim.t) || 0;
         var limit = Math.max(1, Math.round(Number(cfg.collisionLimit) || 1));
         var key = '_subCol' + si;
         p[key] = (p[key] || 0) + 1;
@@ -16595,13 +16646,28 @@ window.addEventListener('unhandledrejection', function (event) {
          ⚠️ 证据（参考站2 导出的 Spine JSON）：源 3 颗 × 目标 burstCount 5 → 目标骨骼 15 根
             = 3 × 5；我把源改成 1 颗 → 3 根（每次仍按目标的 burstCount）。 */
       var back = simIndex;
+      /* ⚠️ 预览（`subReplay` 非空）下**只记事件、不直接往目标的 sim 里写粒子**：
+         目标系统这一轮还没轮到自己算（stepAllTo 是按 systems 顺序一个个算的），
+         等它算的时候 `stepOne` 会 `resetSim()`（新建/待重算）把刚写进去的清掉；
+         就算不清，它自己那套发射也被压制着（asSubTarget），一帧后照样空。
+         所以统一成「源系统记事件 → 目标系统算的时候按时刻重放」
+         （见 subReplayPreview）—— 和烘焙侧 `subReplayDrainUpTo` 完全同一套。
+         烘焙（`subReplay` 为 null 时走 subReplayDrainUpTo）不受影响。
+         实测证据：出生触发在预览里一直是 0 颗，而事件其实记下了
+         （emit: ti=1, target=Particle System 2, count=5）—— 就是被目标的重算清掉了。 */
+      if (subReplay) {
+        /* 事件已在上面 push 过（含 t / targetId / x,y / count）。
+           批次号不在这里定，由**重放那一侧**（subReplayPreview / subReplayDrainUpTo）
+           按系统自己的 subBatchSeq 递增分配 —— 预览与导出因此天然一致。 */
+        return;
+      }
       focusSim(ti);
       subDepth++;
       /* 给这一批子粒子打个**批次号**（2026-12-17 按用户要求）：
-         导出时要把「同一次触发生出来的那一批」归到一根分组骨骼下面
-         （`Particle System 2_GEN` → `<名>_G0`、`<名>_G1` …，每批一根）。
+         导出时把「同一次触发生出来的那一批」归到一根分组骨骼下面
+         （`Particle System 2_GEN` → `<名>_G1`、`<名>_G2` …，每批一根）。
          `subBatchSeq` 按系统各记一份（存在 sim 上，复位时清 0），
-         源粒子每触发一次就 +1 —— 所以「触发 2 次」= 批次 0 和 1 两批。 */
+         源粒子每触发一次就 +1 —— 所以「触发 2 次」= 第 1、2 两批。 */
       var batchId = (sim.subBatchSeq = (sim.subBatchSeq || 0) + 1);
       try {
         for (var k2 = 0; k2 < emitCount; k2++) spawnOne(ov, batchId);
@@ -22150,7 +22216,20 @@ window.addEventListener('unhandledrejection', function (event) {
         var cfg = md.subs[j];
         if (!cfg || String(cfg.targetId || '') !== target.id) continue;
         var timing = String(cfg.timing || '');
-        var at = (timing === 'birth') ? 0 : naturalDuration(src);
+        var at;
+        if (timing === 'birth') at = 0;
+        else if (timing === 'collision') {
+          /* 碰撞触发：**不能**拿「源系统总时长」当触发点（2026-12-17 用户报
+             「碰撞时子粒子已经触发，但子粒子的时间轴不对」）。
+             碰撞发生在粒子碰到碰撞体的那一瞬 —— 可能是 0.3 秒，也可能永远不发生。
+             这里直接读**模拟里真实记下的第一次碰撞时刻**（`sim.subFirstHit`）：
+             由 subEmit 在 kind==='collision' 时写进源系统的 sim，每次 resetSim 清掉，
+             所以它永远跟着当前这一轮模拟走。读不到（还没算过 / 一次都没撞上）
+             就退回 0 —— 让条从 0 开始画，总比画在「源烧完」那个错误位置上强。 */
+          at = (src && sims[systems.indexOf(src)] && sims[systems.indexOf(src)].subFirstHit != null)
+            ? Number(sims[systems.indexOf(src)].subFirstHit) : 0;
+          if (!(at >= 0)) at = 0;
+        } else at = naturalDuration(src);
         var fr = Math.round(at * SPINE_FPS);
         if (best < 0 || fr < best) best = fr;
       }
