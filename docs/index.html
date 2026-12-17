@@ -2653,6 +2653,16 @@ body.particle-active .sidebar { display: none !important; }
 .pt-life-range .pt-num { width: 44px; flex: 1 1 0; height: 22px; font-size: 10.5px; }
 .pt-life-range .pt-color { flex: 1 1 0; width: auto; min-width: 0; }
 .pt-life-dash { font-size: 10px; color: var(--dim); }
+/* 「生命周期内缩放」分离 XY 之后的两行（2026-12-17 方案 A）：
+   · 「范围 Y」那一行只是多出来的一行，样式沿用 .pt-life-range
+   · 上面那条「编辑 X | 编辑 Y」的切换 + 曲线头部的锁 */
+.pt-life-range-y { margin-top: -1px; }
+.pt-life-axis { display: flex; align-items: center; gap: 4px; }
+.pt-life-axis .pt-seg { flex: 1 1 auto; }
+.pt-life-axis .pt-seg button { height: 20px; font-size: 10.5px; }
+/* 曲线头部的锁（和基础属性「大小」那颗同款，但头部是 space-between 布局，
+   所以给名字和锁包一小组，锁紧跟在名字后面 —— 见 fLifeCurve 的 head） */
+.pt-life-head .pt-lock { margin-left: 0; }
 .pt-life-reset {
   width: 22px; height: 22px; flex: none; padding: 0;
   border: 1px solid var(--line); border-radius: 5px;
@@ -14839,6 +14849,15 @@ window.addEventListener('unhandledrejection', function (event) {
         /* interp = 点与点之间怎么连：'linear' 直线（默认，和以前逐字节相同）、
            'bezier' 平滑曲线（见 bezierAt）。界面是「预设」右边那颗两段按钮。 */
         scale: { on: false, min: 0, max: 1, interp: 'linear', curve: [[0, 1], [1, 1]] },
+        /* 「生命周期内缩放」的 **X / Y 分离开关**（2026-12-17 按用户要求加，方案 A）。
+           默认 false = 两轴共用 `life.scale` 那条曲线（老工程 / 老效果逐字节不变）。
+           打开后 Y 轴吃自己的 `life.scaleY`（下面那份独立配置）。
+           ⚠️ 它和基础属性那把 `base.scaleXY`（出生大小是否分离）是**两个独立开关**，
+              互不影响：出生大小可以分离、生命期缩放不分离，反之亦然。 */
+        scaleXY: false,
+        /* Y 轴的生命期缩放曲线（只有 scaleXY 打开时才读，见 lifeScaleYCfg）。
+           结构照 `life.scale`：on / min / max / interp / curve。默认平线 1。 */
+        scaleY: { on: true, min: 0, max: 1, interp: 'linear', curve: [[0, 1], [1, 1]] },
         speed: { on: false, min: 0, max: 1, interp: 'linear', curve: [[0, 1], [1, 1]] },
         /* 生命周期内旋转：上下两条曲线围成一条带子（同 AE 角速度的上下限），
            每颗粒子在这条带子里取一个固定的随机比例，所以「有的正转、有的反转、
@@ -18328,10 +18347,30 @@ window.addEventListener('unhandledrejection', function (event) {
     return lifeCurveAt(cfg, 'curve', u);
   }
 
+  /* 「生命周期内缩放」的 Y 轴配置（2026-12-17 按用户要求支持分离 XY，方案 A）。
+     `life.scaleY` 是独立的一套：{ on, min, max, interp, curve, curve2 }。
+     分离开关是 `life.scaleXY`（默认 false）—— 关着时**完全不读这里**，
+     返回 null，调用方就用 X 那一份，行为与以前逐字节相同。 */
+  function lifeScaleYCfg(mainCfg) {
+    var life = sys().life;
+    if (!life || !life.scaleXY) return null;
+    if (!life.scaleY || typeof life.scaleY !== 'object') life.scaleY = newLifeScaleY();
+    var y = life.scaleY;
+    /* 没曲线点时补一条平线（和主曲线同样的兜底，避免画布 / 采样拿到空数组） */
+    if (!Array.isArray(y.curve) || y.curve.length < 2) y.curve = [[0, 1], [1, 1]];
+    return y;
+  }
+  function newLifeScaleY() {
+    return { on: true, min: 0, max: 2, interp: 'bezier', curve: [[0, 1], [1, 1]] };
+  }
+
   function lifeScale(cfg, u) {
     if (!cfg || !cfg.on) return [1, 1];
     var x = lifeCurveAt(cfg, 'curve', u);
-    return [x, x];
+    /* 分离后 Y 吃自己那条曲线；没分离 / Y 关着时两轴同值（和以前完全一样）。 */
+    var yc = lifeScaleYCfg(cfg);
+    if (!yc || !yc.on) return [x, x];
+    return [x, lifeCurveAt(yc, 'curve', u)];
   }
 
   /* 生命周期内旋转：上下两条曲线围出一条带子（同 AE 角速率的上下限）。
@@ -23361,21 +23400,61 @@ window.addEventListener('unhandledrejection', function (event) {
     opts = opts || {};
     var base = opts.pathBase || ('life.' + key);
     var path = base;
+    /* 「生命周期内缩放」支持 X / Y 分离（2026-12-17 按用户要求，方案 A）：
+       only=scale 时才发那颗锁（`life.scaleXY`）；
+       分离后多一行「范围 Y」（`life.scaleY.min/max`），画布画两条线
+       （X 紫 / Y 金，见 drawLifeCanvas 里 key==='scale' 那段），
+       预设 / 插值 / 选点作用于**当前轴**（`lifeAxis`：'x' | 'y'，
+       由画布上方那颗 X / Y 小切换控制，见 fLifeAxisSwitch）。 */
+    var isScale = (key === 'scale');
+    var xy = isScale && sys().life && !!sys().life.scaleXY;
+    var yBase = isScale ? 'life.scaleY' : '';
     return '<div class="pt-life" data-life="' + key + '"' +
       (opts.when ? ' data-when="' + opts.when + '"' : '') +
       (opts.offWhen ? ' data-off-when="' + opts.offWhen + '"' : '') + '>' +
       '<div class="pt-life-head"><span class="pt-life-name">' + title + '</span>' +
+      (isScale
+        ? '<button class="pt-lock" type="button" data-label-toggle="life.scaleXY"' +
+          ' aria-label="生命周期内缩放：分离 / 合并 X Y 轴" aria-pressed="' + (xy ? 'true' : 'false') + '">' +
+          '<span class="pt-lock-ico" aria-hidden="true"></span></button>'
+        : '') +
       '<label class="pt-switch"><input type="checkbox" data-path="' + path + '.on" data-kind="check" aria-label="' + title + '"><i></i></label>' +
       '</div>' +
       '<div class="pt-life-body" data-when="' + path + '.on=true">' +
-      '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
+      '<div class="pt-life-range"><span class="pt-life-range-label">' + (xy ? '范围 X' : '范围') + '</span>' +
       '<input class="pt-num" type="number" step="' + step + '" data-path="' + path + '.min" data-kind="num" aria-label="范围下限">' +
       '<span class="pt-life-dash">-</span>' +
       '<input class="pt-num" type="number" step="' + step + '" data-path="' + path + '.max" data-kind="num" aria-label="范围上限">' +
       '<button class="pt-life-reset" type="button" data-life-reset="' + key + '">&#8635;</button></div>' +
+      /* 分离后多出来的「范围 Y」行（只在 scale 且开了 scaleXY 时出现） */
+      (xy
+        ? '<div class="pt-life-range pt-life-range-y"><span class="pt-life-range-label">范围 Y</span>' +
+          '<input class="pt-num" type="number" step="' + step + '" data-path="' + yBase + '.min" data-kind="num" aria-label="Y 范围下限">' +
+          '<span class="pt-life-dash">-</span>' +
+          '<input class="pt-num" type="number" step="' + step + '" data-path="' + yBase + '.max" data-kind="num" aria-label="Y 范围上限">' +
+          '<button class="pt-life-reset" type="button" data-life-reset="scaleY">&#8635;</button></div>'
+        : '') +
+      /* 分离后曲线编辑（预设 / 插值 / 选点）是「按当前轴」的一一在下面这个
+         data-axis-for 容器里，syncControls 会把控件跟着 lifeAxis 同步/改写。 */
+      '<div data-axis-for="' + key + '"' + (xy ? '' : ' data-axis-off="1"') + '>' +
+      fLifeAxisSwitch(key, xy) +
       fLifePresetRow(key, title) +
       '<canvas class="pt-curve" data-curve="' + key + '"></canvas>' +
       fLifePoint(key) +
+      '</div>' +
+      '</div></div>';
+  }
+
+  /* 分离 XY 后：预设 / 插值 / 选点要作用于「当前轴」。X / Y 两轴共用同一套控件，
+     靠 `lifeAxis`（'x' / 'y'）记住现在编辑哪条 —— 这里只发那颗切换按钮；
+     切换本身在 onLifeAxisSwitch 里，值同步在 syncControls。 */
+  function fLifeAxisSwitch(key, xy) {
+    if (!xy) return '';
+    return '<div class="pt-life-axis" data-life-axis="' + key + '">' +
+      '<span class="pt-life-range-label">编辑</span>' +
+      '<div class="pt-seg" role="group" aria-label="当前编辑哪个轴">' +
+      '<button type="button" data-life-axis-val="x">X</button>' +
+      '<button type="button" data-life-axis-val="y">Y</button>' +
       '</div></div>';
   }
 
@@ -23495,6 +23574,14 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     var life = sys().life;
     if (!life) return null;
+    /* Y 轴的生命期缩放曲线（2026-12-17）：它不在 life 的顶层键里（叫 life.scaleY），
+       所以单独认一下 —— 返回的同样是**模型对象的引用**（画布拖点直接改到模型）。 */
+    if (key === 'scaleY') {
+      if (!life.scaleY || typeof life.scaleY !== 'object') life.scaleY = newLifeScaleY();
+      var syc = life.scaleY;
+      if (!Array.isArray(syc.curve) || syc.curve.length < 2) syc.curve = [[0, 1], [1, 1]];
+      return syc;
+    }
     return life[key] || null;
   }
 
@@ -23531,6 +23618,14 @@ window.addEventListener('unhandledrejection', function (event) {
     var ctx = canvas.getContext('2d');
     var lo = lifeBounds(cfg)[0];
     var hi = lifeBounds(cfg)[1];
+    /* 「生命周期内缩放」分离 XY 时：纵轴刻度取**两轴范围的并集**，
+       这样两条曲线都能完整落在画布里（各自的范围可能差得很远，比如 X 0~1、Y 0~2）。 */
+    var syc = (key === 'scale') ? lifeScaleYCfg(cfg) : null;
+    if (syc) {
+      var yb = lifeBounds(syc);
+      if (yb[0] < lo) lo = yb[0];
+      if (yb[1] > hi) hi = yb[1];
+    }
     function toX(u) { return box.x0 + clamp(u, 0, 1) * box.pw; }
     function toY(v) { return box.y0 + box.ph - (clamp(v, lo, hi) - lo) / (hi - lo) * box.ph; }
 
@@ -23559,7 +23654,14 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 双曲线的 key 用 curveFields 判断，不再硬编码只认 'spin'
        （2026-12-12：漩涡的「方向速度」也是双曲线；而「旋转速度」是单曲线，
         所以它走 else 分支、只画一条绿线）。 */
-    if (curveFields(key).length > 1) {
+    /* 「生命周期内缩放」分离 XY（2026-12-17 方案 A）：一块画布上**画两条线** ——
+       X 走主配置（`life.scale`）、Y 走它自己那份（`life.scaleY`）。
+       每条曲线各自带 `cfg`，所以下面的取样 / 选点都按 `cu.cfg || cfg` 走
+       （别的 key 只有一条线，`cfg` 留空即沿用主配置，行为与以前逐字节相同）。 */
+    if (syc) {
+      curves.push({ cfg: cfg, axis: 'x', field: 'curve', pts: cfg.curve, color: '#a78bfa', tag: 'X' });
+      curves.push({ cfg: syc, axis: 'y', field: 'curve', pts: syc.curve, color: '#f0b862', tag: 'Y' });
+    } else if (curveFields(key).length > 1) {
       /* 双曲线：先在上曲线和下曲线之间铺一层带色（同参考图里那条红带子），
          再把两条线各自描出来。带子用半透明填充，叠在网格上也能看清
          「哪一段转速范围宽、哪一段窄」。 */
@@ -23598,13 +23700,15 @@ window.addEventListener('unhandledrejection', function (event) {
       for (var s = 0; s <= N; s++) {
         var u = s / N;
         var px = toX(u);
-        var py = toY(lifeCurveAt(cfg, cu.field, u));
+        var py = toY(lifeCurveAt(cu.cfg || cfg, cu.field, u));
         if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
       ctx.stroke();
       (cu.pts || []).forEach(function (pt, idx) {
         var last = idx === 0 || idx === cu.pts.length - 1;
-        var sel = lifeSel && lifeSel.key === key && lifeSel.which === cu.field && lifeSel.index === idx;
+        /* 分离 XY 时同一个 which='curve' 有两条线，靠 axis 区分是哪条的选点 */
+        var sel = lifeSel && lifeSel.key === key && lifeSel.which === cu.field && lifeSel.index === idx &&
+          (lifeSel.axis || 'x') === (cu.axis || 'x');
         /* 选中点套一圈橙色光环，照用户给的图 2（那圈橙色就是「现在拖的是这个点」）。 */
         if (sel) {
           ctx.beginPath();
@@ -23626,8 +23730,8 @@ window.addEventListener('unhandledrejection', function (event) {
          左手柄控「进入这一点的角度」、右手柄控「离开这一点的角度」，
          画成蓝色空心小圆圈 + 一根细连线，就是图 2 里那两颗蓝点。首点的
          左手柄和尾点的右手柄没有相邻段可调，不画（bezierHandlePos 返回 null）。 */
-      if (curveInterp(cfg) === 'bezier' && lifeSel && lifeSel.key === key &&
-        lifeSel.which === cu.field) {
+      if (curveInterp(cu.cfg || cfg) === 'bezier' && lifeSel && lifeSel.key === key &&
+        lifeSel.which === cu.field && (lifeSel.axis || 'x') === (cu.axis || 'x')) {
         var hIdx = lifeSel.index;
         var hPt = (cu.pts || [])[hIdx];
         if (hPt) {
@@ -23655,6 +23759,14 @@ window.addEventListener('unhandledrejection', function (event) {
     });
     ctx.globalAlpha = 1;
 
+    if (key === 'scale' && syc) {
+      /* 分离 XY：标一下哪条是 X、哪条是 Y（颜色不同，选点时也要一眼认出来）。 */
+      ctx.font = '9px monospace';
+      ctx.fillStyle = '#a78bfa';
+      ctx.fillText('X', box.x0 + 3, box.y0 + 9);
+      ctx.fillStyle = '#f0b862';
+      ctx.fillText('Y', box.x0 + 3, box.y0 + 19);
+    }
     if (key === 'spin') {
       /* 双曲线在画布左上角标一下哪条是上、哪条是下（两条线颜色不同，
          但选点时还是要一眼看出「我拖的是哪一条」）。 */
@@ -23933,20 +24045,31 @@ window.addEventListener('unhandledrejection', function (event) {
     var rect = canvas.getBoundingClientRect();
     var lo = lifeBounds(cfg)[0];
     var hi = lifeBounds(cfg)[1];
+    /* 「生命周期内缩放」分离 XY 时：纵轴取两轴范围的**并集**（和 drawLifeCanvas
+       同一个算法），命中测试才会和画出来的位置对得上。 */
+    var sycP = (key === 'scale') ? lifeScaleYCfg(cfg) : null;
+    if (sycP) {
+      var ybP = lifeBounds(sycP);
+      if (ybP[0] < lo) lo = ybP[0];
+      if (ybP[1] > hi) hi = ybP[1];
+    }
     var px = clientX - rect.left;
     var py = clientY - rect.top;
     var u = (px - box.x0) / box.pw;
     var v = lo + (1 - (py - box.y0) / box.ph) * (hi - lo);
     /* 双曲线要先把缺的 curve2 补齐，否则第一次点画布会找不到点 */
     if (key === 'spin') spinCfg(cfg);
-    var list = curveFields(key).map(function (f) { return { which: f, pts: cfg[f] }; });
+    /* 分离 XY：两条线（X 主配置 / Y 自己的配置）各自列出来，命中时把 axis 带出去 */
+    var list = sycP
+      ? [{ which: 'curve', pts: cfg.curve, axis: 'x' }, { which: 'curve', pts: sycP.curve, axis: 'y' }]
+      : curveFields(key).map(function (f) { return { which: f, pts: cfg[f] }; });
     var best = null;
     list.forEach(function (c) {
       (c.pts || []).forEach(function (pt, idx) {
         var dx = (pt[0] - u) * box.pw;
         var dy = (pt[1] - v) / (hi - lo) * box.ph;
         var d = Math.sqrt(dx * dx + dy * dy);
-        if (d <= 8 && (!best || d < best.d)) best = { which: c.which, index: idx, d: d };
+        if (d <= 8 && (!best || d < best.d)) best = { which: c.which, index: idx, d: d, axis: c.axis || 'x' };
       });
     });
     /* 手柄的命中优先于点（2026-11-03 第二十九轮）：手柄小圆圈比点还小，
@@ -23963,12 +24086,18 @@ window.addEventListener('unhandledrejection', function (event) {
         var ddy = (hp.v - v) / (hi - lo) * box.ph;
         var dd = Math.sqrt(ddx * ddx + ddy * ddy);
         if (dd <= 9 && (!handle || dd < handle.d)) {
-          handle = { which: lifeSel.which, index: lifeSel.index, side: side, d: dd };
+          handle = { which: lifeSel.which, index: lifeSel.index, side: side, d: dd, axis: lifeSel.axis || 'x' };
         }
       });
     }
-    if (handle) return { cfg: cfg, box: box, lo: lo, hi: hi, u: u, v: v, key: key, hit: null, handle: handle };
-    return { cfg: cfg, box: box, lo: lo, hi: hi, u: u, v: v, key: key, hit: best, handle: null };
+    /* ⚠️ 返回的 `cfg` 必须是**选中那一点所属那条线**的配置（2026-12-17）：
+       分离 XY 时同一个 which='curve' 有 X / Y 两条线，拖点要改的是对应的那一份。
+       所以这里按 hit.axis / lifeSel.axis 换成 life.scaleY 那一份。 */
+    var outCfg = cfg;
+    var outAxis = (best && best.axis) || (handle && lifeSel && lifeSel.axis) || 'x';
+    if (key === 'scale' && sycP && outAxis === 'y') outCfg = sycP;
+    if (handle) return { cfg: outCfg, box: box, lo: lo, hi: hi, u: u, v: v, key: key, hit: null, handle: handle, axis: outAxis };
+    return { cfg: outCfg, box: box, lo: lo, hi: hi, u: u, v: v, key: key, hit: best, handle: null, axis: outAxis };
   }
 
   function setLifePreset(key, value) {
@@ -24149,6 +24278,69 @@ window.addEventListener('unhandledrejection', function (event) {
 
   var lifeSel = null;  // { key, which, index }
 
+  /* ===== 「生命周期内缩放」的 X / Y 分离（2026-12-17 按用户要求，方案 A）=====
+     `lifeAxis` 记住**当前在编辑哪条轴**（'x' / 'y'）。它只是界面状态，不进模型。
+     `lifeKeyForAxis(key)` 把界面上的曲线 key 翻成真正要操作的模型配置 key：
+       · 只有 key === 'scale' 且 `life.scaleXY` 打开时才可能翻成 'scaleY'；
+       · 其它曲线（speed / spin / opacity / color / count / follow …）原样返回。
+     于是**所有已有的编辑入口**（预设 / 插值 / 复制粘贴 / 重置 / 选点）
+     只要在开头套一层 `lifeKeyForAxis(...)`，就自动作用于当前轴 ——
+     不必给每个入口都写一遍「如果是 Y 就换对象」。 */
+  var lifeAxis = 'x';
+
+  function lifeKeyForAxis(key) {
+    if (key !== 'scale') return key;
+    var life = sys().life;
+    if (!life || !life.scaleXY) return key;
+    return (lifeAxis === 'y') ? 'scaleY' : 'scale';
+  }
+
+  function onLifeAxisSwitch(btn) {
+    var want = btn.getAttribute('data-life-axis-val') === 'y' ? 'y' : 'x';
+    if (lifeAxis === want) return;
+    lifeAxis = want;
+    /* 换轴后：选中的点作废（它属于原来的那条曲线），画布和控件一起刷新。 */
+    lifeSel = null;
+    syncLifeAxisBtns();
+    syncLifePresetAndInterp();
+    syncAllLifePoints();
+    drawLifeCanvases();
+    status(want === 'y' ? '生命周期内缩放：正在编辑 Y 轴曲线' : '生命周期内缩放：正在编辑 X 轴曲线', 1400);
+  }
+
+  /* X / Y 切换按钮的高亮（哪条轴在编辑） */
+  function syncLifeAxisBtns() {
+    if (!dom.right) return;
+    Array.prototype.forEach.call(dom.right.querySelectorAll('[data-life-axis]'), function (wrap) {
+      Array.prototype.forEach.call(wrap.querySelectorAll('[data-life-axis-val]'), function (b) {
+        var on = b.getAttribute('data-life-axis-val') === lifeAxis;
+        b.classList[on ? 'add' : 'remove']('active');
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    });
+  }
+
+  /* 预设下拉 + 插值按钮：跟着当前轴显示/同步。
+     key 固定是 'scale'（DOM 上的 data-* 属性不随轴变），只在**读写值**时
+     通过 lifeKeyForAxis 换对象。 */
+  function syncLifePresetAndInterp() {
+    if (!dom.right) return;
+    var k = lifeKeyForAxis('scale');
+    var cfg = lifeCfg(k);
+    var sel = dom.right.querySelector('select[data-life-preset="scale"]');
+    if (sel && cfg) {
+      var v = matchLifePreset(k, cfg);
+      if (sel.value !== v) sel.value = v;
+    }
+    var seg = dom.right.querySelector('[data-interp="scale"]');
+    if (seg && cfg) {
+      var mode = curveInterp(cfg);
+      Array.prototype.forEach.call(seg.querySelectorAll('[data-interp-val]'), function (btn) {
+        btn.classList[btn.getAttribute('data-interp-val') === mode ? 'add' : 'remove']('active');
+      });
+    }
+  }
+
   function lifePointRow(key) {
     return dom.right ? dom.right.querySelector('[data-life-pt="' + key + '"]') : null;
   }
@@ -24170,7 +24362,8 @@ window.addEventListener('unhandledrejection', function (event) {
     if (key === 'follow') { syncFollowCurve(); return; }
     var row = lifePointRow(key);
     if (!row) return;
-    var cfg = lifeCfg(key);
+    /* 分离 XY 时选中的点可能在 Y 那条线上 —— cfg 要跟着 lifeSel.axis 换 */
+    var cfg = lifeCfg(lifeSelCfgKey(key, lifeSel && lifeSel.axis));
     var pts = cfg && lifeSel && lifeSel.key === key ? cfg[lifeSel.which] : null;
     var pt = pts && pts[lifeSel.index];
     var tag = row.querySelector('[data-pt-tag]');
@@ -24223,9 +24416,21 @@ window.addEventListener('unhandledrejection', function (event) {
     syncFollowCurve();
   }
 
-  function selectLifePoint(key, which, index) {
-    lifeSel = { key: key, which: which, index: index };
+  /* 选中某个点。`axis` 只在「生命周期内缩放」分离 XY 时有用：
+     同一个 key='scale'、same which='curve' 下有两颗点（X 那条 / Y 那条），
+     靠它记住选的是哪一条（见 drawLifeCanvas 里 cu.axis）。 */
+  function selectLifePoint(key, which, index, axis) {
+    lifeSel = { key: key, which: which, index: index, axis: axis || 'x' };
     syncAllLifePoints();
+  }
+
+  /* 选中的点到底属于哪份配置（分离 XY 时 Y 那条要读 life.scaleY） */
+  function lifeSelCfgKey(baseKey, axis) {
+    if (baseKey === 'scale' && (axis || 'x') === 'y') {
+      var life = sys().life;
+      if (life && life.scaleXY) return 'scaleY';
+    }
+    return baseKey;
   }
 
   /* 输入框改了时间 / 数值 */
@@ -24236,7 +24441,9 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!row || !lifeSel) return;
     var key = row.getAttribute('data-life-pt');
     if (key !== lifeSel.key) return;
-    var cfg = lifeCfg(key);
+    /* 分离 XY 时：选中的点可能落在 Y 那条线上 → 取 Y 的配置 */
+    var cfgKey = lifeSelCfgKey(key, lifeSel.axis);
+    var cfg = lifeCfg(cfgKey);
     var pts = cfg && cfg[lifeSel.which];
     var idx = lifeSel.index;
     if (!pts || !pts[idx]) return;
@@ -24265,7 +24472,7 @@ window.addEventListener('unhandledrejection', function (event) {
     var row = btn.closest('[data-life-pt]');
     if (!row || !lifeSel) return;
     var key = row.getAttribute('data-life-pt');
-    var cfg = lifeCfg(key);
+    var cfg = lifeCfg(lifeSelCfgKey(key, lifeSel.axis));
     var pts = cfg && cfg[lifeSel.which];
     var idx = lifeSel.index;
     if (!pts || !pts[idx]) return;
@@ -24413,10 +24620,11 @@ window.addEventListener('unhandledrejection', function (event) {
   function onCurveToolClick(event) {
     var el = event.target.closest ? event.target.closest('[data-curve-copy],[data-curve-paste]') : null;
     if (!el) return;
+    /* 复制 / 粘贴也按当前轴：Y 轴复制出来的是 Y 的曲线 */
     var cp = el.getAttribute('data-curve-copy');
-    if (cp) { onCurveCopy(cp); return; }
+    if (cp) { onCurveCopy(lifeKeyForAxis(cp)); return; }
     var ps = el.getAttribute('data-curve-paste');
-    if (ps) onCurvePaste(ps);
+    if (ps) onCurvePaste(lifeKeyForAxis(ps));
   }
 
   /* 整块被置灰时（比如「面向运动」开着时的「生命周期内旋转」）画布不能拖也不能加点。
@@ -24434,7 +24642,13 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 手柄先判（lifePointAt 里已经优先给出手柄）：拖手柄只改角度，不动选中点。 */
     if (info.handle) {
       event.preventDefault();
-      lifeDrag = { canvas: canvas, which: info.handle.which, index: info.handle.index, side: info.handle.side };
+      /* 分离 XY 时：抓到哪条线上的手柄，就把「当前编辑轴」也切过去 ——
+         否则下面的预设 / 插值 / 选点行还停在上一条轴，改的会是另一份配置。 */
+      if (key === 'scale' && (info.axis || 'x') !== lifeAxis &&
+          sys().life && sys().life.scaleXY) {
+        lifeAxis = (info.axis || 'x'); syncLifeAxisBtns(); syncLifePresetAndInterp();
+      }
+      lifeDrag = { canvas: canvas, which: info.handle.which, index: info.handle.index, side: info.handle.side, axis: info.axis || 'x' };
       try { if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId); } catch (err) { }
       return;
     }
@@ -24444,9 +24658,13 @@ window.addEventListener('unhandledrejection', function (event) {
       return;
     }
     event.preventDefault();
-    selectLifePoint(info.key, info.hit.which, info.hit.index);
+    if (key === 'scale' && (info.hit.axis || 'x') !== lifeAxis &&
+        sys().life && sys().life.scaleXY) {
+      lifeAxis = (info.hit.axis || 'x'); syncLifeAxisBtns(); syncLifePresetAndInterp();
+    }
+    selectLifePoint(info.key, info.hit.which, info.hit.index, info.hit.axis || 'x');
     drawLifeCanvas(canvas);
-    lifeDrag = { canvas: canvas, which: info.hit.which, index: info.hit.index };
+    lifeDrag = { canvas: canvas, which: info.hit.which, index: info.hit.index, axis: info.hit.axis || 'x' };
     try { if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId); } catch (err) { }
   }
 
@@ -24551,7 +24769,7 @@ window.addEventListener('unhandledrejection', function (event) {
       picked = { which: which, index: arr.indexOf(np) };
     }
     setLifePreset(info.key, 'custom');
-    if (picked && picked.index >= 0) selectLifePoint(info.key, picked.which, picked.index);
+    if (picked && picked.index >= 0) selectLifePoint(info.key, picked.which, picked.index, info.axis || 'x');
     else clearLifeSel(info.key);
     drawLifeCanvas(canvas);
     syncAllLifePoints();
@@ -24566,7 +24784,8 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!btn) return;
     var seg = btn.closest('[data-interp]');
     if (!seg) return;
-    var key = seg.getAttribute('data-interp');
+    /* 同样按当前轴翻 key（分离 XY 后插值也是**每条轴各自**的） */
+    var key = lifeKeyForAxis(seg.getAttribute('data-interp'));
     var cfg = lifeCfg(key);
     if (!cfg) return;
     var mode = btn.getAttribute('data-interp-val') === 'bezier' ? 'bezier' : 'linear';
@@ -24609,7 +24828,9 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     var sel = event.target.closest ? event.target.closest('[data-life-preset]') : null;
     if (!sel) return;
-    var key = sel.getAttribute('data-life-preset');
+    /* 分离 XY 之后，这个下拉作用于**当前编辑的那条轴**（见 lifeKeyForAxis）。
+       DOM 上的 data-life-preset 始终是 'scale'，只有这里翻成真正的模型 key。 */
+    var key = lifeKeyForAxis(sel.getAttribute('data-life-preset'));
     var preset = sel.value;
     if (preset === 'custom') {
       /* 「自定义」不是一个能手动选出来的状态：选它不动曲线，只把下拉拨回
@@ -24664,6 +24885,9 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     var btn = event.target.closest ? event.target.closest('[data-life-reset]') : null;
     if (!btn) return;
+    /* ⚠️ 这里**不套** lifeKeyForAxis：范围重置那颗 ↻ 的 key 本来就是明确的轴 ——
+       「范围 X」用 'scale'、「范围 Y」用 'scaleY'（见 fLifeCurve 里多出来的那行）。
+       套了反而会引进来「点 X 行的 ↻ 却按当前轴去重置 Y」这种错配。 */
     var key = btn.getAttribute('data-life-reset');
     var cfg = lifeCfg(key);
     if (!cfg) return;
@@ -26615,6 +26839,10 @@ window.addEventListener('unhandledrejection', function (event) {
     });
     updateVisibility();
     renderImages();
+    /* 「生命周期内缩放」分离 XY 之后，X / Y 那颗切换按钮的高亮 + 预设 / 插值
+       显示的到底是哪条轴，都跟着 `lifeAxis` 走（2026-12-17）。 */
+    syncLifeAxisBtns();
+    syncLifePresetAndInterp();
     drawLifeCanvases();
     /* 拖尾「长度」的临界值提示（2026-12-09）：改速度 / 寿命 / 长度都要重算，
        所以放在 syncControls 里（参数一动的统一刷新点）。 */
@@ -27504,10 +27732,26 @@ window.addEventListener('unhandledrejection', function (event) {
     var next = !pathGet(sys(), path);
     pathSet(sys(), path, next);
     enforceEmissionRules(path);
+    /* ⚠️ `life.scaleXY`（「生命周期内缩放」分离 XY）切换后**必须重建面板**
+       （2026-12-17）：分离多出来的「范围 Y」那一行和「编辑 X | 编辑 Y」那颗切换
+       是 buildPanels 里按 `s.life.scaleXY` **现算**出来的（不是像「大小」那三行
+       预先都渲染好、只靠 data-when 显隐）。只 syncControls 的话它们根本不存在。
+       「大小」那条路（base.scaleXY）不需要重建（三行一直在 DOM 里），
+       所以这里只对 life.scaleXY 走重建，别的 labelToggle 行行为不变。 */
+    if (path === 'life.scaleXY') {
+      buildPanels();
+      syncControls();
+      status(next ? '生命周期内缩放：已分离 X / Y 轴' : '生命周期内缩放：已合并 X / Y 轴', 1600);
+      refreshTransport();
+      scheduleResim();
+      draw();
+      return;
+    }
     syncControls();
     refreshTransport();
     scheduleResim();
     draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
     status(next ? '大小：已分离 X / Y 轴' : '大小：已合并 X / Y 轴', 1400);
   }
 
@@ -35409,6 +35653,11 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       if (event.target.closest('[data-interp-val]')) {
         onInterpClick(event);
+        return;
+      }
+      /* X / Y 切换（「生命周期内缩放」分离后的「编辑 X | 编辑 Y」那两颗按钮） */
+      if (event.target.closest('[data-life-axis-val]')) {
+        onLifeAxisSwitch(event.target.closest('[data-life-axis-val]'));
         return;
       }
       if (!event.target.closest('[data-seg]')) return;
