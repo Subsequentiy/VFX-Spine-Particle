@@ -2235,16 +2235,6 @@ body.particle-active .sidebar { display: none !important; }
 .pt-sub-item-row { cursor: default; padding-left: 22px; opacity: .92; }
 .pt-sub-branch { color: var(--muted); font-size: 11px; width: 12px; flex: none; }
 .pt-sub-name { color: color-mix(in srgb, #9ad0ff calc(var(--ui-accent-inv) * 100%), #000); }
-/* 继承的多选浮层（挂在 body 上、fixed 定位，点外面关掉） */
-.pt-sub-inh-pop {
-  position: fixed; z-index: 9000;
-  background: #171c26; border: 1px solid var(--line); border-radius: 7px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .55);
-  padding: 4px 0; font-size: 11px; color: var(--text);
-}
-.pt-sub-inh-row { display: flex; align-items: center; gap: 6px; padding: 5px 10px; cursor: pointer; }
-.pt-sub-inh-row:hover { background: #202634; }
-.pt-sub-inh-ck { width: 12px; color: #f0b862; font-size: 11px; }
 
 .pt-preset { border-top: 1px solid var(--line-soft); padding: 8px 0 2px; margin-top: 2px; }
 .pt-preset-head { display: flex; align-items: center; gap: 6px; }
@@ -15220,18 +15210,16 @@ window.addEventListener('unhandledrejection', function (event) {
            所以模型也按这个形状：
              `subOn`  总开关（布尔）
              `subs`   触发规则列表，每条 =
-                      { timing, targetId, probability, inherit, colorMode, collisionLimit }
+                      { timing, targetId, probability, collisionLimit }
              · timing：'birth' 出生 / 'death' 死亡 / 'collision' 碰撞
              · targetId：目标粒子系统的 id（**不是下标**）
-             · inherit：**多选**，一个数组 —— 照参考站2 的选项目录：
-                  无（默认）= `[]`（只继承位置，位置本来就是触发点）
-                  所有属性   = `['all']`
-                  颜色 / 大小 / 旋转 / 生命周期 = 上述四项的任意组合
-             · colorMode：'add' 相加 / 'replace' 替换（只有继承里含「颜色」时才用）
              · collisionLimit：碰撞触发次数上限（每个源粒子最多几次）
+           ⚠️ 子粒子只取「触发点那颗粒子的位置」，速度/大小/旋转/生命/颜色都用目标系统
+              自己的参数 —— 2026-12-17 按用户要求**删掉了「继承」功能**
+              （界面、模型字段 `inherit` / `colorMode`、模拟与绘制里的颜色覆盖全部移除）。
            ⚠️ 目标不能指回自己（自己生自己会瞬间打满粒子上限）；序列帧系统也不能当目标。
-           ⚠️ 老工程里存的是**单条** `modifiers.sub`（对象，inherit 是 'none'/'all' 字符串）——
-              applyProject 里会把它迁进 `subs[0]` 并把 inherit 翻译成数组，老工程照样工作。 */
+           ⚠️ 老工程里存的是**单条** `modifiers.sub`（对象）——
+              applyProject 里会把它迁进 `subs[0]`，老工程照样工作。 */
         subOn: false,
         subs: []
       },
@@ -16565,19 +16553,6 @@ window.addEventListener('unhandledrejection', function (event) {
     return names;
   }
 
-  /* 这一条规则要继承哪些属性（**多选**，照参考站2）：
-     `inherit` 是数组。老工程 / 旧写法可能是字符串 'none' / 'all' —— 一并兼容。 */
-  function subInheritParts(cfg) {
-    var raw = cfg && cfg.inherit;
-    if (typeof raw === 'string') {
-      return (raw === 'all') ? ['color', 'size', 'rot', 'life'] : [];
-    }
-    if (!Array.isArray(raw) || !raw.length) return [];
-    if (raw.indexOf('all') >= 0) return ['color', 'size', 'rot', 'life'];
-    return raw.filter(function (k) {
-      return k === 'color' || k === 'size' || k === 'rot' || k === 'life';
-    });
-  }
 
   /* kind：'birth' / 'death' / 'collision'；p 是触发的那颗粒子（碰撞次数上限记在它身上）。
      2026-12-16 改成**遍历列表**：`modifiers.subOn` 是总开关，`modifiers.subs` 是多条规则
@@ -16606,25 +16581,15 @@ window.addEventListener('unhandledrejection', function (event) {
                          Math.round(sim.t * SPINE_FPS));
         if (roll >= prob) continue;
       }
-      var parts = subInheritParts(cfg);
+      /* 子粒子只取**触发点那颗粒子的位置**，速度 / 大小 / 旋转 / 生命周期 / 颜色
+         全部用**目标系统自己的参数** —— 这样目标系统就是一个纯粹被"点着"的发射器。
+         （2026-12-17 按用户要求**删掉「继承」功能**：原先这里会按 `inherit` 勾选项
+          把源粒子的速度/大小/旋转/生命/颜色一起带过去，界面和模型字段都一并删了。） */
       var ov = { x: p.x, y: p.y };
-      if (parts.length) {
-        /* 速度始终给（「继承」里没有单独的速度项：位置 + 动作是一体的；
-           参考站2 的「所有属性」包含它）。大小 / 旋转 / 生命周期 / 颜色 按选中项。 */
-        ov.vx = p.vx; ov.vy = p.vy;
-        if (parts.indexOf('size') >= 0) ov.scale = p.scale;
-        if (parts.indexOf('rot') >= 0) ov.rot = p.rot;
-        if (parts.indexOf('life') >= 0) ov.life = p.life;
-        if (parts.indexOf('color') >= 0) {
-          ov.color = p.color;                              /* 生下来就带上源粒子的颜色 */
-          ov.colorMode = String(cfg.colorMode || 'add');
-        }
-      }
-      /* 导出重放：记下「这一刻、往这个目标、这个位置速度大小」（还有这一次要生几颗） */
+      /* 导出重放：记下「这一刻、往这个目标、这个位置」（还有这一次要生几颗） */
       var emitCount = subEmitCount(systems[ti]);
       if (subReplay) subReplay.push({ t: sim.t, targetId: cfg.targetId, x: ov.x, y: ov.y,
-        vx: ov.vx, vy: ov.vy, scale: ov.scale, rot: ov.rot, life: ov.life,
-        color: ov.color, colorMode: ov.colorMode, count: emitCount, srcName: s.name });
+        count: emitCount, srcName: s.name });
       /* 触发：和**参考站2 一致**—— 每颗源粒子的事件让目标系统**执行一次完整发射**
          （按目标自己的爆发数量 `target.emission.count` 颗），不是只生一颗。
          ⚠️ 证据（参考站2 导出的 Spine JSON）：源 3 颗 × 目标 burstCount 5 → 目标骨骼 15 根
@@ -16676,8 +16641,8 @@ window.addEventListener('unhandledrejection', function (event) {
       subDepth++;
       try {
         for (var k2 = 0; k2 < cnt; k2++) {
-          spawnOne({ x: ev.x, y: ev.y, vx: ev.vx, vy: ev.vy, scale: ev.scale,
-            rot: ev.rot, life: ev.life, color: ev.color, colorMode: ev.colorMode }, drainBatch);
+          /* 只带位置（「继承」删除后事件里也不再记速度/大小等，见 subEmit）。 */
+          spawnOne({ x: ev.x, y: ev.y }, drainBatch);
         }
       }
       finally { subDepth--; }
@@ -16746,10 +16711,7 @@ window.addEventListener('unhandledrejection', function (event) {
       scale = Math.max(0, Number(ov.scale));
       scaleY = scale;
     }
-    /* 旋转 / 生命周期 的继承（2026-12-16，照参考站2 的「旋转」「生命周期」两项）：
-       只有子发射器的规则里勾了对应项才会带过来。 */
-    if (ov && isFinite(Number(ov.rot))) rot = Number(ov.rot);
-    if (ov && isFinite(Number(ov.life))) life = Math.max(0.02, Number(ov.life));
+
 
     var imgIdx = pickImage(rng);
     /* 「起始序列帧」（2026-12-16 从「错帧」改成这个，照参考站2）：
@@ -16868,11 +16830,7 @@ window.addEventListener('unhandledrejection', function (event) {
             做哈希 —— 均匀、可复现、不碰随机序列。导出侧也能用同一个式子算回来
             （粒子的 gid 就是 emitSeq，见下面 gid 那一行）。 */
       seqStart: seqStartOff,
-      /* 子发射器的**颜色继承**（2026-12-16，照参考站2 的「颜色」那一项）：
-         出生时把源粒子那一刻的颜色记下来，绘制时用它盖掉（replace）或乘上去（add）。
-         没有颜色继承时是 undefined，绘制侧一行都不走 —— 普通粒子逐字节不变。 */
-      subColor: (ov && ov.color) ? String(ov.color) : undefined,
-      subColorMode: (ov && ov.colorMode) ? String(ov.colorMode) : undefined,
+
       /* 这一颗是**第几次触发生成的**（2026-12-17 按用户要求）：
          导出时同一批（同一个数字）归到一根分组骨骼下面 —— 见导出里
          「触发批次分组骨骼」。普通粒子没有这个字段（undefined）。 */
@@ -18323,21 +18281,6 @@ window.addEventListener('unhandledrejection', function (event) {
     return hexOf([0, 1, 2].map(function (i) {
       return clamp(Math.round(a[i] * b[i] / 255), 0, 255);
     }));
-  }
-  /* 子发射器的颜色继承在**绘制那一刻**取值（2026-12-16）：
-     · `replace` —— 直接用源粒子那一刻的颜色当这颗粒子的颜色
-     · `add`     —— 把源粒子的颜色**乘**进粒子自己的颜色（复用 imgColor 的相乘语义）
-     没有颜色继承（`p.subColor` 空）时原样返回 `c`，普通粒子一行都不走。 */
-  function subDrawColor(p, c) {
-    if (!p || typeof p.subColor !== 'string') return c;
-    if (!/^#[0-9a-fA-F]{6}$/.test(p.subColor)) return c;
-    if (String(p.subColorMode || '') === 'add') {
-      var a = parseHex(c || '#ffffff'), b = parseHex(p.subColor);
-      return hexOf([0, 1, 2].map(function (i) {
-        return clamp(Math.round(a[i] * b[i] / 255), 0, 255);
-      }));
-    }
-    return p.subColor;
   }
 
   /* 每张贴图的整体透明度（2026-12-14 按用户要求加）。0~1，缺省 1 = 不透明。
@@ -20639,7 +20582,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 每张贴图自己的**染色**（2026-12-14）：把生命色 × 贴图色再交给 spriteFor，
          贴图色默认 #ffffff 时是恒等，和以前逐字节一致。 */
       var attImC = p.img >= 0 ? s.appearance.images[p.img] : null;
-      var spr = spriteFor(s, p, subDrawColor(p, imgColor(attImC, cs.c)));
+      var spr = spriteFor(s, p, imgColor(attImC, cs.c));
       if (!spr) continue;
       /* 大小分离 XY（2026-11-03 第二十四轮）：宽吃 X 倍率、高吃 Y 倍率。
          没分离时 p.sy === p.scale，两个 size 完全相等，和以前一模一样。
@@ -21264,10 +21207,8 @@ window.addEventListener('unhandledrejection', function (event) {
       var pvY = attIm ? clamp(Number(attIm.pivotY) || 0, -1, 1) : 0;
       var imgSrc = spriteSourceFor(s, p);
       if (!imgSrc) continue;
-      /* 每张贴图的染色：生命色 × 贴图色（默认白 = 恒等）
-         ＋ 子发射器的颜色继承（2026-12-16）：和 2D 那条路同一个 `subDrawColor`，
-         否则「画布 WebGL 看着一个色、导出 / 2D 回退是另一个色」。 */
-      var crow = parseHex(subDrawColor(p, imgColor(attIm, cs.c || '#ffffff')));
+      /* 每张贴图的染色：生命色 × 贴图色（默认白 = 恒等） */
+      var crow = parseHex(imgColor(attIm, cs.c || '#ffffff'));
       /* 2D 路径是 translate → rotate(-angle) 后再画矩形；
          这里等价地让矩形绕粒子中心反向旋转同样的角度。 */
       glLayer.quad(imgSrc, px, py, dw, dh, -rad((Number(p.rot) || 0) + sysRot),
@@ -26020,13 +25961,12 @@ window.addEventListener('unhandledrejection', function (event) {
       }
     })();
     /* ===== 子发射器的界面（2026-12-16 按用户要求改成参考站2 那种「列表」）=====
-       总开关一颗 + 每条规则一块（触发时机 / 目标系统 / ✕ / 发射概率 / 继承 / 碰撞上限）
+       总开关一颗 + 每条规则一块（✕ / 触发时机 / 目标系统 / 触发概率 / 碰撞上限）
        + 一条虚线按钮「＋ 新增子发射器」。
        · 每条的路径带下标：`modifiers.subs.<i>.<字段>`，data-when 也按这个下标判
        · 目标系统下拉：列出除自己以外的粒子系统（动态）；没有别的系统时给一句提示，
          但仍然保留「＋ 新增子发射器」——用户先加系统再回来选。
-       · 「继承」是多选（照参考站2：无 / 所有属性 / 颜色 / 大小 / 旋转 / 生命周期），
-         值格显示摘要，**点行尾那颗 ▾ 才展开**（见 data-sub-inherit-open）。
+
        · 老工程里的单条 `modifiers.sub` 已由 applyProject 迁进 `subs[0]`。 */
     var subList = (sys().modifiers && Array.isArray(sys().modifiers.subs)) ? sys().modifiers.subs : [];
     var subBlock = '';
@@ -26052,27 +25992,29 @@ window.addEventListener('unhandledrejection', function (event) {
             '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="' + pth + '.timing"' +
               ' aria-label="触发时机：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
           '</div>' +
-          /* 目标系统：和「重力强度」一样的框宽 + ▾ 在框后（2026-12-17 按用户要求）。 */
+          /* 目标系统：和「重力强度」一样的框宽 + ▾ 在框后（2026-12-17 按用户要求）。
+             ⚠️ 2026-12-17 按用户要求：**不管有没有别的粒子系统，这一行都照常显示**
+             （以前没有可选目标时这里换成一句「先加另一个粒子系统」的提示，
+             用户说「没有粒子系统时，目标系统也会有选择框」）。
+             列表为空时 `subOptsAttr([])` 得到空字符串，值格显示 `—`（见 subTargetLabel），
+             ▾ 点了也不会有变化 —— 但控件本身在，布局和别的行一致。 */
           '<div class="pt-field pt-mode-field">' +
             '<span class="pt-label">目标系统</span>' +
-            (subOther.length
-              ? '<span class="pt-cycle-val" data-cycle-val="' + pth + '.targetId"' +
-                  ' data-cycle-opts="' + subOptsAttr(subOther) + '">' + subTargetLabel(subList[sb], subOther) + '</span>' +
-                '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="' + pth + '.targetId"' +
-                  ' aria-label="目标系统：切换到下一个"><span class="pt-mode-arrow"></span></button>'
-              : '<span class="pt-gold-hint">先加另一个粒子系统</span>') +
+            '<span class="pt-cycle-val" data-cycle-val="' + pth + '.targetId"' +
+              ' data-cycle-opts="' + subOptsAttr(subOther) + '">' + subTargetLabel(subList[sb], subOther) + '</span>' +
+            '<button class="pt-cycle-arrow" type="button" data-cycle-arrow="' + pth + '.targetId"' +
+              ' aria-label="目标系统：切换到下一个"><span class="pt-mode-arrow"></span></button>' +
           '</div>' +
-          fNum('发射概率', pth + '.probability',
+          /* 「触发概率」（2026-12-17 按用户要求从「发射概率」改名）：
+             它是**每次触发事件真的生成子粒子的概率** —— 0 = 从不、1 = 每次都生成、
+             0.5 = 大约一半的事件会生成（按源粒子逐颗独立判定，用哈希算、可复现）。
+             叫「发射概率」容易被理解成「发射的速率」，所以改掉。 */
+          fNum('触发概率', pth + '.probability',
             { step: 0.05, min: 0, max: 1, when: cond, rowClass: 'pt-mode-field',
               ariaName: '子发射器触发概率' }) +
-          /* 继承：多选。**只有点行尾那颗 ▾ 才展开**（2026-12-17 按用户要求）
-             —— 值格本身点了不展开，和工具里其它「值 + ▾」行的手感一致。 */
-          '<div class="pt-field pt-mode-field">' +
-            '<span class="pt-label">继承</span>' +
-            '<span class="pt-cycle-val" data-sub-inherit-label="' + sb + '">' + subInheritLabel(subList[sb]) + '</span>' +
-            '<button class="pt-cycle-arrow" type="button" data-sub-inherit-open="' + sb + '"' +
-              ' aria-label="继承：展开多选"><span class="pt-mode-arrow" aria-hidden="true"></span></button>' +
-          '</div>' +
+          /* 2026-12-17 按用户要求**删掉「继承」那一行**（连同它的多选浮层一起）：
+             模型里的 `inherit` 字段保留（老工程照旧能读、导出侧也不受影响），
+             只是界面上不再给入口。 */
           fNum('碰撞上限', pth + '.collisionLimit',
             { step: 1, min: 1, max: 99, when: cond + ';' + pth + '.timing=collision',
               rowClass: 'pt-mode-field', ariaName: '碰撞触发次数上限' }) +
@@ -26083,14 +26025,12 @@ window.addEventListener('unhandledrejection', function (event) {
       subBlock +
       '<div class="pt-field full" data-when="modifiers.subOn=true">' +
         '<button class="pt-btn pt-sub-add" type="button" data-sub-add="1">＋ 新增子发射器</button>' +
-      '</div>' +
-      (subOther.length ? '' :
-        '<div class="pt-field full" data-when="modifiers.subOn=true">' +
-          '<span class="pt-gold-hint">场景里要有另一个粒子系统才能当目标</span></div>');
-        /* 2026-12-17 按用户要求删掉了这一句金色提示：
-           「目标系统的粒子由本系统触发产生；导出会把触发时刻一起重放」
-           —— 说明文字太长，而且导出重放现在确实生效了（见 buildOneSystem 的
-           subTriggerSpanFor / subChainEnd 两头撑够），不必再在面板里交代。 */
+      '</div>';
+      /* 2026-12-17 按用户要求把两句金色提示**都删掉**：
+         · 「场景里要有另一个粒子系统才能当目标」
+         · 「目标系统的粒子由本系统触发产生；导出会把触发时刻一起重放」
+         前一句删掉之后，没有别的系统时目标行**照常显示**（值格显示 —），
+         不再用提示替换掉控件（用户：「没有粒子系统时，目标系统也会有选择框」）。 */
 
     var influence =
       fCheck('重力', 'modifiers.gravity.enabled', null, 'modifiers.forcesOn!=true,modifiers.forces.<SEL>.mode!=absorb', { head: true }) +
@@ -27096,6 +27036,30 @@ window.addEventListener('unhandledrejection', function (event) {
       renderColliderPanel();
     }
     if (path && path.indexOf('colliders.') === 0) draw();
+
+    /* 打开「子发射器」时，如果还一条规则都没有，就**自动建一条**
+       （2026-12-17 按用户要求「子发射器打开会自动新建一个子发射器」）。
+       和上面碰撞那一段同一套思路：只在「从无到有」这一下补，
+       用户自己删光了再关再开会再给一条，符合直觉。
+       目标默认选**第一个可用的其它粒子系统**（没有别的系统时留空，
+       界面上会给一行提示，见 subRows）。 */
+    if (path === 'modifiers.subOn' && val) {
+      var sx = sys();
+      sx.modifiers = sx.modifiers || {};
+      if (!Array.isArray(sx.modifiers.subs)) sx.modifiers.subs = [];
+      if (!sx.modifiers.subs.length) {
+        var firstTgt = '';
+        for (var fi0 = 0; fi0 < systems.length; fi0++) {
+          if (!systems[fi0] || systems[fi0] === sx || isFrames(systems[fi0])) continue;
+          firstTgt = systems[fi0].id; break;
+        }
+        sx.modifiers.subs.push({
+          timing: 'death', targetId: firstTgt, probability: 1, collisionLimit: 1
+        });
+        /* 规则条数变了 = 结构变了 → 必须重建面板（syncControls 只刷值、不改行数）。 */
+        buildPanels();
+      }
+    }
 
     /* 「骨骼」只读框要跟着「网格列」实时变（2026-12-11 修「不会变化」）。
        它显示的是「自动 = 列数 + 1」，所以列一改就得刷 ——
@@ -28145,7 +28109,9 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 子发射器的**旧格式迁移**（2026-12-16）：更早的工程存的是**单条**
          `modifiers.sub`（对象，inherit 是 'none'/'all' 字符串），
          新格式是 `modifiers.subOn`（总开关）+ `modifiers.subs`（列表）。
-         这里读一次把它搬进 subs[0]、把 inherit 翻译成数组，老工程照样能触发。 */
+         这里读一次把它搬进 subs[0]，老工程照样能触发。
+         （「继承」功能 2026-12-17 已整块删除，老数据里的 inherit / colorMode 字段
+           在这里被**丢弃**，不再写进模型。） */
       (function () {
         var md0 = restored.modifiers;
         var legacy = md0.sub;
@@ -28156,8 +28122,6 @@ window.addEventListener('unhandledrejection', function (event) {
               targetId: String(legacy.targetId || ''),
               probability: (legacy.probability != null && isFinite(Number(legacy.probability)))
                 ? Math.max(0, Math.min(1, Number(legacy.probability))) : 1,
-              inherit: (String(legacy.inherit || '') === 'all') ? ['all'] : [],
-              colorMode: (String(legacy.colorMode || '') === 'replace') ? 'replace' : 'add',
               collisionLimit: Math.max(1, Math.round(Number(legacy.collisionLimit) || 1))
             }];
           }
@@ -28165,6 +28129,14 @@ window.addEventListener('unhandledrejection', function (event) {
           delete md0.sub;
         }
         if (!Array.isArray(md0.subs)) md0.subs = [];
+        /* 「继承」功能 2026-12-17 整块删除：老数据里规则上的 `inherit` / `colorMode`
+           （以及更老的 `modifiers.sub` 上的同名字段）在这里**丢弃**，不再进模型。 */
+        for (var zz = 0; zz < md0.subs.length; zz++) {
+          var zcfg = md0.subs[zz];
+          if (!zcfg || typeof zcfg !== 'object') continue;
+          delete zcfg.inherit;
+          delete zcfg.colorMode;
+        }
       })();
       if (!Array.isArray(restored.modifiers.forces) || !restored.modifiers.forces.length) {
         restored.modifiers.forces = [newForceField()];
@@ -28551,15 +28523,6 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     return (others && others.length) ? String(others[0][1]) : '—';
   }
-  /* 「继承」的多选摘要（照参考站2 的选项目录：无 / 所有属性 / 颜色 / 大小 / 旋转 / 生命周期） */
-  var SUB_INHERIT_ITEMS = [['color', '颜色'], ['size', '大小'], ['rot', '旋转'], ['life', '生命周期']];
-  function subInheritLabel(cfg) {
-    var parts = subInheritParts(cfg);
-    if (!parts.length) return '无（默认值）';
-    if (parts.length === SUB_INHERIT_ITEMS.length) return '所有属性';
-    return SUB_INHERIT_ITEMS.filter(function (kv) { return parts.indexOf(kv[0]) >= 0; })
-      .map(function (kv) { return kv[1]; }).join('、');
-  }
   /* 列表里要挂的子行（2026-12-16）：本系统开了子发射器时，把每个**不同**的目标系统
      名字列出来（同一条目标出现两次只挂一行）。关着就返回空数组、列表不变。 */
   function subTargetNamesOf(s) {
@@ -28598,7 +28561,7 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   /* 子发射器的「＋ 新增 / ✕ 删除 / 继承多选」交互（2026-12-16）
-     放在右栏的点击委托里（见 `data-sub-add` / `data-sub-del` / `data-sub-inherit-open`）。 */
+     放在右栏的点击委托里（见 `data-sub-add` / `data-sub-del`）。 */
   function onSubClick(event) {
     var t = event.target;
     if (!t || !t.closest) return false;
@@ -28616,7 +28579,7 @@ window.addEventListener('unhandledrejection', function (event) {
         firstOther = systems[fi].id; break;
       }
       s.modifiers.subs.push({
-        timing: 'death', targetId: firstOther, probability: 1, inherit: [], colorMode: 'add', collisionLimit: 1
+        timing: 'death', targetId: firstOther, probability: 1, collisionLimit: 1
       });
       buildPanels(); syncControls();
       if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
@@ -28635,95 +28598,10 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       return true;
     }
-    /* 继承的展开入口（2026-12-17）：只有行尾那颗 ▾ 才展开，值格点了不展开 */
-    var inh = t.closest('[data-sub-inherit-open]');
-    if (inh) {
-      toggleSubInheritPanel(inh, parseInt(inh.getAttribute('data-sub-inherit-open'), 10));
-      return true;
-    }
-    var pick = t.closest('[data-sub-inh-pick]');
-    if (pick) {
-      subInheritPick(parseInt(pick.getAttribute('data-sub-inh-pick'), 10),
-        pick.getAttribute('data-sub-inh-key') || '');
-      return true;
-    }
+    /* 这里原来还有「继承多选」的分支（`data-sub-inherit-open` / `data-sub-inh-pick`）
+       —— 2026-12-17 按用户要求整块删除，连同 subInheritPick / 浮层那几个函数。 */
     return false;
   }
-  /* 勾 / 取消勾一项继承（浮层挂在 body 上，所以**外面**那条右栏委托收不到它的点击
-     —— renderSubInheritPanel 里会给浮层自己再绑一次；两处都走这一个函数）。 */
-  function subInheritPick(pi, key) {
-    var s3 = sys();
-    var cfg3 = s3.modifiers && s3.modifiers.subs && s3.modifiers.subs[pi];
-    if (!cfg3 || !key) return;
-    var cur = subInheritParts(cfg3);
-    if (key === 'all') {
-      /* 「所有属性」：全勾 / 全不勾 */
-      cfg3.inherit = (cur.length === SUB_INHERIT_ITEMS.length) ? [] : ['all'];
-    } else {
-      var k = cur.indexOf(key);
-      if (k >= 0) cur.splice(k, 1); else cur.push(key);
-      cfg3.inherit = cur;
-    }
-    buildPanels(); syncControls();
-    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
-    /* 面板重建会把浮层也灭掉 —— 重开一个，保持「一直展开」的手感 */
-    var again = document.querySelector('[data-sub-inherit-open="' + pi + '"]');
-    renderSubInheritPanel(pi, again || document.querySelector('[data-sub-inherit-label="' + pi + '"]'));
-  }
-  /* 继承多选浮层：挂在 body 上（position:fixed，按值格的位置算），
-     点外面 / 再点一次值格 就关掉。 */
-  function closeSubInheritPanel() {
-    var old = document.getElementById('pt-sub-inh-pop');
-    if (old) old.remove();
-    subInhOpen = -1;
-  }
-  var subInhOpen = -1;
-  function renderSubInheritPanel(pi, anchorEl) {
-    closeSubInheritPanel();
-    var s = sys();
-    var cfg = s.modifiers && s.modifiers.subs && s.modifiers.subs[pi];
-    if (!cfg) return;
-    var cur = subInheritParts(cfg);
-    var allOn = cur.length === SUB_INHERIT_ITEMS.length;
-    var pop = document.createElement('div');
-    pop.id = 'pt-sub-inh-pop';
-    pop.className = 'pt-sub-inh-pop';
-    pop.innerHTML =
-      '<div class="pt-sub-inh-row" data-sub-inh-pick="' + pi + '" data-sub-inh-key="all">' +
-        '<span class="pt-sub-inh-ck">' + (allOn ? '✓' : '') + '</span>所有属性</div>' +
-      SUB_INHERIT_ITEMS.map(function (kv) {
-        var on = cur.indexOf(kv[0]) >= 0;
-        return '<div class="pt-sub-inh-row" data-sub-inh-pick="' + pi + '" data-sub-inh-key="' + kv[0] + '">' +
-          '<span class="pt-sub-inh-ck">' + (on ? '✓' : '') + '</span>' + kv[1] + '</div>';
-      }).join('');
-    document.body.appendChild(pop);
-    /* 浮层在 body 上，右栏那条点击委托**收不到它的点击** —— 这里自己绑一个 */
-    pop.addEventListener('click', function (ev) {
-      var row = ev.target && ev.target.closest ? ev.target.closest('[data-sub-inh-pick]') : null;
-      if (!row) return;
-      ev.stopPropagation();
-      subInheritPick(parseInt(row.getAttribute('data-sub-inh-pick'), 10),
-        row.getAttribute('data-sub-inh-key') || '');
-    });
-    if (anchorEl) {
-      var r = anchorEl.getBoundingClientRect();
-      pop.style.left = Math.round(r.left) + 'px';
-      pop.style.top = Math.round(r.bottom + 2) + 'px';
-      pop.style.minWidth = Math.round(r.width) + 'px';
-    }
-    subInhOpen = pi;
-  }
-  function toggleSubInheritPanel(anchorEl, pi) {
-    if (subInhOpen === pi) { closeSubInheritPanel(); return; }
-    renderSubInheritPanel(pi, anchorEl);
-  }
-  document.addEventListener('pointerdown', function (ev) {
-    if (subInhOpen < 0) return;
-    var pop = document.getElementById('pt-sub-inh-pop');
-    if (pop && (pop === ev.target || pop.contains(ev.target))) return;
-    if (ev.target && ev.target.closest && ev.target.closest('[data-sub-inherit-open]')) return;
-    closeSubInheritPanel();
-  }, true);
 
   function fImageSeqBlock(im, i) {
     var list = im.sequenceData || [];
