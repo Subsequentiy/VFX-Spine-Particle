@@ -22406,7 +22406,15 @@ window.addEventListener('unhandledrejection', function (event) {
     if (vw < 40) return;
     var n = dopeFrames();
     var ppf = dopePpf(vw);
-    var w = Math.max(vw, Math.round(ppf * n + 10));
+    /* 给画布留出**可平移的富余**（2026-12-17 按用户要求「增加时间轴拖动功能」）：
+       原来铺满时 `w = vw`（一像素都不多），于是「拖动平移」根本无处可去 ——
+       用户按住拖，看到的就是「拖不动」。现在右侧多留一段（视口宽的 20%，至少 60px），
+       拖动时就能真的把时间轴往左推、看到更远的帧（刻度会一直画到画布末端，
+       所以右边不会是一块没刻度的空白）。
+       ⚠️ `ppf` 仍按**视口宽度**算（`dopePpf(vw)`），所以「一屏能看到多少帧」没变，
+          只是右边延伸出去一段。 */
+    var panExtra = Math.max(60, Math.round(vw * 0.2));
+    var w = Math.max(vw + panExtra, Math.round(ppf * n + 10));
     var h = DOPE_RULER + Math.max(1, systems.length) * DOPE_ROW;
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     var bw = Math.round(w * dpr), bh = Math.round(h * dpr);
@@ -22438,7 +22446,11 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(255,255,255,.10)';
     ctx.fillStyle = '#7d8398';
-    for (var f = 0; f <= n; f += step) {
+    /* 刻度一直画到画布末端（2026-12-17）：画布现在比「内容长度」宽一截
+       （给拖动平移留的富余），只画到 n 的话右边会是一块没刻度的黑条 ——
+       拖过去看着像「时间轴坏了」。这里按画布实际宽度算要画到哪一帧。 */
+    var nDraw = Math.max(n, Math.ceil((w - 10) / ppf));
+    for (var f = 0; f <= nDraw; f += step) {
       var tx = Math.round(fx(f)) + .5;
       ctx.beginPath();
       ctx.moveTo(tx, DOPE_RULER - 5);
@@ -22585,10 +22597,9 @@ window.addEventListener('unhandledrejection', function (event) {
     }
   }
 
-  /* 时间轴内容能不能左右平移（放大后才有可能）：
-     canvas 的 CSS 宽度超过滚动容器的可视宽度时才有东西可平移。
-     —— 没放大时 canvas 正好铺满（`drawDope` 里 `w = max(vw, ppf*n+10)`），
-        这时拖动**仍然按老行为定位播放头**，否则用户会觉得「拖了没反应」。 */
+  /* 时间轴可平移的范围（像素）：
+     canvas 比容器宽的部分才是真正能滚的；**铺满时是 0**（没有内容可以看更远）。
+     保留这个函数只为「跟播放头自动滚动」等地方判断有没有可滚区间。 */
   function dopeCanPan() {
     var sc = dom.dopeScroll;
     return !!(sc && sc.scrollWidth > sc.clientWidth + 1);
@@ -22605,57 +22616,50 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 时间轴拖动（2026-12-17 按用户要求「增加时间轴拖动功能，拖动时显示拖动图标（手）」）。
      ——
      ⚠️ 这个 canvas 原来的 `cursor: ew-resize`（左右双向箭头）**语义和实际行为不符**：
-        光标在暗示「左右拖拽平移」，可实际拖动是**定位播放头**。现在按用户要求做成真正的拖动：
-          · **放大后（有东西可平移）**：按住拖动 = **平移时间轴内容**，光标 `grab` → 拖动中 `grabbing`；
-            这时**单击（按下到抬起之间几乎没动）= 定位播放头**（最常用的「跳到某一帧」保留）。
-          · **没放大（内容正好铺满，平移没有意义）**：拖动仍然 = 连续定位播放头（老手感不变），
-            只在拖动过程中也换成手形光标，满足「拖动时显示手」。
-       用 4px 的位移阈值区分「单击」和「拖动」：按下时**先不 seek**，等抬起时再决定。 */
-  var DOPE_PAN_SLOP = 4;
+        光标在暗示「左右拖拽平移」，可实际拖动是**定位播放头**。
+     现在**一律按拖动处理**（不再分「放大了 / 没放大」两种分支 —— 那个分支让用户
+     「按住就直接跳到那帧，没办法拖动」，2026-12-17 第二版修）：
+       · **按下**：只记录起点，**不下发 seek**；
+       · **移动超过 3px**：进入平移 —— `scrollLeft` 跟着手走，光标变 `grabbing`；
+       · **抬起时如果一次都没移动过**：才当成**单击**，定位播放头（「跳到某一帧」保留）。
+     放大后（canvas 比容器宽）能平移看到更远的帧；铺满时本来就没有更远的内容可看，
+     平移自然没有位移 —— 但**不会再跳帧**，这正是用户报的那个毛病。 */
+  var DOPE_PAN_SLOP = 3;
 
   function onDopePointerDown(event) {
     var cv = event.currentTarget;
     event.preventDefault();
     if (playing) setPlaying(false);
-    var pan = dopeCanPan();
     dopeDrag = {
       cv: cv,
-      pan: pan,
       panning: false,
       startX: event.clientX,
-      startScroll: pan ? dom.dopeScroll.scrollLeft : 0
+      startScroll: dom.dopeScroll ? dom.dopeScroll.scrollLeft : 0
     };
     try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (err) { }
-    /* 可平移时**先不下发 seek** —— 等抬起时看是单击还是拖动（见 onDopePointerUp）。
-       不可平移时保持老行为：按下即定位，拖动即连续定位。 */
-    if (!pan) dopeSeekAt(event.clientX);
   }
 
   function onDopePointerMove(event) {
     if (!dopeDrag || dopeDrag.cv !== event.currentTarget) return;
-    if (dopeDrag.pan) {
-      var dx = event.clientX - dopeDrag.startX;
-      if (!dopeDrag.panning && Math.abs(dx) >= DOPE_PAN_SLOP) {
-        dopeDrag.panning = true;
-        dopeDrag.cv.classList.add('is-panning');
-      }
-      if (dopeDrag.panning) {
-        event.preventDefault();
-        dom.dopeScroll.scrollLeft = dopeDrag.startScroll - dx;
-      }
-      return;
+    var dx = event.clientX - dopeDrag.startX;
+    if (!dopeDrag.panning && Math.abs(dx) >= DOPE_PAN_SLOP) {
+      dopeDrag.panning = true;
+      dopeDrag.cv.classList.add('is-panning');
     }
-    dopeSeekAt(event.clientX);
+    if (dopeDrag.panning && dom.dopeScroll) {
+      event.preventDefault();
+      dom.dopeScroll.scrollLeft = dopeDrag.startScroll - dx;
+    }
   }
 
   function onDopePointerUp(event) {
     if (!dopeDrag) return;
     var cv = dopeDrag.cv;
-    var wasPanClick = dopeDrag.pan && !dopeDrag.panning;   /* 可平移状态下「没拖动」= 单击 */
+    var wasClick = !dopeDrag.panning;      /* 一次都没移动过 = 单击 */
     dopeDrag = null;
     cv.classList.remove('is-panning');
-    /* 单击定位（可平移状态下按下时没 seek，这里补上；拖动过就不改播放头了） */
-    if (wasPanClick) dopeSeekAt(event.clientX);
+    /* 单击才算定位（拖动过就不改播放头，免得「拖完播放头又跳一下」） */
+    if (wasClick) dopeSeekAt(event.clientX);
     /* 松手时把最后一帧压着的那次 seek 立刻落下去，别等 rAF（拖完停在哪儿就是哪儿） */
     flushSeek();
     try {
