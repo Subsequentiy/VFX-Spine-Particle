@@ -24078,9 +24078,14 @@ window.addEventListener('unhandledrejection', function (event) {
     var v = lo + (1 - (py - box.y0) / box.ph) * (hi - lo);
     /* 双曲线要先把缺的 curve2 补齐，否则第一次点画布会找不到点 */
     if (key === 'spin') spinCfg(cfg);
-    /* 分离 XY：两条线（X 主配置 / Y 自己的配置）各自列出来，命中时把 axis 带出去 */
+    /* 分离 XY：**只把「当前编辑的那条轴」列进命中表**（2026-12-17 按用户要求）。
+       原来两条都列 —— 选 X 时也能抓到 Y 那条线上的点（用户报「选择 X 就能拖动 XY 的曲线」）。
+       现在 `lifeAxis` 是 'x' 就只认 `life.scale.curve`、是 'y' 就只认 `life.scaleY.curve`。
+       换轴的入口在画布上方的「编辑 [X][Y]」那颗切换（onLifeAxisSwitch）。 */
     var list = sycP
-      ? [{ which: 'curve', pts: cfg.curve, axis: 'x' }, { which: 'curve', pts: sycP.curve, axis: 'y' }]
+      ? (lifeAxis === 'y'
+          ? [{ which: 'curve', pts: sycP.curve, axis: 'y' }]
+          : [{ which: 'curve', pts: cfg.curve, axis: 'x' }])
       : curveFields(key).map(function (f) { return { which: f, pts: cfg[f] }; });
     var best = null;
     list.forEach(function (c) {
@@ -24111,9 +24116,13 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     /* ⚠️ 返回的 `cfg` 必须是**选中那一点所属那条线**的配置（2026-12-17）：
        分离 XY 时同一个 which='curve' 有 X / Y 两条线，拖点要改的是对应的那一份。
-       所以这里按 hit.axis / lifeSel.axis 换成 life.scaleY 那一份。 */
+       ⚠️ 拖动中（`onLifePointerMove`）指针已经离开点、`best` 是 null ——
+          第一版这里回落到 `'x'`，于是**选 Y 拖动时改的却是 X**（实测）。
+          回落顺序改成：命中轴的 axis → 当前编辑轴（分离时就是它过滤出的那条）→ 'x'。 */
     var outCfg = cfg;
-    var outAxis = (best && best.axis) || (handle && lifeSel && lifeSel.axis) || 'x';
+    var outAxis = best ? best.axis
+      : ((handle && lifeSel && lifeSel.axis) ? lifeSel.axis : (sycP ? lifeAxis : 'x'));
+    if (!(outAxis === 'y' || outAxis === 'x')) outAxis = 'x';
     if (key === 'scale' && sycP && outAxis === 'y') outCfg = sycP;
     if (handle) return { cfg: outCfg, box: box, lo: lo, hi: hi, u: u, v: v, key: key, hit: null, handle: handle, axis: outAxis };
     return { cfg: outCfg, box: box, lo: lo, hi: hi, u: u, v: v, key: key, hit: best, handle: null, axis: outAxis };
