@@ -2940,12 +2940,26 @@ body.particle-active .sidebar { display: none !important; }
   background: #0a0c11; cursor: copy; touch-action: none;
 }
 .pt-life.pt-off .pt-grad-cv { cursor: not-allowed; }
-.pt-grad-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr) 22px 22px;
-  align-items: center; gap: 5px; padding: 1px 0 0;
+/* 渐变条**只读**（2026-12-17 按用户要求）：不能点、不能拖，光标就是普通箭头。
+   颜色改成在下面那张「色标列表」里增删改（每个颜色一行 + 「＋ 添加颜色」）。 */
+.pt-grad-cv.pt-grad-readonly { cursor: default; }
+.pt-grad-stops { display: grid; gap: 4px; padding: 0; }
+.pt-grad-stop {
+  display: grid; grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr) 22px;
+  align-items: center; gap: 5px;
 }
-.pt-grad-row .pt-num { width: auto; min-width: 0; height: 22px; font-size: 10.5px; }
-.pt-grad-row .pt-color { width: 44px; height: 22px; padding: 1px; }
+.pt-grad-stop .pt-num { width: auto; min-width: 0; height: 22px; font-size: 10.5px; }
+.pt-grad-stop .pt-color { width: 44px; height: 22px; padding: 1px; }
+.pt-grad-add {
+  width: 100%; height: 24px; margin-top: 2px;
+  border: 1px dashed var(--line-soft); border-radius: 6px;
+  background: #14171d; color: var(--text-2);
+  font-size: 11px; cursor: pointer;
+}
+.pt-grad-add:hover { background: #1b2029; color: color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
+/* 「生命期内颜色」并进「生命周期内透明度」之后的那一段 */
+.pt-life-color { display: grid; gap: 5px; padding: 5px 0 0; }
+.pt-life-color .pt-life-head { justify-content: flex-start; }
 
 .pt-seg {
   display: flex; gap: 2px; padding: 2px; width: 142px;
@@ -14930,7 +14944,9 @@ window.addEventListener('unhandledrejection', function (event) {
            留给老数据和 E.setParam 用（见 colorStops）。min / max 已经不参与
            计算，保留字段是为了 getState / 导出的结构不变。 */
         color: {
-          on: false, min: 0, max: 1,
+          /* `on` 字段 2026-12-17 按用户要求删掉（颜色始终参与）。
+             老工程里若还带着 `on`，读的时候已经不看它了（见 lifeColorSample）。 */
+          min: 0, max: 1,
           stops: [[0, '#ffffff', 1], [1, '#ffffff', 1]],
           from: '#ffffff', to: '#ffffff'
         }
@@ -18590,7 +18606,9 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function lifeColorSample(cfg, u) {
-    if (!cfg || !cfg.on) return { c: '#ffffff', a: 1 };
+    /* ⚠️ 不再看 `cfg.on`（2026-12-17 按用户要求删掉了颜色开关）：颜色**始终生效**。
+       默认两端都是纯白，所以「什么都不改」时对外观没有任何影响。 */
+    if (!cfg) return { c: '#ffffff', a: 1 };
     return colorSample(cfg, u);
   }
 
@@ -23666,6 +23684,10 @@ window.addEventListener('unhandledrejection', function (event) {
         : '') +
       /* 分离后曲线编辑（预设 / 插值 / 选点）是「按当前轴」的一一在下面这个
          data-axis-for 容器里，syncControls 会把控件跟着 lifeAxis 同步/改写。 */
+      /* 追加到该块内部末尾的内容（`opts.append`，2026-12-17 为「颜色并进透明度」加的）。
+         ⚠️ 放在 `pt-life-body` **之外**：body 受这一条的开关管（`data-when`），
+            而追加进来的颜色部分不该跟着开关一起收起。 */
+      (opts.append || '') +
       '<div data-axis-for="' + key + '"' + (xy ? '' : ' data-axis-off="1"') + '>' +
       fLifeAxisSwitch(key, xy) +
       fLifePresetRow(key, title) +
@@ -23694,25 +23716,23 @@ window.addEventListener('unhandledrejection', function (event) {
      选点那一行一起拿掉，换成渐变条 + 色标（见 .pt-grad 那段 CSS 的注释）。
      注意：这里不再有 data-path="life.color.from|to" 的控件，那两个字段降级成
      「渐变首尾色标的镜像」，只有 API（E.setParam）还认它们。 */
-  function fLifeColor() {
-    return '<div class="pt-life" data-life="color">' +
-      '<div class="pt-life-head"><span class="pt-life-name">生命周期内颜色</span>' +
-      '<label class="pt-switch"><input type="checkbox" data-path="life.color.on" data-kind="check" aria-label="生命周期内颜色"><i></i></label>' +
-      '</div>' +
-      '<div class="pt-life-body" data-when="life.color.on=true">' +
-      '<div class="pt-grad"><canvas class="pt-grad-cv" data-grad aria-label="颜色渐变：拖动色标改位置，点空白处加一个色标，双击色标删除"></canvas></div>' +
-      '<div class="pt-grad-row" data-grad-row>' +
-      '<input class="pt-num" type="number" step="0.001" min="0" max="1" data-grad-u aria-label="色标位置">' +
-      '<input class="pt-color" type="color" data-grad-c aria-label="色标颜色">' +
-      '<input class="pt-num" type="number" step="0.01" min="0" max="1" data-grad-a aria-label="色标不透明度">' +
-      '<button class="pt-life-reset" type="button" data-grad-del>&#10005;</button>' +
-      '<button class="pt-life-reset" type="button" data-life-reset="color">&#8635;</button>' +
-      '</div>' +
-      /* 预设那一行整条删了（2026-11-03 第二十八轮，用户：「把生命期内颜色的预设
-         删掉」），下面那行「复制 / 粘贴」也在第二十九轮删了 —— 用户这轮给的
-         图 1 红框圈的就是那两颗。渐变编辑器现在只剩「渐变条 + 色标行」两行；
-         连同 colorClip 那一套剪贴板一起拆掉，不留看不见的死代码。 */
-      '</div></div>';
+  /* 「生命期内颜色」——2026-12-17 按用户要求**并进「生命周期内透明度」那一条**，
+     而且这里的渐变条**完全只读**（用户原话：「这个不能点击只是显示生命期内颜色，
+     生命周期内透明度可以添加颜色」）。所以：
+       · 渐变条只负责**显示**：拖动色标 / 点空白加色标 / 双击删除 **全部去掉**
+       · 颜色的增删改走下面那张**色标列表** —— 每个颜色一行
+         （位置 / 颜色 / 不透明度 / ✕），再配一颗「＋ 添加颜色」按钮
+       · `life.color.on` 那个开关按用户要求**删掉**（颜色始终参与，
+         见 lifeColorSample —— 全白渐变本来就不改变颜色，所以默认无影响）
+     预设那一行、复制 / 粘贴那一行在更早的轮次就删过了，这里不再有。 */
+  function fLifeColorInline() {
+    return '<div class="pt-life-color" data-life-color>' +
+      '<div class="pt-life-head"><span class="pt-life-name">生命期内颜色</span></div>' +
+      '<div class="pt-grad"><canvas class="pt-grad-cv pt-grad-readonly" data-grad ' +
+        'aria-label="生命期内颜色预览（只读，不能拖动）"></canvas></div>' +
+      '<div class="pt-grad-stops" id="pt-grad-stops"></div>' +
+      '<button class="pt-grad-add" id="pt-grad-add" type="button">＋ 添加颜色</button>' +
+      '</div>';
   }
 
   function lifeCfg(key) {
@@ -23921,7 +23941,8 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.fill();
     }
 
-    ctx.globalAlpha = cfg.on ? 1 : .4;
+    /* 颜色块已经没有曲线画布了；别的曲线关着时画淡一点（`on` 缺省按「开」处理）。 */
+    ctx.globalAlpha = (cfg.on === false) ? .4 : 1;
     curves.forEach(function (cu) {
       ctx.strokeStyle = cu.color;
       ctx.lineWidth = 1.6;
@@ -24204,7 +24225,7 @@ window.addEventListener('unhandledrejection', function (event) {
        不用再往回写下拉的选中项。 */
     if (sys().life && sys().life.color) {
       drawGradCanvas();
-      syncColorStop();
+      renderColorStops();
     }
     syncInterpButtons();
     syncCurveTools();
@@ -25145,7 +25166,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 颜色的「重置」= 回到纯白两端（模型默认值）。它没有曲线，别走下面那行。
          预设下拉在第二十八轮删掉了，所以这里也不用再拨下拉。 */
       cfg.stops = [[0, '#ffffff', 1], [1, '#ffffff', 1]];
-      gradSel = 0;
+      gradStopsSig = '';        /* 让色标列表整张重建（旧的「选中色标」已不存在） */
       drawLifeCanvases();
       scheduleResim();
       draw();
@@ -25163,8 +25184,7 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 生命周期内颜色：渐变条 + 色标                                       */
   /* ------------------------------------------------------------------ */
 
-  var gradSel = 0;      /* 当前选中的色标下标 */
-  var gradDrag = null;  /* { cv, index } */
+
 
   function gradCanvas(cfg) {
     return dom.right ? dom.right.querySelector('canvas[data-grad]') : null;
@@ -25217,195 +25237,135 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(255,255,255,.12)';
     ctx.strokeRect(box.x0 - .5, y0 - .5, box.pw + 1, box.band + 1);
-    /* 色标：实心圆 + 深色描边；选中的那一个套一圈黄（和用户给的图 4 ～ 图 6 一样）。 */
+    /* 色标：实心圆 + 深色描边。条是**只读**的（2026-12-17 按用户要求），
+       不再有「选中的色标」这个概念，所以也不再画那圈黄色高亮。 */
     var my = y0 + box.band / 2;
-    stops.forEach(function (s, i) {
+    stops.forEach(function (s) {
       var x = box.x0 + clamp(s[0], 0, 1) * box.pw;
-      var sel = i === gradSel;
       ctx.beginPath();
       ctx.arc(x, my, 6.5, 0, TAU);
       ctx.fillStyle = s[1];
       ctx.fill();
-      ctx.lineWidth = sel ? 2.2 : 1.6;
-      ctx.strokeStyle = sel ? '#eab308' : '#0a0c11';
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#0a0c11';
       ctx.stroke();
-      if (sel) {
-        ctx.beginPath();
-        ctx.arc(x, my, 9, 0, TAU);
-        ctx.strokeStyle = 'rgba(234,179,8,.45)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
     });
   }
 
-  /* 把选中的色标同步到条下面那一行输入框。正在输入的框不回写。 */
-  function syncColorStop() {
-    var row = dom.right ? dom.right.querySelector('[data-grad-row]') : null;
-    if (!row) return;
+  /* ===== 色标列表的渲染与同步（2026-12-17 按用户要求改成列表编辑）=====
+     原来只有「一行」控件、编辑的是**当前选中**的那个色标，而选中要靠点渐变条 ——
+     现在渐变条按用户要求彻底只读，所以改成**每个颜色一行**，不再有「选中」这个概念。
+     重建的判据是「结构签名」（位置 + 颜色 + 不透明度）或行数对不上：
+     纯数值刷新走 syncColorStopInputs，不动 DOM。 */
+  var gradStopsSig = '';
+  function renderColorStops(force) {
+    var host = document.getElementById('pt-grad-stops');
+    if (!host) return;
     var cfg = sys().life && sys().life.color;
     var stops = cfg ? colorStops(cfg) : [];
-    if (gradSel > stops.length - 1) gradSel = stops.length - 1;
-    if (gradSel < 0) gradSel = 0;
-    var s = stops[gradSel];
-    var iu = row.querySelector('[data-grad-u]');
-    var ic = row.querySelector('[data-grad-c]');
-    var ia = row.querySelector('[data-grad-a]');
-    var del = row.querySelector('[data-grad-del]');
-    if (!s) {
-      [iu, ic, ia].forEach(function (el) { if (el) el.disabled = true; });
-      if (del) del.disabled = true;
+    var sig = stops.map(function (s) { return s[0] + ':' + s[1] + ':' + s[2]; }).join('|');
+    if (!force && sig === gradStopsSig && host.childElementCount === stops.length) {
+      syncColorStopInputs();
       return;
     }
-    var isEnd = gradSel === 0 || gradSel === stops.length - 1;
-    if (iu) {
-      iu.disabled = false;
-      iu.readOnly = isEnd;
-      iu.classList[isEnd ? 'add' : 'remove']('pt-readonly');
-      if (iu !== document.activeElement) iu.value = String(+s[0].toFixed(3));
-    }
-    if (ic) {
-      ic.disabled = false;
-      if (ic !== document.activeElement) ic.value = s[1];
-    }
-    if (ia) {
-      ia.disabled = false;
-      if (ia !== document.activeElement) ia.value = String(+s[2].toFixed(2));
-    }
-    if (del) {
-      del.disabled = isEnd;
-    }
+    gradStopsSig = sig;
+    host.innerHTML = stops.map(function (s, i) {
+      var isEnd = i === 0 || i === stops.length - 1;
+      return '<div class="pt-grad-stop" data-stop="' + i + '">' +
+        '<input class="pt-num" type="number" step="0.001" min="0" max="1" data-stop-u' +
+          (isEnd ? ' readonly' : '') + ' aria-label="颜色 ' + (i + 1) + ' 的位置">' +
+        '<input class="pt-color" type="color" data-stop-c aria-label="颜色 ' + (i + 1) + '">' +
+        '<input class="pt-num" type="number" step="0.01" min="0" max="1" data-stop-a aria-label="颜色 ' + (i + 1) + ' 的不透明度">' +
+        '<button class="pt-life-reset" type="button" data-stop-del' + (isEnd ? ' disabled' : '') +
+          ' aria-label="删除颜色 ' + (i + 1) + '">&#10005;</button>' +
+        '</div>';
+    }).join('');
+    syncColorStopInputs();
   }
 
-  function gradHit(cv, clientX) {
-    var box = gradCanvasBox(cv);
-    if (!box) return null;
-    var rect = cv.getBoundingClientRect();
-    return { box: box, u: clamp((clientX - rect.left - box.x0) / box.pw, 0, 1) };
-  }
-
-  function gradNearest(cfg, u) {
-    var stops = colorStops(cfg);
-    var best = -1, bd = Infinity;
-    stops.forEach(function (s, i) {
-      var d = Math.abs(s[0] - u);
-      if (d < bd) { bd = d; best = i; }
+  function syncColorStopInputs() {
+    var host = document.getElementById('pt-grad-stops');
+    if (!host) return;
+    var cfg = sys().life && sys().life.color;
+    var stops = cfg ? colorStops(cfg) : [];
+    Array.prototype.forEach.call(host.querySelectorAll('[data-stop]'), function (row) {
+      var i = parseInt(row.getAttribute('data-stop'), 10);
+      var s = stops[i];
+      if (!s) return;
+      var iu = row.querySelector('[data-stop-u]');
+      var ic = row.querySelector('[data-stop-c]');
+      var ia = row.querySelector('[data-stop-a]');
+      if (iu && iu !== document.activeElement) iu.value = String(+s[0].toFixed(3));
+      if (ic && ic !== document.activeElement) ic.value = s[1];
+      if (ia && ia !== document.activeElement) ia.value = String(+s[2].toFixed(2));
     });
-    return { index: best, dist: bd };
   }
 
-  /* 点空白处 = 在那一处插一个色标（颜色取渐变上那一点的颜色），
-     点色标 = 选中并开始拖。这和用户给的图 3 ～ 图 6 那套操作一致。 */
-  function onGradPointerDown(event) {
-    var cv = event.currentTarget;
-    var cfg = lifeCfg('color');
-    if (!cfg) return;
-    var hit = gradHit(cv, event.clientX);
-    if (!hit) return;
-    var stops = colorStops(cfg);
-    var near = gradNearest(cfg, hit.u);
-    if (near.index >= 0 && near.dist <= 9 / hit.box.pw) {
-      gradSel = near.index;
-    } else {
-      var sample = colorSample(cfg, hit.u);
-      var np = [clamp(hit.u, 0.004, 0.996), sample.c, +clamp(sample.a, 0, 1).toFixed(2)];
-      stops.push(np);
-      stops.sort(function (a, b) { return a[0] - b[0]; });
-      gradSel = stops.indexOf(np);
-      scheduleResim();
-    }
-    event.preventDefault();
-    gradDrag = { cv: cv, index: gradSel };
-    try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (err) { }
-    drawGradCanvas();
-    syncColorStop();
-    draw();
-  }
-
-  function onGradPointerMove(event) {
-    if (!gradDrag || gradDrag.cv !== event.currentTarget) return;
-    var cfg = lifeCfg('color');
-    if (!cfg) return;
-    var hit = gradHit(event.currentTarget, event.clientX);
-    if (!hit) return;
-    var stops = colorStops(cfg);
-    var i = gradDrag.index;
-    if (!stops[i]) return;
-    var u = clamp(hit.u, 0, 1);
-    if (i === 0) u = 0;
-    else if (i === stops.length - 1) u = 1;
-    else u = clampBetween(u, stops[i - 1][0] + 0.004, stops[i + 1][0] - 0.004);
-    stops[i][0] = u;
-    drawGradCanvas();
-    syncColorStop();
-    scheduleResim();
-    draw();
-  }
-
-  function onGradPointerUp(event) {
-    if (!gradDrag) return;
-    var cv = gradDrag.cv;
-    gradDrag = null;
-    try {
-      if (cv.hasPointerCapture && cv.hasPointerCapture(event.pointerId)) cv.releasePointerCapture(event.pointerId);
-    } catch (err) { }
-  }
-
-  function removeColorStop(index) {
-    var cfg = lifeCfg('color');
-    if (!cfg) return;
-    var stops = colorStops(cfg);
-    if (index <= 0 || index >= stops.length - 1) {
-      status('首尾两个色标不能删', 1800, true);
-      return;
-    }
-    stops.splice(index, 1);
-    gradSel = Math.max(0, index - 1);
-    drawLifeCanvases();
-    scheduleResim();
-    draw();
-  }
-
-  function onGradDblClick(event) {
-    var cv = event.currentTarget;
-    var cfg = lifeCfg('color');
-    if (!cfg) return;
-    var hit = gradHit(cv, event.clientX);
-    if (!hit) return;
-    var near = gradNearest(cfg, hit.u);
-    if (near.index < 0 || near.dist > 9 / hit.box.pw) return;
-    event.preventDefault();
-    removeColorStop(near.index);
-  }
-
-  /* 条下面那一行的三个输入框（位置 / 颜色 / 不透明度）。
-     它们没有 data-path，所以不会走 onFieldInput，得自己挂一次。 */
-  function onGradFieldEdit(event) {
+  /* 色标列表里某一行的编辑（位置 / 颜色 / 不透明度）。条上的拖动已去掉。 */
+  function onGradStopEdit(event) {
     var el = event.target;
-    if (!el || !el.closest || !el.closest('[data-grad-row]')) return;
-    var cfg = lifeCfg('color');
+    if (!el || !el.closest) return;
+    var row = el.closest('[data-stop]');
+    if (!row) return;
+    var cfg = sys().life && sys().life.color;
     if (!cfg) return;
     var stops = colorStops(cfg);
-    var i = gradSel;
-    if (!stops[i]) return;
-    if (el.hasAttribute('data-grad-u')) {
+    var i = parseInt(row.getAttribute('data-stop'), 10);
+    var s = stops[i];
+    if (!s) return;
+    if (el.hasAttribute('data-stop-u')) {
       var v = parseFloat(el.value);
       if (!isFinite(v)) return;
       var u = clamp(v, 0, 1);
       if (i === 0) u = 0;
       else if (i === stops.length - 1) u = 1;
       else u = clampBetween(u, stops[i - 1][0] + 0.004, stops[i + 1][0] - 0.004);
-      stops[i][0] = u;
-    } else if (el.hasAttribute('data-grad-c')) {
+      s[0] = u;
+    } else if (el.hasAttribute('data-stop-c')) {
       if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(el.value))) return;
-      stops[i][1] = String(el.value).toLowerCase();
-    } else if (el.hasAttribute('data-grad-a')) {
+      s[1] = String(el.value).toLowerCase();
+    } else if (el.hasAttribute('data-stop-a')) {
       var a = parseFloat(el.value);
       if (!isFinite(a)) return;
-      stops[i][2] = clamp(a, 0, 1);
+      s[2] = clamp(a, 0, 1);
     } else return;
     drawGradCanvas();
-    syncColorStop();
+    renderColorStops();
+    scheduleResim();
+    draw();
+  }
+
+  /* 「＋ 添加颜色」（2026-12-17）：在**末尾色标之前**插一个 ——
+     颜色 / 不透明度沿用最后那一档（用户加颜色通常就是「再加一档」），
+     位置放在最后两档的中点。 */
+  function addColorStop() {
+    var cfg = sys().life && sys().life.color;
+    if (!cfg) return;
+    var stops = colorStops(cfg);
+    var last = stops[stops.length - 1];
+    var prev = stops[stops.length - 2] || [0, '#ffffff', 1];
+    var u = clampBetween((Number(prev[0]) + Number(last[0])) / 2, Number(prev[0]) + 0.02, Number(last[0]) - 0.02);
+    var np = [+u.toFixed(3), last[1], +Number(last[2]).toFixed(2)];
+    stops.splice(stops.length - 1, 0, np);
+    stops.sort(function (a, b) { return a[0] - b[0]; });
+    drawGradCanvas();
+    renderColorStops(true);
+    scheduleResim();
+    draw();
+    status('已添加一个颜色', 1400);
+  }
+
+  function removeColorStop(index) {
+    var cfg = sys().life && sys().life.color;
+    if (!cfg) return;
+    var stops = colorStops(cfg);
+    if (index <= 0 || index >= stops.length - 1) {
+      status('首尾两个颜色不能删', 1800, true);
+      return;
+    }
+    stops.splice(index, 1);
+    drawGradCanvas();
+    renderColorStops(true);
     scheduleResim();
     draw();
   }
@@ -25876,14 +25836,10 @@ window.addEventListener('unhandledrejection', function (event) {
       dom.right.addEventListener('pointercancel', onTrailCurvePointerUp);
       dom.right.addEventListener('dblclick', onTrailCurveDblClick);
     }
-    var gcv = gradCanvas();
-    if (gcv) {
-      gcv.addEventListener('pointerdown', onGradPointerDown);
-      gcv.addEventListener('pointermove', onGradPointerMove);
-      gcv.addEventListener('pointerup', onGradPointerUp);
-      gcv.addEventListener('pointercancel', onGradPointerUp);
-      gcv.addEventListener('dblclick', onGradDblClick);
-    }
+    /* 渐变条上的五个监听（拖动 / 点空白加色标 / 双击删除）2026-12-17 按用户要求
+       全部删掉 —— 条改成**只读显示**，颜色的增删改都走下面那张色标列表
+       （列表用 dom.right 上那个 input 委托，见 onRightFieldEvent，不必再单独挂）。 */
+    renderColorStops(true);
   }
 
   /* 右栏那几张能折叠的卡片，展开 / 收起时要补一件事：收起来的时候
@@ -26564,8 +26520,12 @@ window.addEventListener('unhandledrejection', function (event) {
          自转一并停用，和「初始角度」保持同一套语义 —— 只放开其中一个会让
          「能自转、却不能设基准角」变得难以解释。 */
       fLifeCurve('spin', '生命周期内旋转', 1, { offWhen: 'base.faceMotion=false' }) +
-      fLifeCurve('opacity', '生命周期内透明度', 0.05) +
-      fLifeColor();
+      /* 「生命期内颜色」2026-12-17 按用户要求**并进这一条**（原来是单独一个折叠块）：
+         它在 `fLifeCurve` 的 `opts.append` 里被追加到**同一个 `.pt-life` 容器内部**
+         （所以看起来是一块，而不是两个块挨着）。颜色部分摆在曲线下面。
+         ⚠️ 它**不受**透明度开关管：透明度关掉时曲线收起，但颜色（渐变 + 色标列表）
+            照样在 —— 颜色现在是**始终生效**的（`life.color.on` 已按用户要求删掉）。 */
+      fLifeCurve('opacity', '生命周期内透明度', 0.05, { append: fLifeColorInline() });
 
     /* 「影响器」折叠组（2026-11-03 第二十六轮）：重力 / 风 / 阻力 / 噪波从这里
        挪出去，单独成一组摆在「基础属性」下面。它们的共同点是「每帧往粒子上
@@ -35972,10 +35932,19 @@ window.addEventListener('unhandledrejection', function (event) {
         onLifePointDelete(event);
         return;
       }
-      if (event.target.closest('[data-grad-del]')) {
-        removeColorStop(gradSel);
+      /* 色标列表的两个**按钮**（2026-12-17）：必须在 **click** 委托里 ——
+         按钮不会触发 input 事件，挂在 input 委托上点了没反应（实测踩到）。
+         ⚠️ 删除按钮在色标行**内部**，要先于任何按行处理的分支判断。 */
+      if (event.target.closest('[data-stop-del]')) {
+        var delRowEl = event.target.closest('[data-stop]');
+        if (delRowEl) removeColorStop(parseInt(delRowEl.getAttribute('data-stop'), 10));
         return;
       }
+      if (event.target.closest('#pt-grad-add')) {
+        addColorStop();
+        return;
+      }
+
       if (event.target.closest('[data-interp-val]')) {
         onInterpClick(event);
         return;
@@ -36055,20 +36024,21 @@ window.addEventListener('unhandledrejection', function (event) {
       var t = event.target;
       if (!t || !t.closest) return;
       if (t.closest('[data-life-pt]')) { onLifePointEdit(event); return; }
-      if (t.closest('[data-grad-row]')) { onGradFieldEdit(event); return; }
+      /* 只有**输入框**走这条（位置 / 颜色 / 不透明度）；
+         两个按钮（＋ / ✕）在 click 委托里处理，见上面那段。 */
+      if (t.closest('[data-stop]')) { onGradStopEdit(event); return; }
     }
     dom.right.addEventListener('input', onRightFieldEvent);
     /* 失焦时的 change 只用来「把输入框回显成模型里的值」，绝不能再写一次模型。
        原因：事件顺序是 pointerdown（画布上的选中项已经换成新点）→ blur → change，
-       而 onGradFieldEdit / onLifePointEdit 读的是全局的 gradSel / lifeSel.index。
+       而 onGradStopEdit / onLifePointEdit 各自从行上的 data-stop / lifeSel.index 取。
        以前 change 也走同一条写入路径，于是「先在色标行/点行改个数值、再去画布
        点另一个点」会把旧输入框的值按**新下标**又写一遍 —— 原目标没改到、
        新目标被改掉，是非常难查的数据错乱。（2026-11-05 修复） */
     dom.right.addEventListener('change', function (event) {
       var t = event.target;
       if (!t || !t.closest) return;
-      var gradRow = t.closest('[data-grad-row]');
-      if (gradRow) { syncColorStop(); return; }
+      if (t.closest('#pt-grad-stops')) { syncColorStopInputs(); return; }
       var ptRow = t.closest('[data-life-pt]');
       if (ptRow) syncLifePoint(ptRow.getAttribute('data-life-pt'));
     });
