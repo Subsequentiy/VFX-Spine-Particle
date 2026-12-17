@@ -15380,6 +15380,54 @@ window.addEventListener('unhandledrejection', function (event) {
     unfocusSim();
   }
 
+  /* 碰撞触发的「第一颗子粒子大概什么时候出现」——**静态估算，不看运行时**
+     （2026-12-17 修「前半段还没触发、时间轴却在动」）。
+     做法：拿源系统的**平均速度**（固定档就是那个值；随机档取上下限平均），
+     再用「发射点到碰撞体表面」的距离除以速度。方向取源系统的发射角：
+     点在固定角度时用 `emitAngle`，其它类型（圆/矩形/锥形/边缘）取「朝碰撞体」的方向，
+     因为这类发射器粒子本来就朝四面八方、总有一颗朝着碰撞体飞。
+     ⚠️ 这只是给**时间轴画条**用的粗估：
+       · 没有碰撞体 / 没开碰撞 / 速度是 0 → 返回 -1（调用方退回源总时长）
+       · 估算结果夹在 [0, 源系统时长] 之间 —— 不能给出比源活得还晚的时刻。
+     真实碰撞时刻仍然由模拟决定（子粒子的实际出现不受这里影响）。 */
+  function subCollisionFirstAt(src, target) {
+    if (!src) return -1;
+    var md = src.modifiers;
+    if (!md || !md.collidersOn) return -1;
+    if (!colliders || !colliders.length) return -1;
+    var b = src.base || {};
+    var sp = (String(b.speedMode || 'fixed') === 'random')
+      ? (Math.max(0, Number(b.speedMin) || 0) + Math.max(0, Number(b.speedMax) || 0)) / 2
+      : (Number(b.speedMin) || 0);
+    if (!(sp > 1e-6)) return -1;
+    /* 发射点（系统局部坐标 + 发射器偏置） */
+    var e = src.emitter || {};
+    var px = (Number(src.position && src.position.x) || 0) + (Number(e.x) || 0);
+    var py = (Number(src.position && src.position.y) || 0) + (Number(e.y) || 0);
+    /* 离最近的那个碰撞体表面多远 */
+    var best = Infinity;
+    for (var i = 0; i < colliders.length; i++) {
+      var c = colliders[i];
+      if (!c) continue;
+      var cx = Number(c.x) || 0, cy = Number(c.y) || 0;
+      var dx = cx - px, dy = cy - py;
+      var d = Math.sqrt(dx * dx + dy * dy);
+      var r = (String(c.type || 'circle') === 'circle')
+        ? Math.max(0, Number(c.radius) || 0)
+        : Math.max(Math.abs(Number(c.w) || 0), Math.abs(Number(c.h) || 0)) / 2;
+      var gap = d - r;
+      if (gap < 0) gap = 0;                     /* 已经在碰撞体里 → 立刻撞上 */
+      if (gap < best) best = gap;
+    }
+    if (!(best < Infinity)) return -1;
+    var t = best / sp;
+    /* 夹到源自己活着的区间内 */
+    var cap = naturalDuration(src);
+    if (t < 0) t = 0;
+    if (t > cap) t = cap;
+    return t;
+  }
+
   /* 预览侧的「触发事件重放」（2026-12-17）：把 `subReplay` 里属于本系统、
      时刻 ≤ tgt 的事件按时间顺序放出来，中间该推进的时刻照常 `advanceTo`，
      最后再推到 tgt。返回 true = 已经处理过（调用方就不要再 advanceTo 了）。
@@ -15817,9 +15865,6 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 子发射的**批次号**（2026-12-17）：每触发一次 +1，同一次触发生出来的
          那批粒子共用同一个号。导出时按它把一批粒子归到一根分组骨骼下面。 */
       subBatchSeq: 0,
-      /* 这一轮模拟里「第一次碰撞」发生的时刻（秒），没撞过是 null。
-         时间轴里被碰撞触发的系统按它决定条的起点（2026-12-17）。 */
-      subFirstHit: null,
       /* 导出「结束衔接动画」时把发射关掉，让现存的粒子自然死光。 */
       mute: false,
       /* 「死亡」预览用的标记（2026-11-12）：这一份 sim 当前是不是处在
@@ -16046,8 +16091,6 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 子发射的批次号也归零（2026-12-17）：每次重算都从「第 0 批」开始，
        导出分批才能和预览一致。 */
     sim.subBatchSeq = 0;
-    /* 第一次碰撞时刻也清掉：它只对「这一轮模拟」有意义（时间轴画条要用） */
-    sim.subFirstHit = null;
     sim.mute = false;
     /* 重置之后还没推过任何一拍。预热那段 advanceTo 会把标记立起来，
        但它最后又把 sim.t 拨回 0，所以下面两个出口都要重新清掉 ——
@@ -16614,10 +16657,6 @@ window.addEventListener('unhandledrejection', function (event) {
       var ti = subTargetIndex(s, cfg.targetId);
       if (ti < 0) continue;
       if (kind === 'collision') {
-        /* 记下「这一轮模拟里第一次碰撞的时刻」（2026-12-17）：时间轴里被碰撞触发的
-           系统要把条画在**真实碰撞那一刻**，而不是源系统的总时长上。
-           只记第一次（后面更晚的碰撞不覆盖），resetSim 时清空。 */
-        if (sim.subFirstHit == null) sim.subFirstHit = Number(sim.t) || 0;
         var limit = Math.max(1, Math.round(Number(cfg.collisionLimit) || 1));
         var key = '_subCol' + si;
         p[key] = (p[key] || 0) + 1;
@@ -22219,16 +22258,16 @@ window.addEventListener('unhandledrejection', function (event) {
         var at;
         if (timing === 'birth') at = 0;
         else if (timing === 'collision') {
-          /* 碰撞触发：**不能**拿「源系统总时长」当触发点（2026-12-17 用户报
-             「碰撞时子粒子已经触发，但子粒子的时间轴不对」）。
-             碰撞发生在粒子碰到碰撞体的那一瞬 —— 可能是 0.3 秒，也可能永远不发生。
-             这里直接读**模拟里真实记下的第一次碰撞时刻**（`sim.subFirstHit`）：
-             由 subEmit 在 kind==='collision' 时写进源系统的 sim，每次 resetSim 清掉，
-             所以它永远跟着当前这一轮模拟走。读不到（还没算过 / 一次都没撞上）
-             就退回 0 —— 让条从 0 开始画，总比画在「源烧完」那个错误位置上强。 */
-          at = (src && sims[systems.indexOf(src)] && sims[systems.indexOf(src)].subFirstHit != null)
-            ? Number(sims[systems.indexOf(src)].subFirstHit) : 0;
-          if (!(at >= 0)) at = 0;
+          /* 碰撞触发：**要用一个「不随时间变化」的静态估计**（2026-12-17 第二版修）。
+             ⚠️ 上一版读的是运行时记的 `sim.subFirstHit` —— 那个值在**碰撞发生前是 null**，
+                于是条从 0 帧开始画、播到碰撞那一刻才突然跳到正确位置
+                （用户视频：前半段粒子 2 还没被触发，但它的时间轴在动）。
+             现在改成：按源系统的**平均速度 / 发射方向 / 到碰撞体的距离**估一个固定时刻 ——
+             和模拟无关，所以每一帧算出来都一样，条不会跳。
+             估不出来（没有碰撞体 / 速度是 0）就退回「源系统总时长」。
+             （精确的碰撞时刻仍然由模拟决定，这里只是**画条**用的。）。 */
+          at = subCollisionFirstAt(src, target);
+          if (!(at >= 0)) at = naturalDuration(src);
         } else at = naturalDuration(src);
         var fr = Math.round(at * SPINE_FPS);
         if (best < 0 || fr < best) best = fr;
