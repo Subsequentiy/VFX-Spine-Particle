@@ -27056,8 +27056,15 @@ window.addEventListener('unhandledrejection', function (event) {
         sx.modifiers.subs.push({
           timing: 'death', targetId: firstTgt, probability: 1, collisionLimit: 1
         });
-        /* 规则条数变了 = 结构变了 → 必须重建面板（syncControls 只刷值、不改行数）。 */
+        /* 规则条数变了 = 结构变了 → 必须重建面板（syncControls 只刷值、不改行数）。
+           ⚠️ 重建之后**必须**紧跟一次 `syncControls()`：buildPanels 新生成的数字框
+           没有 value 属性，值全靠 syncControls 往里填 —— 只重建不同步的话
+           「触发概率」的框就是**空的**（2026-12-17 用户报「每次重新打开触发概率
+           不显示数字」）。onFieldInput 末尾那条 syncControls 只在
+           seamless / intro / outro / follow / noise 这几个 path 上才走，
+           `modifiers.subOn` 不在其中，所以这里得自己补。 */
         buildPanels();
+        syncControls();
       }
     }
 
