@@ -4279,24 +4279,12 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           <div class="pt-field full">
             <span class="pt-gold-hint">值越小，越准确；值越大，越不准（体积也越小）</span>
           </div>
-          <!-- 复用骨骼（2026-12-15 按用户要求从「粒子扩展」移进导出设置）：
-               它本来就是**导出时**才做的选择（把骨骼槽位按时间段复用），
-               放在导出设置里比放在别处更贴切。
-               按用户要求删掉了原来那句「可能改变叠放顺序，检查后再使用」的说明。 -->
-          <!-- 复用骨骼（2026-12-15 按用户要求收窄）：**默认关闭**，而且只有在
-               「发射方式 = 持续」且「不开首尾循环（无缝）」且「不开拖尾」时才**可用**。
-               这三个条件就是 poolEnabled 的判据（见 exportSpine）——
-               界面上直接置灰，用户不用导出一次才发现「开了没效果」。
-               注：切到「持续」时 enforceEmissionRules 会自动把 seamless 置 true，
-               所以用户要自己把「首尾循环」关掉，这一行才会亮起来。 -->
-          <div class="pt-field" data-off-when="emission.mode=stream;emission.seamless!=true;modifiers.trail.enabled!=true">
-            <span class="pt-label">复用骨骼<span class="pt-gold-inline">（实验性）</span></span>
-            <label class="pt-switch"><input type="checkbox" id="fx-reuse" aria-label="复用骨骼"><i></i></label>
-          </div>
-          <div class="pt-field full">
-            <span class="pt-gold-hint">仅「持续」发射且不开首尾循环、不开拖尾时可用</span>
-          </div>
-          <!-- 导出序列帧（2026-12-16 按用户要求加在导出设置里，**默认关闭**）。
+          <!-- 复用骨骼的界面 2026-12-17 按用户要求**整块删除**：
+               用户原话「把复用骨骼的 UI 删掉（因为它现在已经是自动的）」。
+               它本来就是「自动跟随条件」的（见 enforceEmissionRules 里那段：
+               持续 + 非无缝 + 无拖尾 → 自动打开），那个勾选框只是重复暴露一个
+               用户不需要手动干预的东西。模型字段 `s.fx.reuse` 与导出侧
+               （poolEnabled）一行没动，自动逻辑照旧生效。 -->          <!-- 导出序列帧（2026-12-16 按用户要求加在导出设置里，**默认关闭**）。
                这是**全局**开关（不像「复用骨骼」那样挂在每个系统的 fx 上）：
                它管的是「整份导出里要不要带上序列帧系统」，属于导出设置本身。
                开着时序列帧会被导成「一个 slot + 每帧一个 region + attachment 轨道」
@@ -4321,10 +4309,19 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
                文件夹名在旁边的输入框里填（默认用导出文件名那套 base）。
                走的是浏览器目录选择器（showDirectoryPicker），只在安全上下文可用；
                不支持时退回「逐个文件下载」并说清楚（不静默失败）。 -->
-          <div class="pt-field full">
+          <!-- 包名那一行 2026-12-17 按用户要求改成**和「速度」行同一套网格**：
+               标签在左（82px）、输入框在右（1fr）—— 框的宽度和左右位置与「速度」
+               那一行严格一致（见 .pt-field.pt-mode-field 的三列定义）。
+               原来它是 `pt-field full`（单列），标签、框、按钮全挤在一列里，
+               框又短又窄。按钮移到下面单独一行。 -->
+          <div class="pt-field pt-mode-field">
             <span class="pt-label">包名</span>
-            <input class="pt-num pt-pack-name" type="text" id="pt-pack-name" value="VFX_Pack"
-              aria-label="导出 Spine 包的文件夹名">
+            <div class="pt-mode-inputs">
+              <input class="pt-num" type="text" id="pt-pack-name" value="VFX_Pack"
+                aria-label="导出 Spine 包的文件夹名">
+            </div>
+          </div>
+          <div class="pt-field full">
             <button class="pt-btn primary" id="pt-export-pack" type="button">导出 Spine 包</button>
           </div>
         </div>
@@ -16549,7 +16546,12 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function bindExtras(){
-    fxEl('reuse').onchange=e=>changeFx('reuse',e.target.checked);
+    /* ⚠️ 「复用骨骼」的勾选框 2026-12-17 已按用户要求从界面删掉，
+       所以这里**不能再无条件** `fxEl('reuse').onchange = …` ——
+       元素没了，`fxEl('reuse')` 是 null，赋值会抛 TypeError 把整个 bindExtras 打断
+       （后面的轮廓选图等绑定全都挂不上）。加守卫，和 syncExtras 里一致。
+       自动逻辑仍在 enforceEmissionRules（不需要这个勾选框）。 */
+    if(fxEl('reuse'))fxEl('reuse').onchange=e=>changeFx('reuse',e.target.checked);
     /* 「轮廓图片」的选图 + 清除（2026-12-15）：入口从「粒子扩展」搬到了
        发射器类型下面。选图之后顺便把类型切成「边缘」——用户既然选了图，
        十有八九就是要用它发射，再让他回去点一次类型是多余的。
@@ -22406,15 +22408,12 @@ window.addEventListener('unhandledrejection', function (event) {
     if (vw < 40) return;
     var n = dopeFrames();
     var ppf = dopePpf(vw);
-    /* 给画布留出**可平移的富余**（2026-12-17 按用户要求「增加时间轴拖动功能」）：
-       原来铺满时 `w = vw`（一像素都不多），于是「拖动平移」根本无处可去 ——
-       用户按住拖，看到的就是「拖不动」。现在右侧多留一段（视口宽的 20%，至少 60px），
-       拖动时就能真的把时间轴往左推、看到更远的帧（刻度会一直画到画布末端，
-       所以右边不会是一块没刻度的空白）。
-       ⚠️ `ppf` 仍按**视口宽度**算（`dopePpf(vw)`），所以「一屏能看到多少帧」没变，
-          只是右边延伸出去一段。 */
-    var panExtra = Math.max(60, Math.round(vw * 0.2));
-    var w = Math.max(vw + panExtra, Math.round(ppf * n + 10));
+    /* 画布宽度：铺满时**正好一屏**（`ppf` 按视口宽算，所以 `ppf*n + 10 === vw`），
+       放大后比视口宽、横向滚动（滚轮缩放，见 onDopeWheel）。
+       2026-12-17：上一版为「拖动平移」在右边留过一段富余（panExtra），
+       现在平移已按用户要求改成滚轮缩放，那段富余没用了 —— 去掉，
+       否则铺满时也会冒出一条横向滚动条、右边还多一块空白。 */
+    var w = Math.max(vw, Math.round(ppf * n + 10));
     var h = DOPE_RULER + Math.max(1, systems.length) * DOPE_ROW;
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     var bw = Math.round(w * dpr), bh = Math.round(h * dpr);
@@ -22652,6 +22651,20 @@ window.addEventListener('unhandledrejection', function (event) {
     else s.emission.streamStart = v;
   }
 
+  /* 把「延迟发射」/「开始时间」那个输入框刷成当前值（2026-12-17 按用户要求：
+     「拖动粒子轨道条时，粒子系统的延迟发射不会实时更新」）。
+     拖轨道条改的就是这个字段，所以拖的时候这个框必须跟着走 —— 否则用户看着
+     模型已经动了、界面上的数字却停在旧值，会以为没生效。
+     只改这一个框（不调整个 syncControls）：拖动是每帧都来的，全量刷新太重。
+     换算和 syncControls 里那句一致：`data-unit="frames"` 的框显示**整数帧**。 */
+  function dopeSyncClipInput(s) {
+    if (!dom.right || !s || !s.emission) return;
+    var p = (String(s.emission.mode || '') === 'burst') ? 'emission.time' : 'emission.streamStart';
+    var el = dom.right.querySelector('[data-path="' + p + '"]');
+    if (!el || el === document.activeElement) return;
+    el.value = String(Math.round(dopeClipTimeOf(s) * SPINE_FPS));
+  }
+
   function onDopePointerDown(event) {
     var cv = event.currentTarget;
     event.preventDefault();
@@ -22684,6 +22697,7 @@ window.addEventListener('unhandledrejection', function (event) {
       var s = systems[dopeDrag.clipSys];
       var dSec = dx / dopePpf(dopeViewWidth()) / SPINE_FPS;
       dopeSetClipTime(s, dopeDrag.startClip + dSec);
+      dopeSyncClipInput(s);          /* 界面那个「延迟发射」框要跟着走 */
       /* 条要**跟着手实时动**：dopeSignature 里带了 emission.time / streamStart（见那里），
          所以 syncDope 会因为签名变化重画；这里直接调一次让跟手更紧。 */
       dopeSig = '';
@@ -22692,22 +22706,66 @@ window.addEventListener('unhandledrejection', function (event) {
       scheduleResim();
       return;
     }
-    if (dom.dopeScroll) dom.dopeScroll.scrollLeft = dopeDrag.startScroll - dx;
+    /* 标尺 / 空白处的拖动**不再平移视图**（2026-12-17 按用户要求
+       「把时间轴画布可拖动改成鼠标放大缩小，参考参考站2」）——
+       缩放交给滚轮（见 onDopeWheel）。这里什么都不做，
+       松手时仍按「没移动过 = 单击定位」处理（动了就只当一次无效拖动）。 */
   }
 
   function onDopePointerUp(event) {
     if (!dopeDrag) return;
     var cv = dopeDrag.cv;
     var wasClick = !dopeDrag.moved;      /* 一次都没移动过 = 单击 */
+    var clipDropped = dopeDrag.moved && dopeDrag.clipSys != null;   /* 拖过轨道条 */
+    var clipIdx = dopeDrag.clipSys;      /* 收尾提示语要用它的名字（置 null 之前先存） */
     dopeDrag = null;
     cv.classList.remove('is-panning');
     /* 单击才算定位（拖动过就不改播放头，免得「拖完播放头又跳一下」） */
     if (wasClick) dopeSeekAt(event.clientX);
     /* 松手时把最后一帧压着的那次 seek 立刻落下去，别等 rAF（拖完停在哪儿就是哪儿） */
     flushSeek();
+    /* 拖过轨道条：收尾时做一次完整同步（把界面其它跟着发射时间走的提示、
+       以及「时长 / 刻度」都刷正），并记一笔历史。 */
+    if (clipDropped) {
+      syncControls();
+      if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      status('已移动「' + (systems[clipIdx] ? systems[clipIdx].name : '') + '」的时间', 1400);
+    }
     try {
       if (cv.hasPointerCapture && cv.hasPointerCapture(event.pointerId)) cv.releasePointerCapture(event.pointerId);
     } catch (err) { }
+  }
+
+  /* 时间轴滚轮缩放（2026-12-17 按用户要求，参照参考站2：它滚轮就是缩放）。
+     向上滚 = 放大（每帧占更多像素、能看到更细的帧），向下滚 = 缩小；
+     缩到 1 倍就回到「铺满」状态（dopeAuto，和「适配」按钮同一个语义）。
+     **以鼠标所指的位置为锚点**：缩放前后，鼠标下面那一帧停在原地 ——
+     否则放大后画面会「跳」到别处（参考站2 的手感也是这样）。
+     范围 1~16 和 dopeSetZoom / 加减按钮一致。 */
+  function onDopeWheel(event) {
+    var cv = dom.dopeCanvas, sc = dom.dopeScroll;
+    if (!cv || !sc) return;
+    event.preventDefault();
+    var vw = dopeViewWidth();
+    var rect = cv.getBoundingClientRect();
+    var mx = event.clientX - rect.left;                 /* 鼠标在画布里的 x（含已滚过的部分） */
+    var ppfBefore = dopePpf(vw);
+    var zBefore = dopeAuto ? 1 : Math.max(1, dopeZoom);
+    var factor = event.deltaY < 0 ? 1.25 : 0.8;
+    var z = clamp(zBefore * factor, 1, 16);
+    dopeAuto = (z <= 1.0001);
+    dopeZoom = dopeAuto ? 1 : z;
+    var frameAtMouse = (mx - 5) / ppfBefore;            /* 鼠标下是第几帧 */
+    var scrollBefore = sc.scrollLeft;
+    var mxInView = mx - scrollBefore;                   /* 它在视口里的位置（缩放时要保持） */
+    syncDope();
+    var ppfAfter = dopePpf(dopeViewWidth());
+    sc.scrollLeft = Math.max(0, Math.round((5 + frameAtMouse * ppfAfter) - mxInView));
+    if (dom.dopeIn && dom.dopeOut) {
+      var pct = Math.round((dopeAuto ? 1 : dopeZoom) * 100);
+      if (dom.dopeFit) dom.dopeFit.classList[dopeAuto ? 'add' : 'remove']('active');
+      status('时间轴缩放 ' + pct + '%' + (dopeAuto ? '（铺满）' : ''), 1000);
+    }
   }
 
   function dopeSetZoom(z) {
@@ -22723,6 +22781,9 @@ window.addEventListener('unhandledrejection', function (event) {
       dom.dopeCanvas.addEventListener('pointermove', onDopePointerMove);
       dom.dopeCanvas.addEventListener('pointerup', onDopePointerUp);
       dom.dopeCanvas.addEventListener('pointercancel', onDopePointerUp);
+      /* 滚轮缩放（2026-12-17）：passive:false 才能 preventDefault，
+         否则浏览器会同时滚动外层容器，手感很乱。 */
+      dom.dopeCanvas.addEventListener('wheel', onDopeWheel, { passive: false });
     }
     if (dom.dopeList) {
       dom.dopeList.addEventListener('click', function (event) {
@@ -35006,6 +35067,26 @@ window.addEventListener('unhandledrejection', function (event) {
         exportSpine();
       });
     }
+    /* Q = 从头重播（2026-12-17 按用户要求新增）。
+       行为和时间轴那颗「重播」按钮完全一致：回第 0 帧 + 立刻开始播。
+       ⚠️ 用户 2026-11-05 曾要求「删掉所有全局热键」，所以这条尽量收窄：
+           · 带 Ctrl / Cmd / Alt / Shift 修饰键时一律不管（不跟已有快捷键抢）；
+           · 焦点在输入框 / 文本域 / 下拉 / 可编辑区域时**直接放过**（否则打不出字母 q）；
+           · 只有**粒子视图可见**时才生效（在网格 / VFX / UV 视图里按 Q 不动作）。
+       挂在 document 上（不是右栏）—— 重播是「随时想按」的动作，
+       焦点常常在时间轴 / 画布上，挂右栏的话按了没反应。 */
+    document.addEventListener('keydown', function (event) {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (String(event.key || '').toLowerCase() !== 'q') return;
+      var t = event.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' ||
+          (t.isContentEditable === true))) return;
+      if (!dom.view || dom.view.getBoundingClientRect().width === 0) return;
+      event.preventDefault();
+      seek(0);
+      setPlaying(true);
+      status('从头重播（Q）', 1200);
+    });
     /* 工程存取（2026-11-13）。导入是破坏性的：先确认，再让用户选文件。
        confirm 放在按钮这一层而不是 applyProject 里 —— 取消选文件也算「没打算
        导入」，不该先弹一次确认。 */
