@@ -2200,9 +2200,9 @@ body.particle-active .sidebar { display: none !important; }
 }
 /* 合并进「对象属性」之后，列表和下面的字段挤在同一个分组里，加一条细线隔开。 */
 .pt-list + .pt-fields { border-top: 1px solid var(--line-soft); }
-/* ===== 预设库（2026-12-16 按用户要求，在「对象属性」里）=====
+/* ===== 预设库（2026-12-16 按用户要求加；2026-12-17 改成独立浮层）=====
    标题 + 名字输入框 + 「保存当前」，下面一行一条已存预设（名字 / 应用 / 改名 / 删）。
-   和「对象属性」其它行用同一套字号与间距。 */
+   字号与间距仍和「对象属性」那套一致（只是装它的容器从面板内嵌换成了浮层卡片）。 */
 /* ===== 子发射器（2026-12-16）：每条规则一个带边框的小块，和参考站2 的列表一致 */
 .pt-sub-item {
   /* 边框用 box-shadow 画（2026-12-17）：border 会占掉 1px×2 的宽度，
@@ -2236,7 +2236,21 @@ body.particle-active .sidebar { display: none !important; }
 .pt-sub-branch { color: var(--muted); font-size: 11px; width: 12px; flex: none; }
 .pt-sub-name { color: color-mix(in srgb, #9ad0ff calc(var(--ui-accent-inv) * 100%), #000); }
 
-.pt-preset { border-top: 1px solid var(--line-soft); padding: 8px 0 2px; margin-top: 2px; }
+/* ===== 预设库浮层（2026-12-17 按用户要求：从「对象属性」里**独立出来**）=====
+   原来它嵌在「对象属性」折叠块内部（要先展开那个折叠组才看得到，还占一块地方）。
+   现在做成一张**单独的浮动卡片**，由工具栏那颗「预设库」按钮控制显示 / 隐藏
+   （按钮放在「背景」按钮**前面**，样式同款 `.pt-btn`）。
+   位置：默认贴在右栏左边缘外侧（画布区右上角），和「对象属性」并排 ——
+   这样两边都能看到；窗口太窄、左边放不下时改成覆盖右栏（见 positionPresetPanel）。
+   `position: fixed` 是刻意的：右栏是滚动容器，`absolute` 会跟着内容滚、还会被裁掉。 */
+.pt-preset {
+  position: fixed; z-index: 40; display: none;
+  width: 250px; max-height: calc(100vh - 40px); overflow-y: auto;
+  padding: 9px 10px 8px; border-radius: 9px;
+  border: 1px solid var(--line); background: #10131a;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+}
+.pt-preset.is-open { display: block; }
 .pt-preset-head { display: flex; align-items: center; gap: 6px; }
 .pt-preset-title { font-size: 11px; color: color-mix(in srgb, #cfc9e6 calc(var(--ui-accent-inv) * 100%), #000); flex: none; }
 .pt-preset-name { flex: 1 1 auto; min-width: 0; height: 22px; font-size: 11px; }
@@ -3977,6 +3991,10 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
            2026-11-05 按用户要求改版：文字按钮「载入背景」缩短成「背景」，后面
            跟一颗小眼睛（显示 / 隐藏）和一颗叉（清除当前背景）。两颗图标按钮
            只有图标，标题和 aria-label 把意思写全，读屏和悬停都读得懂。 -->
+      <!-- 「预设库」按钮（2026-12-17 按用户要求）：放在「背景」按钮**前面**，
+           样式和它同款（`.pt-btn`），用来显示 / 隐藏那张预设库浮层。 -->
+      <button class="pt-btn" id="pt-preset-toggle" type="button"
+        aria-pressed="false" aria-controls="pt-preset" aria-label="显示 / 隐藏预设库">预设库</button>
       <button class="pt-btn" id="pt-bg-pick" type="button">背景</button>
       <button class="pt-btn pt-iconbtn pt-bg-toggle pt-bg-eye" id="pt-bg-toggle" type="button" disabled aria-pressed="false" aria-label="显示 / 隐藏背景图层">
         <svg class="pt-eye-open" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
@@ -4126,27 +4144,30 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           </summary>
           <div class="pt-fold-body">
             <div class="pt-list" id="pt-list"></div>
-            <!-- ===== 预设库（2026-12-16 按用户要求加在「对象属性」上）=====
-                 把当前系统的**整套参数**存成一个命名预设，以后一键套回别的系统。
-                 存哪儿：localStorage（`vfx-spine-particle.presets.v1`）——
-                 工程文件里不塞预设（那是「这个工程」的数据，预设是跨工程的工具资产）。
-                 每一条：名字（可重命名）/ 应用 / 删。
-                 ⚠️ 存的是**参数**，不含贴图（工程本来就只用名字级清单），
-                    也不含 id / name / kind —— 套用时这三样保持当前系统自己的。 -->
-            <div class="pt-preset" id="pt-preset">
-              <div class="pt-preset-head">
-                <span class="pt-preset-title">预设库</span>
-                <input class="pt-num pt-preset-name" type="text" id="pt-preset-name"
-                  placeholder="预设名" aria-label="新预设的名字">
-                <button class="pt-btn pt-preset-save" id="pt-preset-save" type="button">保存当前</button>
-              </div>
-              <div class="pt-preset-list" id="pt-preset-list"></div>
-            </div>
+
             <div class="pt-fields" id="pt-props"></div>
           </div>
         </details>
       </div>
       <div id="pt-panels"></div>
+      <!-- ===== 预设库浮层（2026-12-17 按用户要求：从「对象属性」里独立出来）=====
+           把当前系统的**整套参数**存成一个命名预设，以后一键套回别的系统。
+           存哪儿：localStorage（`vfx-spine-particle.presets.v1`）——
+           工程文件里不塞预设（那是「这个工程」的数据，预设是跨工程的工具资产）。
+           每一条：名字（可重命名）/ 应用 / 删。
+           ⚠️ 存的是**参数**，不含贴图（工程本来就只用名字级清单），
+              也不含 id / name / kind —— 套用时这三样保持当前系统自己的。
+           显示 / 隐藏由工具栏那颗「预设库」按钮控制（在「背景」按钮前面，
+           样式同款 `.pt-btn`），定位见 positionPresetPanel。 -->
+      <div class="pt-preset" id="pt-preset">
+        <div class="pt-preset-head">
+          <span class="pt-preset-title">预设库</span>
+          <input class="pt-num pt-preset-name" type="text" id="pt-preset-name"
+            placeholder="预设名" aria-label="新预设的名字">
+          <button class="pt-btn pt-preset-save" id="pt-preset-save" type="button">保存当前</button>
+        </div>
+        <div class="pt-preset-list" id="pt-preset-list"></div>
+      </div>
       <!-- 序列帧（2026-12-16 按用户要求新增）。
            紧跟在 #pt-panels（粒子那几组参数）后面，两者**互斥显示** ——
            选中序列帧系统时 #pt-panels 整块隐藏、这张卡片出现；选中粒子系统时反过来。
@@ -28501,7 +28522,66 @@ window.addEventListener('unhandledrejection', function (event) {
     arr.splice(i, 1);
     if (presetsStore(arr)) { renderPresets(); status('已删除预设「' + nm + '」', 3000); }
   }
+  /* ===== 预设库浮层的显示 / 隐藏（2026-12-17 按用户要求）=====
+     工具栏那颗「预设库」按钮（`#pt-preset-toggle`，在「背景」按钮前面）切换它；
+     浮层是 `position: fixed`，所以每次打开都要**按当下的位置算一遍** ——
+     默认贴在右栏左边缘外侧（画布区右上角，和「对象属性」并排看），
+     左边放不下（窗口太窄）时改成覆盖右栏。
+     ⚠️ 拖动窗口大小时如果它还开着，会「留在原地」显得脱节，所以 resize 时也重算。 */
+  var presetOpen = false;
+
+  function positionPresetPanel() {
+    var panel = document.getElementById('pt-preset');
+    var right = document.getElementById('pt-right');
+    if (!panel || !right || !presetOpen) return;
+    var r = right.getBoundingClientRect();
+    var w = panel.offsetWidth || 250;
+    var gap = 10;
+    var left = r.left - w - gap;                 /* 首选：右栏左边（画布区） */
+    if (left < 8) left = Math.min(r.left + 8, window.innerWidth - w - 8);   /* 放不下就覆盖右栏 */
+    if (left < 8) left = 8;
+    var top = r.top + 8;
+    if (top < 8) top = 8;
+    panel.style.left = Math.round(left) + 'px';
+    panel.style.top = Math.round(top) + 'px';
+  }
+
+  function setPresetPanel(open) {
+    var panel = document.getElementById('pt-preset');
+    var btn = document.getElementById('pt-preset-toggle');
+    if (!panel) return;
+    presetOpen = !!open;
+    panel.classList[presetOpen ? 'add' : 'remove']('is-open');
+    if (btn) {
+      btn.classList[presetOpen ? 'add' : 'remove']('on');
+      btn.setAttribute('aria-pressed', presetOpen ? 'true' : 'false');
+    }
+    if (presetOpen) {
+      positionPresetPanel();
+      /* 打开时把列表刷一遍：预设可能在别的窗口 / 上一次会话里改过 */
+      renderPresets();
+      var nm = document.getElementById('pt-preset-name');
+      if (nm) nm.focus();
+    }
+  }
+
   function bindPresetUI() {
+    var toggle = document.getElementById('pt-preset-toggle');
+    if (toggle && !toggle.__bound) {
+      toggle.__bound = true;
+      toggle.addEventListener('click', function () { setPresetPanel(!presetOpen); });
+    }
+    /* Esc 关闭：浮层是覆盖在画布上的，用户改完参数多半直接回去调参数，
+       不会特意再点一次按钮 —— 给一个「随手就能关」的出口。 */
+    if (!window.__presetEscBound) {
+      window.__presetEscBound = true;
+      document.addEventListener('keydown', function (ev) {
+        if (!presetOpen) return;
+        if (String(ev.key || '') !== 'Escape') return;
+        setPresetPanel(false);
+      });
+      window.addEventListener('resize', positionPresetPanel);
+    }
     var save = document.getElementById('pt-preset-save');
     if (save && !save.__bound) {
       save.__bound = true;
