@@ -2958,6 +2958,10 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-grad-add:hover { background: #1b2029; color: color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
 /* 「生命期内颜色」并进「生命周期内透明度」之后的那一段 */
+/* 「＋ 颜色键」那一行（2026-12-17 按用户要求加在选点行正下方） */
+.pt-color-key-row { display: flex; padding: 4px 0 2px; }
+.pt-color-key { width: 100%; height: 24px; font-size: 11px; border-style: dashed; }
+.pt-color-key[disabled] { opacity: .45; cursor: not-allowed; }
 .pt-life-color { display: grid; gap: 5px; padding: 5px 0 0; }
 .pt-life-color .pt-life-head { justify-content: flex-start; }
 
@@ -23677,6 +23681,20 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 选中曲线上的点之后出现的一行：可以直接手填时间和数值。
      这一行一直在（不藏起来），没选中点时置灰并提示「未选点」——
      藏起来的话，用的人根本不知道点完还能手填。 */
+  /* 「取选中点为颜色键」那颗按钮（2026-12-17 按用户要求）：
+     用户原话「在图中红框处增加选取颜色键。我选中点，然后在红框处可以直接添加颜色」——
+     红框位置 = 选点行**正下方**（曲线块的最后一句之后）。
+     它把**当前选中的那个曲线点**变成渐变里的一个颜色键：
+       位置 = 该点的 u，颜色 = 当前渐变在该位置的插值色，不透明度 = 该点当前的值。
+     ⚠️ 只有「生命周期内透明度」这条曲线有这个按钮（它的值正好就是 0~1 的颜色不透明度）；
+        别的曲线（速度 / 大小 / 旋转…）把它当颜色没有意义，所以不挂。 */
+  function fColorKeyButton() {
+    return '<div class="pt-color-key-row">' +
+      '<button class="pt-btn pt-color-key" id="pt-color-key" type="button" ' +
+        'aria-label="把选中的曲线点作为颜色键加入生命期内颜色">＋ 颜色键</button>' +
+      '</div>';
+  }
+
   function fLifePoint(key) {
     return '<div class="pt-life-pt" data-life-pt="' + key + '">' +
       '<span class="pt-life-pt-tag" data-pt-tag>点</span>' +
@@ -23764,14 +23782,20 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 追加到该块内部末尾的内容（`opts.append`，2026-12-17 为「颜色并进透明度」加的）。
          ⚠️ 放在 `pt-life-body` **之外**：body 受这一条的开关管（`data-when`），
             而追加进来的颜色部分不该跟着开关一起收起。 */
-      (opts.append || '') +
       '<div data-axis-for="' + key + '"' + (xy ? '' : ' data-axis-off="1"') + '>' +
       fLifeAxisSwitch(key, xy) +
       fLifePresetRow(key, title) +
       '<canvas class="pt-curve" data-curve="' + key + '"></canvas>' +
       fLifePoint(key) +
       '</div>' +
-      '</div></div>';
+      '</div>' +
+      /* 下面两样都在 `pt-life-body` **之外**（2026-12-17）：
+         body 受这一条的开关管（`data-when`），而它们不该跟着开关收起。
+         · `opts.afterBody` —— 紧接选点行之后（「取选中点为颜色键」那颗按钮）
+         · `opts.append`    —— 再下面（并进来的「生命期内颜色」那一段） */
+      (opts.afterBody || '') +
+      (opts.append || '') +
+      '</div>';
   }
 
   /* 分离 XY 后：预设 / 插值 / 选点要作用于「当前轴」。X / Y 两轴共用同一套控件，
@@ -24640,6 +24664,7 @@ window.addEventListener('unhandledrejection', function (event) {
     lifeSel = null;
     syncLifeAxisBtns();
     syncLifePresetAndInterp();
+    syncColorKeyBtn();
     syncAllLifePoints();
     drawLifeCanvases();
     status(want === 'y' ? '生命周期内缩放：正在编辑 Y 轴曲线' : '生命周期内缩放：正在编辑 X 轴曲线', 1400);
@@ -24701,6 +24726,8 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!row) return;
     /* 分离 XY 时选中的点可能在 Y 那条线上 —— cfg 要跟着 lifeSel.axis 换 */
     var cfg = lifeCfg(lifeSelCfgKey(key, lifeSel && lifeSel.axis));
+    /* 「＋ 颜色键」只在「生命周期内透明度」这条曲线上有；选点一变就刷它的可用状态 */
+    if (key === 'opacity') syncColorKeyBtn();
     var pts = cfg && lifeSel && lifeSel.key === key ? cfg[lifeSel.which] : null;
     var pt = pts && pts[lifeSel.index];
     var tag = row.querySelector('[data-pt-tag]');
@@ -25360,6 +25387,14 @@ window.addEventListener('unhandledrejection', function (event) {
     syncColorStopInputs();
   }
 
+  /* 「＋ 颜色键」按钮的可用状态：只有**曲线上选中了某个点**时才亮
+     （没有选中点的时候按下去不知道该用哪个 u）。面板重建 / 选点变化都要刷。 */
+  function syncColorKeyBtn() {
+    var btn = document.getElementById('pt-color-key');
+    if (!btn) return;
+    btn.disabled = !(lifeSel && lifeSel.key === 'opacity');
+  }
+
   function syncColorStopInputs() {
     var host = document.getElementById('pt-grad-stops');
     if (!host) return;
@@ -25410,6 +25445,34 @@ window.addEventListener('unhandledrejection', function (event) {
     renderColorStops();
     scheduleResim();
     draw();
+  }
+
+  /* 「＋ 颜色键」按钮：把**当前选中的曲线点**变成渐变里的一个颜色键（2026-12-17）。
+     位置 = 该点的 u；颜色 = 当前渐变在 u 处插值出来的颜色；不透明度 = 该点的值（0~1）。
+     没有选中点时给一句提示，不动模型。 */
+  function onColorKeyAdd() {
+    var cfg = sys().life && sys().life.color;
+    if (!cfg) return;
+    if (!lifeSel || lifeSel.key !== 'opacity') {
+      status('先在曲线上选一个点', 2200, true);
+      return;
+    }
+    var curve = sys().life && sys().life.opacity;
+    var pts = curve && curve.curve;
+    var pt = pts && pts[lifeSel.index];
+    if (!pt) { status('先在曲线上选一个点', 2200, true); return; }
+    var u = clamp(Number(pt[0]) || 0, 0.004, 0.996);
+    var v = clamp(Number(pt[1]) || 0, 0, 1);
+    var stops = colorStops(cfg);
+    var sample = colorSample(cfg, u);
+    var np = [+u.toFixed(3), sample.c, +v.toFixed(2)];
+    stops.push(np);
+    stops.sort(function (a, b) { return a[0] - b[0]; });
+    drawGradCanvas();
+    renderColorStops(true);
+    scheduleResim();
+    draw();
+    status('已把第 ' + (lifeSel.index + 1) + ' 个点作为颜色键加入', 1800);
   }
 
   /* 「＋ 添加颜色」（2026-12-17）：在**末尾色标之前**插一个 ——
@@ -26606,7 +26669,10 @@ window.addEventListener('unhandledrejection', function (event) {
          （所以看起来是一块，而不是两个块挨着）。颜色部分摆在曲线下面。
          ⚠️ 它**不受**透明度开关管：透明度关掉时曲线收起，但颜色（渐变 + 色标列表）
             照样在 —— 颜色现在是**始终生效**的（`life.color.on` 已按用户要求删掉）。 */
-      fLifeCurve('opacity', '生命周期内透明度', 0.05, { append: fLifeColorInline() });
+      fLifeCurve('opacity', '生命周期内透明度', 0.05, {
+        afterBody: fColorKeyButton(),
+        append: fLifeColorInline()
+      });
 
     /* 「影响器」折叠组（2026-11-03 第二十六轮）：重力 / 风 / 阻力 / 噪波从这里
        挪出去，单独成一组摆在「基础属性」下面。它们的共同点是「每帧往粒子上
@@ -27125,6 +27191,7 @@ window.addEventListener('unhandledrejection', function (event) {
        显示的到底是哪条轴，都跟着 `lifeAxis` 走（2026-12-17）。 */
     syncLifeAxisBtns();
     syncLifePresetAndInterp();
+    syncColorKeyBtn();
     drawLifeCanvases();
     /* 拖尾「长度」的临界值提示（2026-12-09）：改速度 / 寿命 / 长度都要重算，
        所以放在 syncControls 里（参数一动的统一刷新点）。 */
@@ -36070,6 +36137,11 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       if (event.target.closest('#pt-grad-add')) {
         addColorStop();
+        return;
+      }
+      /* 「＋ 颜色键」（2026-12-17）：把选中的曲线点变成渐变里的一个颜色 */
+      if (event.target.closest('#pt-color-key')) {
+        onColorKeyAdd();
         return;
       }
 
