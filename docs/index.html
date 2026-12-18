@@ -3236,29 +3236,37 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 .pt-dope-len { font: 9px var(--mono); color: var(--dim); flex: none; }
 /* 展开 / 收起关键帧子行的图标（2026-12-18 按用户要求，位置在该系统行右端）：
    刻意做得比 ◆ 更小更暗 —— 它是「视图开关」，不该和「打关键帧」那颗抢注意力。 */
+/* ⚠️ 2026-12-18 按用户要求「系统行右端的展开按钮不是很明显」：
+   原来 14×14、字号 9、颜色 muted、无边框 ——　看着像是「行尾的一点装饰」。
+   现在：**有边框的方块 + 字号 10 + 亮色**，一眼看得出来是可以点的按钮。 */
 .pt-dope-fold {
-  flex: none; width: 14px; height: 14px; padding: 0;
+  flex: none; width: 18px; height: 16px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; border: 0; border-radius: 3px;
-  color: var(--muted); font-size: 9px; line-height: 1; cursor: pointer;
+  background: #1c2130; border: 1px solid rgba(255,255,255,.22); border-radius: 3px;
+  color: #cdd3e6; font-size: 10px; line-height: 1; cursor: pointer;
 }
-.pt-dope-fold:hover { color:color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); background: #232838; }
-/* 关键帧曲线（2026-12-18 按用户要求「把图 2 位置改成一跳曲线」）：
-   「关键帧」那一行的右边不是两颗按钮，而是一块小曲线画布（高 64px，
-   和「生命周期内」曲线那套同一类观感），插值切换那两颗按钮浮在右上角。 */
-.pt-kf-curve-row { display: block; }
-.pt-kf-curve-row > .pt-label { display: block; margin-bottom: 4px; }
-.pt-kf-curve-wrap { position: relative; }
+.pt-dope-fold:hover { color:#fff; background: #2b3348; border-color: rgba(255,255,255,.4); }
+.pt-dope-fold[aria-expanded="true"] { background: #2a2440; border-color: rgba(167,139,250,.55); color: #d9cbff; }
+/* 「关键帧曲线」整块（2026-12-18 按用户要求照「生命周期内」那块的样子）：
+   标题 + 范围行 + 预设行 + 曲线画布。曲线画布高一些（和生命曲线一致），
+   因为现在要看清「一条曲线 + 两端方块手柄」。
+   ⚠️ 只在**框选了关键帧之后**才出现（见 kfCurveVisible）。 */
+.pt-kf-life {
+  display: flex; flex-direction: column; gap: 6px;
+  margin-top: 6px; padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}
+.pt-kf-head {
+  display: flex; align-items: baseline; gap: 6px;
+  font-size: 10px; color: var(--muted); margin-bottom: 5px;
+}
+.pt-kf-title { color: #cdd3e6; }
+.pt-kf-sub { color: var(--dim); font-size: 9px; }
 .pt-kf-curve {
-  display: block; width: 100%; height: 64px;
+  display: block; width: 100%; height: 96px;
   background: #0a0c11; border: 1px solid rgba(255,255,255,.12);
   border-radius: 4px; box-sizing: border-box;
 }
-.pt-kf-curve-wrap .pt-kf-interp {
-  position: absolute; top: 3px; right: 3px;
-  display: inline-flex; gap: 0; opacity: .92;
-}
-.pt-kf-curve-wrap .pt-kf-interp button { height: 16px; font-size: 9px; padding: 0 5px; }
 .pt-dope-main { min-width: 0; display: flex; flex-direction: column; }
 .pt-dope-scroll { overflow-x: auto; overflow-y: hidden; }
 /* 时间轴光标（2026-12-17 按用户要求）：**手形**。
@@ -18873,6 +18881,60 @@ window.addEventListener('unhandledrejection', function (event) {
      通道名 → 表（顺序就是界面上的顺序） */
   var SYS_KEY_CH = ['position', 'rotation', 'scale'];
 
+  /* 关键帧「缓动曲线」的缺省值（2026-12-18）：cubic-bezier(x1,y1,x2,y2)。
+     取的是常用的一组（缓入缓出）—— 打点后切到「贝塞尔」立刻是有手感的样子，
+     而不是一条和线性没区别的斜线（那样用户会以为「切了没反应」）。
+     这条曲线就是「关键帧曲线」画布上那条：两端固定在 (0,0) 与 (1,1)，
+     两个控制点可拖。 */
+  var KE_EASE_DEFAULT = [0.42, 0, 0.58, 1];
+
+  /* 「复制 / 粘贴」关键帧曲线用的剪贴板（2026-12-18）：只存缓动与插值方式 ——
+     不存关键帧本身（那是这个系统的数据，复制过去会改掉别人的动画）。 */
+  var kfClip = null;
+
+  /* 预设 → 缓动参数（和 CSS 的 cubic-bezier 同值） */
+  var KE_PRESETS = {
+    'linear': [0, 0, 1, 1],
+    'ease-in': [0.42, 0, 1, 1],
+    'ease-out': [0, 0, 0.58, 1],
+    'ease-in-out': [0.42, 0, 0.58, 1]
+  };
+  /* 当前缓动 → 预设名（对不上就自定义） */
+  function kePresetName(ease) {
+    if (!Array.isArray(ease)) return 'custom';
+    for (var k in KE_PRESETS) {
+      var p = KE_PRESETS[k];
+      if (p.every(function (v, i) { return Math.abs(v - Number(ease[i])) < 1e-4; })) return k;
+    }
+    return 'custom';
+  }
+
+  /* 标准 cubic-bezier 缓动：给定段内进度 x（0..1）返回缓动后的进度 y。
+     入参顺序和 CSS `cubic-bezier(x1,y1,x2,y2)` 一致（Spine 的关键帧曲线同义）。
+     求 x → t 用**二分**（30 次）而不是牛顿迭代：不需要导数，
+     曲线退化（控制点重合、x 单调但很平）时也不会发散。 */
+  function cubicBezierEase(x, e) {
+    x = clamp(Number(x) || 0, 0, 1);
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    var x1 = clamp(Number(e[0]), 0, 1), y1 = Number(e[1]);
+    var x2 = clamp(Number(e[2]), 0, 1), y2 = Number(e[3]);
+    if (!isFinite(y1)) y1 = 0;
+    if (!isFinite(y2)) y2 = 1;
+    function bz(t, a1, a2) {
+      var mt = 1 - t;
+      return 3 * mt * mt * t * a1 + 3 * mt * t * t * a2 + t * t * t;
+    }
+    var lo = 0, hi = 1, t = x;
+    for (var i = 0; i < 30; i++) {
+      var bx = bz(t, x1, x2);
+      if (Math.abs(bx - x) < 1e-7) break;
+      if (bx < x) lo = t; else hi = t;
+      t = (lo + hi) / 2;
+    }
+    return bz(t, y1, y2);
+  }
+
   /* 取某个通道的关键帧数组（没有就返回空数组，绝不返回 null） */
   function sysKeysOf(s, ch) {
     var k = s && s.keys;
@@ -18907,15 +18969,30 @@ window.addEventListener('unhandledrejection', function (event) {
     if (tt >= Number(arr[n - 1][0])) return arr[n - 1].slice(1);
     var bez = (s.keys && s.keys.interp === 'bezier');
     if (bez) {
-      var dims = arr[0].length - 1;
-      var outp = [];
-      for (var d = 0; d < dims; d++) {
-        /* 把这一维抽成 [[t, v]] 交给 bezierAt —— 它按整条曲线算切线，
-           于是「位置 / 旋转 / 缩放」三个通道得到的是同一种平滑手感。 */
-        var pts = arr.map(function (k) { return [Number(k[0]) || 0, Number(k[d + 1]) || 0]; });
-        outp.push(bezierAt(pts, tt));
+      /* 贝塞尔 = 标准 cubic-bezier **缓动**（2026-12-18 改成和 Spine 一致的语义）：
+         每段内部把进度 p 先过一遍 ease(x1,y1,x2,y2)，再按这个进度线性插值各维度。
+         和上一版（用 bezierAt 自动算切线、平滑整条折线）的区别：
+           · 上一版曲线形状由**所有关键帧的位置**共同决定，用户没法单独调缓动；
+           · 这一版是一条独立可编辑的缓动曲线（就是 Spine 关键帧曲线面板那条），
+             在「关键帧曲线」画布上拖两个控制点即可 —— 用户要的正是这个。
+         `ease` 缺省用 ease-in-out 的常用值；越界值一律夹回 0..1（否则曲线会自交）。 */
+      var ease = (Array.isArray(s.keys.ease) && s.keys.ease.length >= 4)
+        ? s.keys.ease : KE_EASE_DEFAULT;
+      for (var i2 = 1; i2 < n; i2++) {
+        if (tt <= Number(arr[i2][0])) {
+          var a2 = arr[i2 - 1], b2 = arr[i2];
+          var span2 = (Number(b2[0]) || 0) - (Number(a2[0]) || 0);
+          if (span2 <= 1e-9) return b2.slice(1);
+          var pr = (tt - Number(a2[0])) / span2;
+          var ep = cubicBezierEase(pr, ease);
+          var outv2 = [];
+          for (var d2 = 1; d2 < a2.length; d2++) {
+            outv2.push((Number(a2[d2]) || 0) + ((Number(b2[d2]) || 0) - (Number(a2[d2]) || 0)) * ep);
+          }
+          return outv2;
+        }
       }
-      return outp;
+      return arr[n - 1].slice(1);
     }
     for (var i = 1; i < n; i++) {
       if (tt <= Number(arr[i][0])) {
@@ -23315,30 +23392,116 @@ window.addEventListener('unhandledrejection', function (event) {
   function keyFrameOf(t) { return Math.round((Number(t) || 0) * SPINE_FPS); }
 
   /* ===== 关键帧曲线（2026-12-18 按用户要求：把「线性/贝塞尔」那一行改成一条曲线）=====
-     曲线编辑的是**当前选中的通道**。选中规则：
-       · 框选 / 点选里有哪个通道，就画哪个（多个通道时按位置 → 旋转 → 缩放 取第一个）
-       · 没有任何选中的关键帧 → 画**有数据的第一个通道**（有位置就画位置，否则旋转…）
-         —— 这样刚打完点就能看到曲线，不用先手动选一次。
-     通道确定后返回 { ch, dims }：dims 是这条曲线上画几条线（位置 / 缩放 = 2 条 X/Y，
-     旋转 = 1 条）。 */
+     整块 UI 照「生命周期内」那块（图 2）：**范围行 + 预设行 + 曲线画布**；
+     曲线**只画一条**（图 1 就是 Spine 的关键帧曲线：一条线 + 两端方块手柄）。
+     ⚠️ 只在**框选了关键帧之后**才显示（用户明确要求「UI 只有框选关键帧后才会显示」）。 */
+  function kfCurveVisible() {
+    var s = sys();
+    if (!s || !sysHasKeys(s)) return false;
+    return keySel.length > 0;
+  }
+
+  /* 选择集一变就要刷新「关键帧曲线」这一块（2026-12-18）：
+     它**由 keySel 决定显不显示**，而 keySel 只在时间轴那套交互里变 ——
+     那边走完必须回来看一眼参数区该不该重建。
+     只在「该不该显示」与「现在显没显」不一致时重建（避免每次选择都重排 DOM）。 */
+  function kfCurveSyncUI() {
+    if (bgSelected) return;
+    var want = kfCurveVisible();
+    var has = !!document.querySelector('#particle-view [data-kf-life]');
+    if (want !== has) buildProps();
+    else if (want) drawKfCurve();
+  }
+
+  /* 曲线画布要画的通道 + 维度。用户要求「一条曲线就行」（原来是 X/Y 两条）——
+     所以 dims 恒为 1，只画第一条维度（位置 → X、缩放 → X、旋转只有一条）。 */
   function kfCurveChannel() {
     var s = sys();
     if (!s) return null;
-    /* ① 选中项优先 */
-    for (var sc = 0; sc < SYS_KEY_CH.length; sc++) {
-      var chSel = SYS_KEY_CH[sc];
-      for (var i = 0; i < keySel.length; i++) {
-        if (keySel[i].sys === current && keySel[i].ch === chSel && sysKeysOf(s, chSel).length) {
-          return { ch: chSel, dims: (chSel === 'rotation') ? 1 : 2 };
-        }
+    /* ① 选中项优先（框选 / 点选里是哪个通道就画哪个） */
+    for (var i = 0; i < keySel.length; i++) {
+      var sel = keySel[i];
+      if (sel.sys === current && sysKeysOf(s, sel.ch).length) {
+        return { ch: sel.ch, dims: 1 };
       }
     }
-    /* ② 没选中 → 有数据的第一个通道 */
+    /* ② 选中项不属于当前系统（罕见）→ 退回有数据的第一个通道 */
     for (var c2 = 0; c2 < SYS_KEY_CH.length; c2++) {
       var ch2 = SYS_KEY_CH[c2];
-      if (sysKeysOf(s, ch2).length) return { ch: ch2, dims: (ch2 === 'rotation') ? 1 : 2 };
+      if (sysKeysOf(s, ch2).length) return { ch: ch2, dims: 1 };
     }
     return null;
+  }
+
+  /* 曲线纵轴范围（2026-12-18 照「生命周期内」的 min/max）：
+     **只影响显示刻度**，不改任何关键帧数据。没手动设过就按数据自动算
+     （取整到整数，输入框里才好看）。 */
+  function kfCurveAutoRange(s, ch) {
+    var arr = sysKeysOf(s, ch);
+    var lo = 1e9, hi = -1e9;
+    for (var i = 0; i < arr.length; i++) {
+      var v = Number(arr[i][1]) || 0;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (!isFinite(lo) || !isFinite(hi)) return [0, 1];
+    lo = Math.floor(lo / 1) * 1;
+    hi = Math.ceil(hi / 1) * 1;
+    if (hi - lo < 1) hi = lo + 1;
+    if (hi <= lo) hi = lo + 1;
+    return [lo, hi];
+  }
+  function kfCurveRange(s, ch) {
+    var k = s && s.keys;
+    if (k && isFinite(Number(k.rangeMin)) && isFinite(Number(k.rangeMax)) &&
+        Number(k.rangeMax) > Number(k.rangeMin)) {
+      return [Number(k.rangeMin), Number(k.rangeMax)];
+    }
+    return kfCurveAutoRange(s, ch);
+  }
+
+  /* 「关键帧曲线」整块的 HTML（只在 kfCurveVisible() 为真时被调用） */
+  function kfCurveBlockHtml() {
+    var s = sys();
+    var chInfo = kfCurveChannel();
+    if (!s || !chInfo) return '';
+    var ch = chInfo.ch;
+    var rng = kfCurveRange(s, ch);
+    var interp = (String(s.keys && s.keys.interp) === 'bezier') ? 'bezier' : 'linear';
+    var preset = kePresetName(s.keys && s.keys.ease);
+    function pk(id, label) {
+      return '<option value="' + id + '"' + (preset === id ? ' selected' : '') + '>' + label + '</option>';
+    }
+    return '<div class="pt-kf-life" data-kf-life="1">' +
+      '<div class="pt-kf-head"><span class="pt-kf-title">关键帧曲线</span>' +
+        '<span class="pt-kf-sub">' + keyChLabel(ch) + '</span></div>' +
+      /* 范围行（纵轴刻度，只影响显示）—— 和「生命周期内」的范围行同款 */
+      '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
+        '<input class="pt-num" type="number" step="1" data-kf-range="min" value="' + rng[0] + '" aria-label="曲线纵轴下限">' +
+        '<span class="pt-life-dash">-</span>' +
+        '<input class="pt-num" type="number" step="1" data-kf-range="max" value="' + rng[1] + '" aria-label="曲线纵轴上限">' +
+        '<button class="pt-life-reset" type="button" data-kf-range-reset="1" aria-label="范围恢复自动">&#8635;</button>' +
+      '</div>' +
+      /* 预设行：预设下拉 + 线性/贝塞尔 + 复制/粘贴（照图 2 那一行） */
+      '<div class="pt-life-preset-row"><span class="pt-life-range-label">预设</span>' +
+        '<span class="pt-life-preset-main">' +
+          '<select class="pt-select pt-life-preset" data-kf-preset aria-label="关键帧缓动预设">' +
+            pk('custom', '自定义') + pk('linear', '匀速') + pk('ease-in', '缓入') +
+            pk('ease-out', '缓出') + pk('ease-in-out', '缓入缓出') +
+          '</select>' +
+          '<div class="pt-seg pt-interp" data-kf-interp-group role="group" aria-label="关键帧插值方式">' +
+            '<button type="button" data-kf-interp="linear"' + (interp === 'bezier' ? '' : ' class="active"') + '>线性</button>' +
+            '<button type="button" data-kf-interp="bezier"' + (interp === 'bezier' ? ' class="active"' : '') + '>贝塞尔</button>' +
+          '</div>' +
+          '<div class="pt-life-tools">' +
+            '<button class="pt-life-tool" type="button" data-kf-copy="1">复制</button>' +
+            '<button class="pt-life-tool" type="button" data-kf-paste="1">粘贴</button>' +
+          '</div>' +
+        '</span>' +
+      '</div>' +
+      '<canvas class="pt-curve pt-kf-curve" data-kf-curve="1" ' +
+        'aria-label="关键帧曲线：拖动方块可改关键帧的时间与数值"></canvas>' +
+      '</div>';
   }
 
   /* 画关键帧曲线（重画整块画布）。
@@ -23365,17 +23528,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var f0 = keyFrameOf(arr[0][0]);
     var f1 = keyFrameOf(arr[arr.length - 1][0]);
     var spanF = Math.max(1, f1 - f0);
-    var lo = 1e9, hi = -1e9;
-    for (var i = 0; i < arr.length; i++) {
-      for (var d = 1; d < arr[i].length; d++) {
-        var v = Number(arr[i][d]) || 0;
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
-      }
-    }
-    if (hi - lo < 1e-9) { hi = lo + 1; lo -= 1; }
-    var pad = (hi - lo) * 0.12;
-    lo -= pad; hi += pad;
+    /* 纵轴范围走 kfCurveRange（2026-12-18）：用户可以在「范围」行手动改，
+       没改过就按数据自动算 —— 和「生命周期内」的 min/max 同义（只影响显示刻度）。 */
+    var rng = kfCurveRange(s, ch);
+    var lo = rng[0], hi = rng[1];
+    if (!(hi > lo)) { lo = 0; hi = 1; }
     return {
       s: s, ch: ch, chInfo: chInfo, arr: arr, W: W, H: H, dpr: dpr,
       PADX: PADX, PADY: PADY, f0: f0, spanF: spanF, lo: lo, hi: hi,
@@ -23407,8 +23564,10 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   /* 画关键帧曲线（2026-12-18 按用户要求把「线性 / 贝塞尔」那颗按钮那一行改成
-     一条真的曲线）。坐标系：x 从第一个关键帧到最后一个关键帧（差为 0 时用 1 帧
-     兜底，避免除 0），y 取该通道所有维度的 min/max（上下各留 12% 余量）。
+     一条真的曲线）。
+     ⚠️ 用户对比 Spine 后要求「一条曲线就行（现在有两条）」→ **只画一条**，
+        并且手柄改成 Spine 那样的**方块**（原来画的是圆点）。
+     坐标系：x = 帧号（第一个关键帧 → 最后一个），y = 数值（范围行的 min/max）。
      几何映射全部来自 kfCurveGeom（绘制 / 命中 / 拖动共用一份）。 */
   function drawKfCurve() {
     var s = sys();
@@ -23425,7 +23584,6 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#0a0c11';
     ctx.fillRect(0, 0, W, H);
-    var PADX = 6, PADY = 8;
     var f0 = g.f0, spanF = g.spanF;
     /* 网格 */
     ctx.strokeStyle = 'rgba(255,255,255,.055)';
@@ -23440,22 +23598,22 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.moveTo(PADX, gy); ctx.lineTo(W - PADX, gy);
     }
     ctx.stroke();
-    /* 每个维度一条线（位置/缩放 = X 蓝 Y 粉；旋转 = 一条绿线） */
-    var cols = (chInfo.dims === 1) ? ['#4ade80'] : ['#60a5fa', '#f472b6'];
-    for (var d2 = 1; d2 <= chInfo.dims; d2++) {
-      ctx.beginPath();
-      for (var sx = 0; sx <= W; sx++) {
-        var ff = f0 + (sx - PADX) / Math.max(1, W - PADX * 2) * spanF;
-        var kv = sysKeyValueAt(s, ch, ff / SPINE_FPS);
-        var vv = kv ? (Number(kv[d2 - 1]) || 0) : 0;
-        var px = sx, py = cy(vv);
-        if (sx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = cols[d2 - 1];
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
+    /* 只有**一条**曲线（用户要求）：用主维度的值逐像素采样。
+       颜色用和「生命周期内」曲线同一个绿 —— 整套工具的曲线都长一样。 */
+    var COLC = '#4ade80';
+    ctx.beginPath();
+    for (var sx = 0; sx <= W; sx++) {
+      var ff = f0 + (sx - PADX) / Math.max(1, W - PADX * 2) * spanF;
+      var kv = sysKeyValueAt(s, ch, ff / SPINE_FPS);
+      var vv = kv ? (Number(kv[0]) || 0) : 0;
+      var py = cy(vv);
+      if (sx === 0) ctx.moveTo(sx, py); else ctx.lineTo(sx, py);
     }
-    /* 关键帧点：每个关键帧画一个圆；选中的描白边放大。 */
+    ctx.strokeStyle = COLC;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    /* 关键帧手柄：**方块**（照 Spine 的关键帧曲线，图 1）；
+       选中的那一颗加白描边并放大一点。 */
     for (var ki = 0; ki < arr.length; ki++) {
       var kf = arr[ki];
       var kF = keyFrameOf(kf[0]);
@@ -23463,16 +23621,15 @@ window.addEventListener('unhandledrejection', function (event) {
       var picked = keySel.some(function (sel) {
         return sel.sys === current && sel.ch === ch && Math.abs(sel.t - keySnapT(kf[0])) <= 1e-6;
       });
-      for (var d3 = 1; d3 <= chInfo.dims; d3++) {
-        var kv2 = Number(kf[d3]) || 0;
-        ctx.beginPath();
-        ctx.arc(kx, cy(kv2), picked ? 4.2 : 3, 0, Math.PI * 2);
-        ctx.fillStyle = cols[d3 - 1];
-        ctx.fill();
-        ctx.strokeStyle = picked ? '#ffffff' : 'rgba(0,0,0,.6)';
-        ctx.lineWidth = picked ? 1.4 : 1;
-        ctx.stroke();
-      }
+      var kky = cy(Number(kf[1]) || 0);
+      var hs = picked ? 4.5 : 3.5;      /* 半宽 */
+      ctx.beginPath();
+      ctx.rect(Math.round(kx - hs), Math.round(kky - hs), Math.round(hs * 2), Math.round(hs * 2));
+      ctx.fillStyle = picked ? '#ffffff' : COLC;
+      ctx.fill();
+      ctx.strokeStyle = picked ? '#ffffff' : 'rgba(0,0,0,.65)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
     }
   }
 
@@ -23994,7 +24151,12 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!cv) return;
     var rect = cv.getBoundingClientRect();
     var f = (clientX - rect.left - 5) / dopePpf(dopeViewWidth());
-    seekCoalesced(clamp(f, 0, dopeFrames()) / SPINE_FPS);
+    /* ⚠️ 播放头**一帧一帧**走（2026-12-18 按用户要求「这个改成一帧一帧拖动」）：
+       原来把浮点帧号直接换成秒，播放头会落在半帧位置 —— 和「关键帧一律吸整数帧」
+       对不上（拖到关键帧上时两者差半帧，看着像是「没对准」）。
+       这里先取整帧号再换秒，于是播放头永远停在整数帧的刻度线上。 */
+    var fr = Math.round(clamp(f, 0, dopeFrames()));
+    seekCoalesced(fr / SPINE_FPS);
   }
 
   /* 时间轴拖动（2026-12-17 按用户要求）。
@@ -24119,6 +24281,8 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!alreadySel) keySel = [{ sys: kf.row.sys, ch: kf.row.ch, t: hitSnap }];
       dopeSig = '';
       syncDope();
+      /* 单选一颗 → 参数区该出现「关键帧曲线」整块了（2026-12-18） */
+      kfCurveSyncUI();
       /* 把选中项解析成「数组 + 下标 + 初始时间」的快照（2026-12-18）。
          ⚠️ 拖动时必须从**初始时间**算新时间，不能累加 —— 用当前 t 反查下标
             的话，点多之后 t 已经变了，下一帧就找不回它了（点会「丢一次」）。 */
@@ -24320,6 +24484,8 @@ window.addEventListener('unhandledrejection', function (event) {
       dopeMarquee = null;
       dopeSig = '';
       syncDope();
+      /* 框选结束 → 参数区可能要出现 / 收起「关键帧曲线」整块（2026-12-18） */
+      kfCurveSyncUI();
       if (keySel.length) status('已框选 ' + keySel.length + ' 个关键帧（左键拖动可整体推动）', 1800);
       else status('框选：这一范围里没有关键帧', 1400);
       try {
@@ -27770,29 +27936,12 @@ window.addEventListener('unhandledrejection', function (event) {
          开 = 粒子位置和自身大小都跟着缩放；关 = 只缩放位置（分布范围变），
          粒子个头不变。 */
       fCheck('大小跟随缩放', 'scaleSizeFollow', null, null, {}) +
-      /* 关键帧**曲线**（2026-12-18 按用户要求「把图 2 位置改成一跳曲线，
-         框选关键帧在这可以更改曲线」）——
-         原来这一行是「线性 / 贝塞尔」两颗按钮，现在改成一条真的曲线：
-           · 横轴 = 时间（0 → 该通道最后一个关键帧），纵轴 = 数值（自适应范围）
-           · 关键帧画成点；**框选中 / 选中的点拖得动**（拖 = 同时改时间和数值）
-           · 位置 / 缩放画两条线（X / Y），旋转一条
-           · 插值方式那两颗按钮挪到画布右上角（还在，只是不占一整行）
-         只在**已经有关键帧**时出现 —— 没有关键帧时画一条空曲线没有意义。 */
-      (sysHasKeys(sys())
-        ? '<div class="pt-field full pt-kf-curve-row">' +
-            '<span class="pt-label">关键帧</span>' +
-            '<div class="pt-kf-curve-wrap">' +
-              '<canvas class="pt-kf-curve" data-kf-curve="1" ' +
-                'aria-label="关键帧曲线：拖动圆点可改关键帧的时间与数值"></canvas>' +
-              '<div class="pt-seg pt-kf-interp" role="group" aria-label="关键帧插值方式">' +
-                '<button type="button" data-kf-interp="linear"' +
-                  (String(sys().keys && sys().keys.interp) === 'bezier' ? '' : ' class="active"') + '>线性</button>' +
-                '<button type="button" data-kf-interp="bezier"' +
-                  (String(sys().keys && sys().keys.interp) === 'bezier' ? ' class="active"' : '') + '>贝塞尔</button>' +
-              '</div>' +
-            '</div>' +
-          '</div>'
-        : '') +
+      /* 「关键帧曲线」整块（2026-12-18 按用户要求 3 次调整后的最终形态）：
+           · 标题就叫「关键帧曲线」（原来叫「关键帧」）
+           · UI 照「生命周期内」那块的样子：**范围行 + 预设行 + 曲线画布**（图 2）
+           · 曲线**只画一条**（图 1 是 Spine 的关键帧曲线：一条线 + 两端方块手柄）
+           · 只在**框选了关键帧之后**才出现（用户明确要求「UI 只有框选关键帧后才会显示」） */
+      (kfCurveVisible() ? kfCurveBlockHtml() : '') +
       '';
     /* 曲线画布刚生成，必须**马上**画一次（2026-12-18）：
        syncControls 里虽然也画，但 buildProps 单独被调用的那几个场合
@@ -28808,14 +28957,12 @@ window.addEventListener('unhandledrejection', function (event) {
        隐藏粒子那几组；粒子系统反过来。放在最前面 —— 面板显隐先定下来，
        下面刷 #particle-view [data-path] 时才会把正确那一套的框填上值。 */
     syncSysKindUI();
-    /* ⚠️ 「关键帧曲线」那一行是**按「有没有关键帧」决定生不生成**的，
-       而参数区（buildProps）只在切系统 / 打点那几处重建 —— 于是
-       「导入一个带关键帧的工程」时面板里没有曲线行（用户看不到曲线）。
-       这里做一次一致性检查：DOM 里有没有曲线画布 与 模型里有没有关键帧
-       不一致就重建参数区。只在**状态翻转**时重建，所以不会每帧都跑重活。 */
-    var kfHasModel = sysHasKeys(s);
-    var kfHasDom = !!document.querySelector('#particle-view [data-kf-curve]');
-    if (!bgSelected && kfHasModel !== kfHasDom) buildProps();
+    /* ⚠️ 「关键帧曲线」整块是**按「有没有框选关键帧」决定生不生成**的（2026-12-18），
+       而参数区（buildProps）只在切系统 / 打点那几处重建 ——
+       「导入一个带关键帧的工程」或「刚框选完」时面板里没有/该有这块。
+       这里做一次一致性检查，不一致就重建；只在**状态翻转**时重建，
+       所以不会每帧都跑重活。 */
+    kfCurveSyncUI();
     /* 时长是算出来的，刷新界面之前先把它跟当前参数对齐，免得输入框里
        显示的是上一套参数算出来的旧值。 */
     syncTimelineDuration();
@@ -37558,6 +37705,44 @@ window.addEventListener('unhandledrejection', function (event) {
        （那样每个字符会被处理两次）。 */
     dom.right.addEventListener('input', onFieldInput);
     dom.right.addEventListener('change', function (event) {
+      /* 关键帧曲线块：预设下拉 / 范围输入（2026-12-18）。
+         这两样都是**改变缓动与刻度**，不是模型字段，所以不走 data-path。 */
+      var kfPre = event.target.closest ? event.target.closest('[data-kf-preset]') : null;
+      if (kfPre) {
+        var kfPS = sys();
+        if (kfPS && sysHasKeys(kfPS)) {
+          var pv = String(kfPre.value || 'custom');
+          if (pv !== 'custom' && KE_PRESETS[pv]) {
+            kfPS.keys.ease = KE_PRESETS[pv].slice();
+            kfPS.keys.interp = (pv === 'linear') ? 'linear' : 'bezier';
+            buildProps();
+            dopeSig = ''; syncDope();
+            scheduleResim(); draw();
+            if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+            status('关键帧曲线预设：' + kfPre.options[kfPre.selectedIndex].textContent, 1400);
+          }
+        }
+        return;
+      }
+      var kfRngEl = event.target.closest ? event.target.closest('[data-kf-range]') : null;
+      if (kfRngEl) {
+        var kfRS = sys();
+        if (kfRS && kfRS.keys) {
+          var which = kfRngEl.getAttribute('data-kf-range');
+          var rval = Number(kfRngEl.value);
+          if (isFinite(rval)) {
+            var curR = kfCurveRange(kfRS, kfCurveChannel() ? kfCurveChannel().ch : 'position');
+            var nMin = (which === 'min') ? rval : curR[0];
+            var nMax = (which === 'min') ? curR[1] : rval;
+            if (nMax > nMin) {
+              kfRS.keys.rangeMin = nMin; kfRS.keys.rangeMax = nMax;
+              drawKfCurve();
+              scheduleResim(); draw();
+            }
+          }
+        }
+        return;
+      }
       /* 碰撞体下拉（2026-12-10）：切「当前碰撞体」。它不在 data-path 体系里
          （那是「值 → 模型」的单向映射，这个要换的是**作用对象**），所以单独处理。 */
       var colPick = event.target.closest ? event.target.closest('[data-col-pick]') : null;
@@ -37956,6 +38141,47 @@ window.addEventListener('unhandledrejection', function (event) {
           draw();
           if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
           status('关键帧插值：' + (kfWant === 'bezier' ? '贝塞尔' : '线性'), 1400);
+        }
+        return;
+      }
+      /* 关键帧曲线块里的按钮 / 下拉（2026-12-18）：
+         预设（匀速 / 缓入 / 缓出 / 缓入缓出 → 设 ease）、复制、粘贴。 */
+      if (event.target.closest('[data-kf-preset]')) return;      /* change 事件那支处理 */
+      var kfCopy = event.target.closest('[data-kf-copy]');
+      if (kfCopy) {
+        var kfS2 = sys();
+        if (kfS2 && sysHasKeys(kfS2)) {
+          kfClip = { ease: (kfS2.keys.ease || KE_EASE_DEFAULT).slice(), interp: kfS2.keys.interp || 'linear' };
+          status('已复制关键帧曲线', 1200);
+        }
+        return;
+      }
+      var kfPaste = event.target.closest('[data-kf-paste]');
+      if (kfPaste) {
+        var kfS3 = sys();
+        if (kfS3 && sysHasKeys(kfS3) && kfClip) {
+          kfS3.keys.ease = kfClip.ease.slice();
+          kfS3.keys.interp = kfClip.interp;
+          buildProps();
+          dopeSig = '';
+          syncDope();
+          scheduleResim();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+          status('已粘贴关键帧曲线', 1200);
+        } else if (!kfClip) {
+          status('还没有复制过曲线', 1400);
+        }
+        return;
+      }
+      var kfRangeReset = event.target.closest('[data-kf-range-reset]');
+      if (kfRangeReset) {
+        var kfS4 = sys();
+        if (kfS4 && kfS4.keys) {
+          delete kfS4.keys.rangeMin; delete kfS4.keys.rangeMax;
+          buildProps();
+          scheduleResim(); draw();
+          status('已按数据重新计算范围', 1200);
         }
         return;
       }
