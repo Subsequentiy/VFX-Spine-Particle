@@ -4973,16 +4973,27 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
       el.getAttribute('data-cp-native') !== '1');
   }
 
-  /* 用**捕获阶段 + pointerdown** 拦：原生取色器是在按下时就准备弹的，
-     等到 click 再拦已经晚了（实测 click 拦不住）。 */
-  document.addEventListener('pointerdown', function (e) {
+  /* ⚠️ 三个事件都要拦（2026-12-18 修「两个取色器同时出现」）：
+     只拦 `pointerdown` 是不够的 —— Chrome 的原生取色器是在 **click** 上弹的，
+     于是自建面板弹出来的同时原生那个也跟着出来了（用户图 2 就是两个摞在一起）。
+     分工：`pointerdown` 负责**开关面板**；`mousedown` / `click` 只 `preventDefault`
+     把原生那个压回去，不改变开关状态（否则第二次点同一个框会「关了又立刻开」）。 */
+  function onColorInputDown(e) {
     var el = e.target;
     if (!isColorInput(el)) return;
     e.preventDefault();
     e.stopPropagation();
     if (open && target === el) { close(); return; }
     openFor(el);
-  }, true);
+  }
+  function blockNative(e) {
+    if (!isColorInput(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  document.addEventListener('pointerdown', onColorInputDown, true);
+  document.addEventListener('mousedown', blockNative, true);
+  document.addEventListener('click', blockNative, true);
 
   /* 键盘打开（聚焦后按 Enter / 空格）也要拦下来 */
   document.addEventListener('keydown', function (e) {
@@ -24444,8 +24455,11 @@ window.addEventListener('unhandledrejection', function (event) {
     return '<div class="pt-field pt-mode-field" data-life-color>' +
       '<span class="pt-label">颜色</span>' +
       '<div class="pt-mode-inputs">' +
+        /* ⚠️ 必须写 `value="#ffffff"`（2026-12-18 按用户要求「颜色块默认应该是白色」）：
+           原生 `input[type=color]` 不给 value 时默认显示 **#000000**（黑），
+           于是没选点时这里是一块黑 —— 用户要的是白（白 = 不染色）。 */
         '<input class="pt-color" type="color" id="pt-color-swatch" data-cp-alpha="1" ' +
-          'aria-label="选中曲线点的颜色">' +
+          'value="#ffffff" aria-label="选中曲线点的颜色">' +
       '</div>' +
       /* 行尾的 ↺（2026-12-18 按用户要求「框后增加重置按钮」）：把这个点的颜色恢复成白色。
          位置和别的行尾按钮一样落在 18px 那一列（`.pt-pos-reset`）。 */
