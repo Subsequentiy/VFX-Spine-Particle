@@ -4968,9 +4968,14 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   }
 
   /* ---------- 全局拦截：原生取色器 → 自建面板 ---------- */
+  /* ⚠️ `disabled` 的框**也**会派发 pointerdown（实测：没选点时颜色块是 disabled，
+     但点它照样弹面板）—— 所以这里必须把 disabled 排掉。 */
   function isColorInput(el) {
-    return !!(el && el.tagName === 'INPUT' && String(el.type).toLowerCase() === 'color' &&
-      el.getAttribute('data-cp-native') !== '1');
+    if (!el || el.tagName !== 'INPUT') return false;
+    if (String(el.type).toLowerCase() !== 'color') return false;
+    if (el.disabled) return false;
+    if (el.getAttribute('data-cp-native') === '1') return false;
+    return true;
   }
 
   /* ⚠️ 三个事件都要拦（2026-12-18 修「两个取色器同时出现」）：
@@ -26016,15 +26021,13 @@ window.addEventListener('unhandledrejection', function (event) {
     if (el === document.activeElement) return;
     var cfg = sys().life && sys().life.color;
     var i = colorStopNear(cfg, sel.u);
-    if (i >= 0) {
-      var s2 = colorStops(cfg)[i];
-      el.value = String(s2[1]).toLowerCase();
-      /* 颜色的不透明度也带给取色器（它靠 `data-cp-alpha` 读回来） */
-      el.dataset.cpAlphaVal = String(+Number(s2[2]).toFixed(3));
-    } else {
-      el.value = colorSample(cfg || {}, sel.u).c;
-      el.dataset.cpAlphaVal = String(+sel.v.toFixed(3));
-    }
+    if (i >= 0) el.value = String(colorStops(cfg)[i][1]).toLowerCase();
+    else el.value = colorSample(cfg || {}, sel.u).c;
+    /* ⚠️ 带给取色器的 Alpha = **选中那个曲线点的值**（`sel.v`），不是色标的 alpha。
+       2026-12-18 按用户要求「修改颜色中的 Alpha，曲线要对应变化」——
+       于是两者**合一**：颜色块的 Alpha 就是该点的生命周期内透明度，
+       色标自己的 alpha 固定为 1（否则绘制时 v × a 会算两遍，见 onColorSwatchEdit）。 */
+    el.dataset.cpAlphaVal = String(+sel.v.toFixed(3));
   }
 
   function onColorSwatchEdit(event) {
@@ -26037,22 +26040,27 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!cfg) return;
     var stops = colorStops(cfg);
     var i = colorStopNear(cfg, sel.u);
-    /* 取色器给的 Alpha（`data-cp-alpha`）；没有就退回「曲线点自己的值」。
-       ⚠️ 注意：绘制时最终不透明度 = 透明度曲线 × 色标 alpha，所以这里给的是
-          **色标自己的 alpha**，不要和曲线的 v 混为一谈。 */
     var aRaw = parseFloat(el.dataset.cpAlphaVal);
     var aVal = isFinite(aRaw) ? clamp(aRaw, 0, 1) : null;
-    if (i >= 0) {
-      stops[i][1] = String(el.value).toLowerCase();
-      if (aVal != null) stops[i][2] = +aVal.toFixed(3);
-    } else {
-      /* 该位置还没有颜色键 → 新建一个（位置取点的 u、不透明度取取色器给的） */
-      var np = [+sel.u.toFixed(3), String(el.value).toLowerCase(),
-        +Number(aVal != null ? aVal : sel.v).toFixed(2)];
-      stops.push(np);
+    /* 颜色（RGB）写进渐变色标 */
+    if (i >= 0) stops[i][1] = String(el.value).toLowerCase();
+    else {
+      var np0 = [+sel.u.toFixed(3), String(el.value).toLowerCase(), 1];
+      stops.push(np0);
       stops.sort(function (a, b) { return a[0] - b[0]; });
+      i = stops.indexOf(np0);
     }
+    /* ⚠️ 色标 alpha 一律归 1（2026-12-18）：不透明度**统一由透明度曲线**表达，
+       否则「曲线值 × 色标 alpha」会把同一个意图算两遍（v²）。
+       写回时要重算一遍色标下标 —— 上面 push + sort 之后下标会变。 */
+    for (var k = 0; k < stops.length; k++) stops[k][2] = 1;
+    /* Alpha 写进**选中那个曲线点的值**（用户要求「改 Alpha 曲线要对应变化」） */
+    var curve = sys().life && sys().life.opacity;
+    var pts = curve && curve.curve;
+    var pt = pts && pts[lifeSel.index];
+    if (pt && aVal != null) pt[1] = +aVal.toFixed(4);
     drawGradCanvas();
+    syncAllLifePoints();
     scheduleResim();
     draw();
   }
@@ -26069,7 +26077,7 @@ window.addEventListener('unhandledrejection', function (event) {
     if (i >= 0) {
       stops[i][1] = '#ffffff';
     } else {
-      var np = [+sel.u.toFixed(3), '#ffffff', +sel.v.toFixed(2)];
+      var np = [+sel.u.toFixed(3), '#ffffff', 1];
       stops.push(np);
       stops.sort(function (a, b) { return a[0] - b[0]; });
     }
