@@ -2667,7 +2667,10 @@ body.particle-active .sidebar { display: none !important; }
 .pt-life.pt-off input,
 .pt-life.pt-off button,
 .pt-life.pt-off select { cursor: not-allowed; }
-.pt-life.pt-off .pt-curve { cursor: not-allowed; }
+.pt-curve { cursor: not-allowed; }
+/* 拖尾颜色通道的色条只读（2026-12-18）：点选可以，拖动不行。
+   ⚠️ 特异性比 `.pt-curve`（0,1,0）高，所以压得住下面那条 crosshair。 */
+.pt-trail-curve[data-trail-curve="color"] { cursor: default; }
 .pt-life-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: 8px; padding: 0;
@@ -24140,7 +24143,10 @@ window.addEventListener('unhandledrejection', function (event) {
         '</div>' +
         '</span></div>' +
       /* 曲线画布 */
-      '<canvas class="pt-curve pt-trail-curve" data-trail-curve="' + ch + '" aria-label="' + title + '曲线"></canvas>' +
+      /* 颜色通道的色条是**只读**的（2026-12-18）：只负责显示 + 点选色标，
+         拖动 / 双击增删都去掉了（光标在 CSS 里改成 default）。 */
+      '<canvas class="pt-curve pt-trail-curve" data-trail-curve="' + ch + '" aria-label="' +
+        (isColor ? title + '预览（只读，点一下可选中色标）' : title + '曲线') + '"></canvas>' +
       /* 选中点那一行：颜色的色标除了「位置 + 颜色」，还给一个不透明度和两颗按钮
          （删点 / 重置），和「基础属性 → 生命周期内颜色」那一行保持一致（2026-12-08）。
          ⚠️⚠️ 2026-12-11 把「位置 / 值 / 不透明度」三格从 `type=number` 改成
@@ -24156,14 +24162,28 @@ window.addEventListener('unhandledrejection', function (event) {
       '<div class="pt-life-pt" data-trail-pt-row="' + ch + '">' +
         '<span class="pt-life-pt-tag" data-trail-pt-tag="' + ch + '">第 1/1 点</span>' +
         '<input class="pt-num" type="text" inputmode="decimal" data-trail-pt-t="' + ch + '" aria-label="点的位置">' +
+        /* 颜色通道的点行**只有位置**（2026-12-18 按用户要求「拖尾颜色的曲线改成跟
+           生命周期内透明度一样的形式」）—— 颜色 / 不透明度都挪到下面那一行，
+           色条本身改成**只读**（点一下只负责选中，不再拖动、不再双击增删）。 */
         (isColor
-          ? '<input class="pt-color" type="color" data-trail-pt-c="' + ch + '" aria-label="色标颜色">' +
-            '<input class="pt-num" type="text" inputmode="decimal" data-trail-pt-a="' + ch + '" aria-label="色标不透明度">'
+          ? ''
           : '<input class="pt-num" type="text" inputmode="decimal" data-trail-pt-v="' + ch + '" aria-label="点的值">') +
         '<button class="pt-life-reset" type="button" data-trail-pt-del="' + ch + '" aria-label="删除这个点">&#10005;</button>' +
         /* 颜色通道没有「范围」那一行（色标不需要纵轴刻度），所以重置按钮挪到这一行 */
         (isColor ? '<button class="pt-life-reset" type="button" data-trail-curve-reset="' + ch + '" aria-label="重置为默认">&#8635;</button>' : '') +
       '</div>' +
+      /* 颜色通道：选点行**下方**那一行 —— 跟「生命周期内透明度」块里的「颜色」行同款
+         （同一套 `.pt-field.pt-mode-field` 网格：82px 标签 + 1fr 框 + 18px 空列），
+         选中色标后在这里改它的颜色。 */
+      (isColor
+        ? '<div class="pt-field pt-mode-field" data-trail-color-row="' + ch + '">' +
+            '<span class="pt-label">颜色</span>' +
+            '<div class="pt-mode-inputs">' +
+              '<input class="pt-color" type="color" data-trail-swatch="' + ch + '" ' +
+                'value="#ffffff" aria-label="选中色标的颜色">' +
+            '</div>' +
+          '</div>'
+        : '') +
       '</div>';
   }
 
@@ -26182,12 +26202,13 @@ window.addEventListener('unhandledrejection', function (event) {
       tIn.value = k ? String(tVal) : '0';
     }
     if (ch === 'color') {
-      var cIn = row.querySelector('[data-trail-pt-c]');
-      if (cIn && cIn !== trailPtFocusEl) cIn.value = (k && k.color) ? k.color : '#ffffff';
-      var aIn = row.querySelector('[data-trail-pt-a]');
-      var aVal = spineR4(k && k.a != null ? Number(k.a) : 1);
-      if (aIn && !(aIn === trailPtFocusEl || sameNumberText(aIn.value, Number(aVal)))) {
-        aIn.value = String(aVal);
+      /* 色标颜色现在显示在**下面那一行**的「颜色」块里（2026-12-18）：
+         没有选中色标时置灰（和生命期那边一样）。 */
+      var sw = row.parentElement ? row.parentElement.querySelector('[data-trail-swatch="' + ch + '"]') : null;
+      if (!sw) sw = dom.right.querySelector('[data-trail-swatch="' + ch + '"]');
+      if (sw) {
+        sw.disabled = !k;
+        if (k && sw !== trailPtFocusEl) sw.value = k.color ? k.color : '#ffffff';
       }
     } else {
       var vIn = row.querySelector('[data-trail-pt-v]');
@@ -26285,6 +26306,17 @@ window.addEventListener('unhandledrejection', function (event) {
     var hit = trailCurveHit(canvas, event, ch, tr);
     /* 命中半径放宽一点（2026-12-08）：原来 9px，首尾两个点在最边上，
        鼠标稍微偏一点就抓不住，用起来像「拖不动」。 */
+    /* ⚠️ 颜色通道的色条是**只读**的（2026-12-18 按用户要求跟「生命周期内透明度」一致）：
+       点一下只负责**选中**某个色标（下面那行颜色块要用它），
+       不再拖动、不再双击增删、也不在空白处加点。 */
+    if (TRAIL_CURVE_CH[ch].isColor) {
+      if (hit.idx < 0) return;
+      trailPtSel[ch] = hit.idx;
+      syncTrailPtRow(ch);
+      drawTrailCurve(canvas);
+      event.preventDefault();
+      return;
+    }
     if (hit.idx < 0) return;                 /* 没点到点：交给双击加 */
     trailPtSel[ch] = hit.idx;
     syncTrailPtRow(ch);
@@ -26296,6 +26328,7 @@ window.addEventListener('unhandledrejection', function (event) {
   function onTrailCurvePointerMove(event) {
     if (!trailCurveDrag) return;
     var d = trailCurveDrag;
+    if (TRAIL_CURVE_CH[d.ch].isColor) return;   /* 颜色条只读，不拖动 */
     var canvas = d.canvas;
     var rect = canvas.getBoundingClientRect();
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
@@ -26333,6 +26366,7 @@ window.addEventListener('unhandledrejection', function (event) {
     var canvas = trailCurveCanvasOf(event);
     if (!canvas) return;
     var ch = canvas.getAttribute('data-trail-curve');
+    if (TRAIL_CURVE_CH[ch].isColor) return;     /* 颜色条只读，不双击增删 */
     var tr = (sys().modifiers && sys().modifiers.trail) || {};
     var spec = TRAIL_CURVE_CH[ch];
     var hit = trailCurveHit(canvas, event, ch, tr);
@@ -26523,7 +26557,8 @@ window.addEventListener('unhandledrejection', function (event) {
     var el = event.target;
     if (!el || !el.getAttribute) return false;
     var ch = el.getAttribute('data-trail-pt-t') || el.getAttribute('data-trail-pt-v') ||
-      el.getAttribute('data-trail-pt-c') || el.getAttribute('data-trail-pt-a');
+      el.getAttribute('data-trail-pt-c') || el.getAttribute('data-trail-pt-a') ||
+      el.getAttribute('data-trail-swatch');
     if (!ch) return false;
     var arr = trailCurveArr(ch);
     var i = Math.max(0, Math.min(arr.length - 1, trailPtSel[ch] | 0));
@@ -26540,6 +26575,11 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 色标不透明度（2026-12-08）：和「生命周期内颜色」那一行同款 */
       var av = parseFloat(el.value);
       if (isFinite(av)) arr[i].a = clamp(av, 0, 1);
+    } else if (el.hasAttribute('data-trail-swatch')) {
+      /* 选点行下面那个「颜色」块（2026-12-18 按用户要求）：改选中色标的颜色。
+         色条已经只读，颜色的增改都走这里。 */
+      var col2 = String(el.value || '');
+      if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(col2)) arr[i].color = col2;
     } else {
       var col = String(el.value || '');
       if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(col)) arr[i].color = col;
