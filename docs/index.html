@@ -2258,6 +2258,8 @@ body.particle-active .sidebar { display: none !important; }
 .pt-preset-list { margin-top: 5px; display: flex; flex-direction: column; gap: 3px; max-height: 160px; overflow-y: auto; }
 .pt-preset-empty { font-size: 10.5px; color: var(--muted); padding: 2px 0 4px; }
 .pt-preset-row { display: flex; align-items: center; gap: 4px; }
+/* 预设里系统数量的角标（2026-12-18）：预设现在是整套，标出「几个系统」 */
+.pt-preset-count { flex: none; font-size: 9px; color: var(--dim); padding-left: 2px; }
 .pt-preset-label {
   flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -4371,7 +4373,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           <span class="pt-preset-title">预设库</span>
           <input class="pt-num pt-preset-name" type="text" id="pt-preset-name"
             placeholder="预设名" aria-label="新预设的名字">
-          <button class="pt-btn pt-preset-save" id="pt-preset-save" type="button">保存当前</button>
+<button class="pt-btn pt-preset-save" id="pt-preset-save" type="button">保存整套</button>
         </div>
         <div class="pt-preset-list" id="pt-preset-list"></div>
       </div>
@@ -30896,7 +30898,13 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!raw) return [];
       var arr = JSON.parse(raw);
       if (!Array.isArray(arr)) return [];
-      return arr.filter(function (p) { return p && typeof p.name === 'string' && p.data; });
+      /* 两种格式都要认（2026-12-18）：
+           旧：{ name, data }                 —— 单系统参数
+           新：{ name, v:2, scopes:[{...}] }  —— **整套工程**（所有系统，含序列帧） */
+      return arr.filter(function (p) {
+        if (!p || typeof p.name !== 'string') return false;
+        return !!(p.data || (Array.isArray(p.scopes) && p.scopes.length));
+      });
     } catch (e) { return []; }
   }
   function presetsStore(arr) {
@@ -30908,12 +30916,17 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!host) return;
     var arr = presetsLoad();
     if (!arr.length) {
-      host.innerHTML = '<div class="pt-preset-empty">还没有预设 —— 填个名字点「保存当前」</div>';
+      host.innerHTML = '<div class="pt-preset-empty">还没有预设 —— 填个名字点「保存整套」' +
+        '（会把当前工程的所有系统一起存下来）</div>';
       return;
     }
     host.innerHTML = arr.map(function (p, i) {
       return '<div class="pt-preset-row" data-preset="' + i + '">' +
         '<span class="pt-preset-label" data-preset-name="' + i + '">' + escapeHtml(p.name) + '</span>' +
+        /* 显示这个预设里有几个系统（2026-12-18）：预设现在是**整套**，
+           不写清楚的话用户不知道应用后会替换掉几个系统。 */
+        (Array.isArray(p.scopes) && p.scopes.length
+          ? '<span class="pt-preset-count">' + p.scopes.length + ' 系统</span>' : '') +
         '<button class="pt-preset-act" type="button" data-preset-apply="' + i + '">应用</button>' +
         '<button class="pt-preset-act" type="button" data-preset-rename="' + i + '">改名</button>' +
         '<button class="pt-preset-act danger" type="button" data-preset-del="' + i + '">删</button>' +
@@ -30925,18 +30938,65 @@ window.addEventListener('unhandledrejection', function (event) {
     var name = String((nameEl && nameEl.value) || '').trim();
     if (!name) { status('先给预设起个名字', 3000, true); return; }
     var arr = presetsLoad();
-    var data = serializeSystem(sys());
-    delete data.id; delete data.name; delete data.kind;
+    /* ⚠️ 保存**整套工程**（2026-12-18 按用户要求修「有多个粒子系统时，
+       保存预设只会保存一个」）：
+         以前存的是 `serializeSystem(sys())` —— 只存**当前系统**，别的系统全丢。
+         现在把 systems 里每一个都序列化（`serializeSystem` 会剥掉 img / url /
+         prepared，所以体积小、不会有 blob url 写进 localStorage），
+         并记下各自的 kind + name —— 应用时靠它们把序列帧系统一起重建。
+         ⚠️ 序列帧系统的**图片本身**不进预设（blob 不能持久化），只存参数；
+            应用后需要重新选图。 */
+    var scopes = systems.map(function (s) {
+      var d = serializeSystem(s);
+      delete d.id; delete d.name; delete d.kind;
+      return { kind: sysKind(s), name: String(s.name || ''), data: d };
+    });
+    var rec = { name: name, v: 2, scopes: scopes };
     var hit = -1;
     for (var i = 0; i < arr.length; i++) if (arr[i].name === name) { hit = i; break; }
-    if (hit >= 0) { arr[hit].data = data; status('已更新预设「' + name + '」', 3000); }
-    else { arr.push({ name: name, data: data }); status('已保存预设「' + name + '」', 3000); }
+    if (hit >= 0) { arr[hit] = rec; status('已更新预设「' + name + '」（' + scopes.length + ' 个系统）', 3000); }
+    else { arr.push(rec); status('已保存预设「' + name + '」（' + scopes.length + ' 个系统）', 3000); }
     if (presetsStore(arr)) { if (nameEl) nameEl.value = ''; renderPresets(); }
   }
   function presetApply(i) {
     var arr = presetsLoad();
     var p = arr[i];
     if (!p) return;
+    /* ===== 新格式（整套）：把预设里的**每一个系统**重建出来 =====
+       2026-12-18 按用户要求 —— 预设现在存整套工程（含序列帧系统），
+       应用时当然也要整套还原：粒子系统按 kind 重建、名字照预设里的，
+       于是「两个粒子系统 + 一个序列帧」这种组合能原样回来。
+       ⚠️ 这会**替换掉当前工程的所有系统**（预设本来就是整套配置）。
+       ⚠️ 序列帧的图片不进预设，重建后要重新选图。 */
+    if (Array.isArray(p.scopes) && p.scopes.length) {
+      var news = p.scopes.map(function (sc, idx) {
+        var kind = (String(sc.kind) === 'frames') ? 'frames' : 'particle';
+        var ns = (kind === 'frames') ? newFramesSystem(idx) : newSystem(idx);
+        var data = JSON.parse(JSON.stringify(sc.data || {}));
+        /* 身份字段由新系统自己给（新 id / 预设里记的名字 / 类型） */
+        delete data.id; delete data.name; delete data.kind;
+        deepAssign(ns, data);
+        ns.kind = kind;
+        if (sc.name) ns.name = String(sc.name);
+        return ns;
+      });
+      systems = news;
+      current = 0;
+      loopCache = Object.create(null);
+      keySel = [];                 /* 选中集指向的是旧系统，必须清掉 */
+      syncSims();
+      imagesSig = null;
+      spriteCacheReset();
+      buildPanels();
+      renderList();
+      syncControls();
+      refreshTransport();
+      seek(0);
+      if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      status('已套用预设「' + p.name + '」（' + news.length + ' 个系统）', 3000);
+      return;
+    }
+    /* ===== 旧格式（单系统）：套到当前系统上（原行为，兼容老预设）===== */
     var s = sys();
     var keep = { id: s.id, name: s.name, kind: s.kind };
     var data = JSON.parse(JSON.stringify(p.data));
