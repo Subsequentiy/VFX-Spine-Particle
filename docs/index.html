@@ -22633,6 +22633,22 @@ window.addEventListener('unhandledrejection', function (event) {
       var f0 = Math.round(start * SPINE_FPS);
       var f1 = Math.max(f0 + 1, Math.round(end * SPINE_FPS));
       var f2 = Math.min(n, dopeFramesOf(s));
+      /* ⚠️ 序列帧系统（2026-12-18 修「往后拖，前面一直不会动」）：
+         它的「时间」是 `frames.delay`（按帧存），**不读 `emission`** ——
+         而 `newFramesSystem` 把 emission 收成了 `mode:'burst', time:0`，
+         于是上面算出来的 `f0` 恒为 0，只有右端 `f2` 跟着 delay 变：
+         往后拖时条只会「变长」，左端一动不动（用户报的就是这个）。
+         这里单独按 delay 算：条的起点 = delay 那一帧，长度 = 一遍的帧数 × 次数。 */
+      if (isFrames(s)) {
+        var fr0 = s.frames || {};
+        var delayF = Math.max(0, Math.round(Number(fr0.delay) || 0));
+        var outN = framesOutOf(s) * framesHoldOf(s);
+        var cyc = framesCountOf(s);
+        var totalF = outN * (cyc <= 0 ? 1 : cyc);
+        f0 = Math.min(n, delayF);
+        f2 = Math.min(n, delayF + Math.max(1, totalF));
+        f1 = f2;
+      }
       /* 被触发的系统：整条**右移**到「第一次触发的那一帧」开始
          （2026-12-17 按用户要求）。它自己本来那套发射窗口（start/end）
          在触发之前是不存在的（目标系统被压制、不自行发射），
@@ -23842,13 +23858,6 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
-  /* 色标列表（2026-12-18）：现在放在「选点行颜色块」下方（见 fLifeStopsBlock）。 */
-  function fLifeStopsBlock() {
-    return '<div class="pt-life-stops" data-life-stops>' +
-      '<div class="pt-grad-stops" id="pt-grad-stops"></div>' +
-      '<button class="pt-grad-add" id="pt-grad-add" type="button">＋ 添加颜色</button>' +
-      '</div>';
-  }
 
   function lifeCfg(key) {
     /* 进度曲线（发射器跟随）借用同一套 canvas 机制：把它的数据包装成
@@ -24340,7 +24349,6 @@ window.addEventListener('unhandledrejection', function (event) {
        不用再往回写下拉的选中项。 */
     if (sys().life && sys().life.color) {
       drawGradCanvas();
-      renderColorStops();
     }
     syncInterpButtons();
     syncCurveTools();
@@ -25376,91 +25384,12 @@ window.addEventListener('unhandledrejection', function (event) {
      现在渐变条按用户要求彻底只读，所以改成**每个颜色一行**，不再有「选中」这个概念。
      重建的判据是「结构签名」（位置 + 颜色 + 不透明度）或行数对不上：
      纯数值刷新走 syncColorStopInputs，不动 DOM。 */
-  var gradStopsSig = '';
-  function renderColorStops(force) {
-    var host = document.getElementById('pt-grad-stops');
-    if (!host) return;
-    var cfg = sys().life && sys().life.color;
-    var stops = cfg ? colorStops(cfg) : [];
-    var sig = stops.map(function (s) { return s[0] + ':' + s[1] + ':' + s[2]; }).join('|');
-    if (!force && sig === gradStopsSig && host.childElementCount === stops.length) {
-      syncColorStopInputs();
-      return;
-    }
-    gradStopsSig = sig;
-    host.innerHTML = stops.map(function (s, i) {
-      var isEnd = i === 0 || i === stops.length - 1;
-      return '<div class="pt-grad-stop" data-stop="' + i + '">' +
-        '<input class="pt-num" type="number" step="0.001" min="0" max="1" data-stop-u' +
-          (isEnd ? ' readonly' : '') + ' aria-label="颜色 ' + (i + 1) + ' 的位置">' +
-        '<input class="pt-color" type="color" data-stop-c aria-label="颜色 ' + (i + 1) + '">' +
-        '<input class="pt-num" type="number" step="0.01" min="0" max="1" data-stop-a aria-label="颜色 ' + (i + 1) + ' 的不透明度">' +
-        '<button class="pt-life-reset" type="button" data-stop-del' + (isEnd ? ' disabled' : '') +
-          ' aria-label="删除颜色 ' + (i + 1) + '">&#10005;</button>' +
-        '</div>';
-    }).join('');
-    syncColorStopInputs();
-  }
-
   /* 「＋ 颜色键」按钮的可用状态：只有**曲线上选中了某个点**时才亮
      （没有选中点的时候按下去不知道该用哪个 u）。面板重建 / 选点变化都要刷。 */
   function syncColorKeyBtn() {
     var btn = document.getElementById('pt-color-key');
     if (btn) btn.disabled = !(lifeSel && lifeSel.key === 'opacity');
   }
-
-  function syncColorStopInputs() {
-    var host = document.getElementById('pt-grad-stops');
-    if (!host) return;
-    var cfg = sys().life && sys().life.color;
-    var stops = cfg ? colorStops(cfg) : [];
-    Array.prototype.forEach.call(host.querySelectorAll('[data-stop]'), function (row) {
-      var i = parseInt(row.getAttribute('data-stop'), 10);
-      var s = stops[i];
-      if (!s) return;
-      var iu = row.querySelector('[data-stop-u]');
-      var ic = row.querySelector('[data-stop-c]');
-      var ia = row.querySelector('[data-stop-a]');
-      if (iu && iu !== document.activeElement) iu.value = String(+s[0].toFixed(3));
-      if (ic && ic !== document.activeElement) ic.value = s[1];
-      if (ia && ia !== document.activeElement) ia.value = String(+s[2].toFixed(2));
-    });
-  }
-
-  /* 色标列表里某一行的编辑（位置 / 颜色 / 不透明度）。条上的拖动已去掉。 */
-  function onGradStopEdit(event) {
-    var el = event.target;
-    if (!el || !el.closest) return;
-    var row = el.closest('[data-stop]');
-    if (!row) return;
-    var cfg = sys().life && sys().life.color;
-    if (!cfg) return;
-    var stops = colorStops(cfg);
-    var i = parseInt(row.getAttribute('data-stop'), 10);
-    var s = stops[i];
-    if (!s) return;
-    if (el.hasAttribute('data-stop-u')) {
-      var v = parseFloat(el.value);
-      if (!isFinite(v)) return;
-      var u = clamp(v, 0, 1);
-      if (i === 0) u = 0;
-      else if (i === stops.length - 1) u = 1;
-      else u = clampBetween(u, stops[i - 1][0] + 0.004, stops[i + 1][0] - 0.004);
-      s[0] = u;
-    } else if (el.hasAttribute('data-stop-c')) {
-      if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(el.value))) return;
-      s[1] = String(el.value).toLowerCase();
-    } else if (el.hasAttribute('data-stop-a')) {
-      var a = parseFloat(el.value);
-      if (!isFinite(a)) return;
-      s[2] = clamp(a, 0, 1);
-    } else return;
-    drawGradCanvas();
-    renderColorStops();
-    scheduleResim();
-    draw();
-  }
-
   /* ===== 选中点的颜色块（2026-12-18 按用户要求，用户图 2 红框）=====
      选中曲线上的某个点后：
        · 颜色块显示**这个点对应的颜色**（= 渐变里位置最接近该点 u 的那个色标；
@@ -25519,7 +25448,6 @@ window.addEventListener('unhandledrejection', function (event) {
       stops.sort(function (a, b) { return a[0] - b[0]; });
     }
     drawGradCanvas();
-    renderColorStops(true);
     scheduleResim();
     draw();
   }
@@ -25546,45 +25474,9 @@ window.addEventListener('unhandledrejection', function (event) {
     stops.push(np);
     stops.sort(function (a, b) { return a[0] - b[0]; });
     drawGradCanvas();
-    renderColorStops(true);
     scheduleResim();
     draw();
     status('已把第 ' + (lifeSel.index + 1) + ' 个点作为颜色键加入', 1800);
-  }
-
-  /* 「＋ 添加颜色」（2026-12-17）：在**末尾色标之前**插一个 ——
-     颜色 / 不透明度沿用最后那一档（用户加颜色通常就是「再加一档」），
-     位置放在最后两档的中点。 */
-  function addColorStop() {
-    var cfg = sys().life && sys().life.color;
-    if (!cfg) return;
-    var stops = colorStops(cfg);
-    var last = stops[stops.length - 1];
-    var prev = stops[stops.length - 2] || [0, '#ffffff', 1];
-    var u = clampBetween((Number(prev[0]) + Number(last[0])) / 2, Number(prev[0]) + 0.02, Number(last[0]) - 0.02);
-    var np = [+u.toFixed(3), last[1], +Number(last[2]).toFixed(2)];
-    stops.splice(stops.length - 1, 0, np);
-    stops.sort(function (a, b) { return a[0] - b[0]; });
-    drawGradCanvas();
-    renderColorStops(true);
-    scheduleResim();
-    draw();
-    status('已添加一个颜色', 1400);
-  }
-
-  function removeColorStop(index) {
-    var cfg = sys().life && sys().life.color;
-    if (!cfg) return;
-    var stops = colorStops(cfg);
-    if (index <= 0 || index >= stops.length - 1) {
-      status('首尾两个颜色不能删', 1800, true);
-      return;
-    }
-    stops.splice(index, 1);
-    drawGradCanvas();
-    renderColorStops(true);
-    scheduleResim();
-    draw();
   }
 
   /* 渐变的复制 / 粘贴（onColorCopy / onColorPaste）第二十九轮整段删了：
@@ -26056,7 +25948,6 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 渐变条上的五个监听（拖动 / 点空白加色标 / 双击删除）2026-12-17 按用户要求
        全部删掉 —— 条改成**只读显示**，颜色的增删改都走下面那张色标列表
        （列表用 dom.right 上那个 input 委托，见 onRightFieldEvent，不必再单独挂）。 */
-    renderColorStops(true);
   }
 
   /* 右栏那几张能折叠的卡片，展开 / 收起时要补一件事：收起来的时候
@@ -26752,7 +26643,7 @@ window.addEventListener('unhandledrejection', function (event) {
                           + 色标列表（精确增删改，图 1 里那些 UI 都收在这里） */
       fLifeCurve('opacity', '生命周期内透明度', 0.05, {
         gradBar: fLifeColorBar(),
-        afterPoint: fLifeColorKeyRow() + fLifeStopsBlock()
+        afterPoint: fLifeColorKeyRow()
       });
 
     /* 「影响器」折叠组（2026-11-03 第二十六轮）：重力 / 风 / 阻力 / 噪波从这里
@@ -36209,18 +36100,7 @@ window.addEventListener('unhandledrejection', function (event) {
         onLifePointDelete(event);
         return;
       }
-      /* 色标列表的两个**按钮**（2026-12-17）：必须在 **click** 委托里 ——
-         按钮不会触发 input 事件，挂在 input 委托上点了没反应（实测踩到）。
-         ⚠️ 删除按钮在色标行**内部**，要先于任何按行处理的分支判断。 */
-      if (event.target.closest('[data-stop-del]')) {
-        var delRowEl = event.target.closest('[data-stop]');
-        if (delRowEl) removeColorStop(parseInt(delRowEl.getAttribute('data-stop'), 10));
-        return;
-      }
-      if (event.target.closest('#pt-grad-add')) {
-        addColorStop();
-        return;
-      }
+
       /* 「＋ 颜色键」（2026-12-17）：把选中的曲线点变成渐变里的一个颜色 */
       if (event.target.closest('#pt-color-key')) {
         onColorKeyAdd();
@@ -36306,23 +36186,21 @@ window.addEventListener('unhandledrejection', function (event) {
       var t = event.target;
       if (!t || !t.closest) return;
       if (t.closest('[data-life-pt]')) { onLifePointEdit(event); return; }
-      /* 只有**输入框**走这条（位置 / 颜色 / 不透明度）；
-         两个按钮（＋ / ✕）在 click 委托里处理，见上面那段。 */
-      if (t.closest('[data-stop]')) { onGradStopEdit(event); return; }
+
       /* 选点行下面那个颜色块（用户图 2 红框）：改色 = 改/建该点的颜色键 */
       if (t.id === 'pt-color-key-c') { onColorSwatchEdit(event); return; }
     }
     dom.right.addEventListener('input', onRightFieldEvent);
     /* 失焦时的 change 只用来「把输入框回显成模型里的值」，绝不能再写一次模型。
        原因：事件顺序是 pointerdown（画布上的选中项已经换成新点）→ blur → change，
-       而 onGradStopEdit / onLifePointEdit 各自从行上的 data-stop / lifeSel.index 取。
+       而 onLifePointEdit 从 lifeSel.index 取。
        以前 change 也走同一条写入路径，于是「先在色标行/点行改个数值、再去画布
        点另一个点」会把旧输入框的值按**新下标**又写一遍 —— 原目标没改到、
        新目标被改掉，是非常难查的数据错乱。（2026-11-05 修复） */
     dom.right.addEventListener('change', function (event) {
       var t = event.target;
       if (!t || !t.closest) return;
-      if (t.closest('#pt-grad-stops')) { syncColorStopInputs(); return; }
+
       var ptRow = t.closest('[data-life-pt]');
       if (ptRow) syncLifePoint(ptRow.getAttribute('data-life-pt'));
     });
