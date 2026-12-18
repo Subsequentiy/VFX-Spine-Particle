@@ -4226,6 +4226,54 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           </div>
         </details>
       </div>
+      <!-- 背景（2026-12-18 按用户要求：「背景能不能像这样加入」——
+           做成**卡片 / 参数行**，大小、位置、透明度都能调）。
+           背景是**场景级**的（整个场景一张底图，不属于任何粒子系统），
+           所以不放在「对象属性」里，单独一张卡片；默认展开（用户就是来调参数的）。
+           参数不进模型 / 不进导出 / 不进工程文件（背景图本身也不存）。 -->
+      <div class="pt-card" id="pt-bg-card">
+        <details class="pt-group" id="pt-bg-group" open>
+          <summary class="pt-group-head">
+            <span class="pt-group-title">背景</span>
+          </summary>
+          <div class="pt-fold-body">
+            <div class="pt-fields">
+              <div class="pt-field full"><span class="pt-hint" id="pt-bg-hint">还没有载入背景图层</span></div>
+              <div class="pt-field pt-val-field pt-half-field">
+                <span class="pt-label">大小</span>
+                <span class="pt-inline"><input class="pt-num" type="number" step="0.01" min="0.01"
+                  data-bg-param="scale" aria-label="背景大小倍率"></span>
+                <button class="pt-pos-reset" type="button" data-bg-reset="scale"
+                  aria-label="背景大小重置为 1"><span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>
+              </div>
+              <div class="pt-field pt-val-field pt-half-field">
+                <span class="pt-label">位置 X</span>
+                <span class="pt-inline"><input class="pt-num" type="number" step="1"
+                  data-bg-param="offsetX" aria-label="背景位置 X"></span>
+                <button class="pt-pos-reset" type="button" data-bg-reset="offsetX"
+                  aria-label="背景位置 X 重置为 0"><span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>
+              </div>
+              <div class="pt-field pt-val-field pt-half-field">
+                <span class="pt-label">位置 Y</span>
+                <span class="pt-inline"><input class="pt-num" type="number" step="1"
+                  data-bg-param="offsetY" aria-label="背景位置 Y"></span>
+                <button class="pt-pos-reset" type="button" data-bg-reset="offsetY"
+                  aria-label="背景位置 Y 重置为 0"><span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>
+              </div>
+              <div class="pt-field pt-val-field pt-half-field">
+                <span class="pt-label">透明度</span>
+                <span class="pt-inline"><input class="pt-num" type="number" step="1" min="0" max="100"
+                  data-bg-param="alpha" aria-label="背景透明度（%）"></span>
+                <button class="pt-pos-reset" type="button" data-bg-reset="alpha"
+                  aria-label="背景透明度重置为 100%"><span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>
+              </div>
+              <div class="pt-field full">
+                <button class="pt-btn" id="pt-bg-fit" type="button">适配画面</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
       <!-- 碰撞体（2026-12-11 按用户要求**移进影响器**里，见 buildPanels 的
            「碰撞」那一块）。这里原来有一张独立的 #pt-collider-card，已删除。 -->
       <!-- 「对象属性」固定在右栏最上面，和下面的折叠组一起滚动。
@@ -16318,7 +16366,16 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 背景图层：整个场景一张，不属于任何粒子系统。
      只在画布上打底（永远在粒子下面），不进模型、不进导出，
      也不响应任何鼠标操作 —— 它没有对应的 DOM 元素，点不到、拖不动。 */
-  var bgLayer = { url: '', img: null, name: '', show: true };
+  /* 参数（2026-12-18 按用户要求「背景也做成卡片 / 参数行：大小、位置、透明度可调」）：
+     · scale    —— 大小倍率（1 = 按图片原始像素尺寸铺开，1 图素 = 1 世界单位）
+     · offsetX / offsetY —— 位置偏移（**世界单位**，和粒子的 XY 同一套方向，Y 正数往上）
+     · alpha    —— 不透明度 0~1（1 = 不透明）
+     这几个都**不进模型、不进导出、不进工程文件**（背景图本身也不存），
+     只影响画布 / 录制时的那张底图。 */
+  var bgLayer = {
+    url: '', img: null, name: '', show: true,
+    scale: 1, offsetX: 0, offsetY: 0, alpha: 1
+  };
   /* 背景图解码令牌：只有最后一次 setBackground 的解码结果才允许落到 bgLayer 上 */
   var bgLoadToken = 0;
   /* 下限放到 0.05：背景图按 1 图素 = 1 世界单位铺开，一张 2K/4K 的参考图
@@ -20396,14 +20453,25 @@ window.addEventListener('unhandledrejection', function (event) {
     var ih = img.naturalHeight || img.height || 0;
     if (iw <= 0 || ih <= 0) return;
     /* 1 个图素 = 1 个世界单位；不做 contain / cover 那套重新定框，
-       否则非正方形的图会被缩成一个反直觉的尺寸。 */
-    var dw = iw * zoom;
-    var dh = ih * zoom;
+       否则非正方形的图会被缩成一个反直觉的尺寸。
+       大小倍率 `scale` 再乘上去（2026-12-18 按用户要求加的参数）。 */
+    var sc = Number(bgLayer.scale);
+    if (!isFinite(sc) || sc <= 0) sc = 1;
+    var dw = iw * zoom * sc;
+    var dh = ih * zoom * sc;
+    /* 位置偏移是世界单位，换算成屏幕像素时乘 zoom；
+       Y 方向要取负 —— 屏幕 y 向下为正，而世界 y 向上为正（和粒子一致）。 */
+    var ox = (Number(bgLayer.offsetX) || 0) * zoom;
+    var oy = (Number(bgLayer.offsetY) || 0) * zoom;
+    var al = Number(bgLayer.alpha);
+    if (!isFinite(al)) al = 1;
+    al = Math.max(0, Math.min(1, al));
+    if (al <= 0.002) return;                 /* 完全透明就别画了 */
     ctx.save();
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = al;
     ctx.globalCompositeOperation = 'source-over';
     /* 图片按屏幕坐标画，不做世界坐标的 y 翻转，免得背景上下颠倒 */
-    ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+    ctx.drawImage(img, cx - dw / 2 + ox, cy - dh / 2 - oy, dw, dh);
     ctx.restore();
   }
 
@@ -28382,7 +28450,10 @@ window.addEventListener('unhandledrejection', function (event) {
   function onFieldInput(event) {
     /* 拖尾曲线「点行」里的输入框（2026-12-08）：它没有 data-path，
        走的是独立的一套（改的是选中点的 t / v / 颜色）。 */
-    if (onTrailPtInput(event)) return;    var el = event.target.closest ? event.target.closest('[data-path]') : null;
+    if (onTrailPtInput(event)) return;
+    /* 背景卡片的四个参数（2026-12-18）：它们不是模型字段，走专用属性 */
+    if (onBgParamChanged(event)) return;
+    var el = event.target.closest ? event.target.closest('[data-path]') : null;
     if (!el) return;
     var path = el.getAttribute('data-path');
     var kind = el.getAttribute('data-kind');
@@ -31291,6 +31362,61 @@ window.addEventListener('unhandledrejection', function (event) {
      - 眼睛：显示 / 隐藏，睁眼 / 闭眼两个 svg 用 class 切换；
      - 叉：清除当前背景，没图时禁用。
      没载入背景时后两颗都禁用，点了不会有反应，也不会有「清除成功」这种假提示。 */
+  /* ===== 背景卡片的参数（2026-12-18 按用户要求：「背景能不能像这样加入」）=====
+     四个参数：大小倍率 / 位置 X / 位置 Y / 透明度（界面 0~100，模型 0~1）。
+     它们都**不是模型字段**（背景是场景级的，不进模型 / 导出 / 工程文件），
+     所以不走 `data-path` 那套协议 —— 用 `data-bg-param` 专用属性，
+     由 `onBgParamChanged` 一处收口，再配 `syncBgControls()` 回填。 */
+  var BG_PARAM_DEF = {
+    scale:   { def: 1, min: 0.01, pct: false },
+    offsetX: { def: 0, min: -1e9, pct: false },
+    offsetY: { def: 0, min: -1e9, pct: false },
+    alpha:   { def: 1, pct: true }
+  };
+
+  function syncBgControls() {
+    /* 背景图可能还没载入 —— 那时四个框都置灰（没有可调的对象） */
+    var has = !!bgLayer.img;
+    Array.prototype.forEach.call(document.querySelectorAll('#particle-view [data-bg-param]'), function (el) {
+      var key = el.getAttribute('data-bg-param');
+      var d = BG_PARAM_DEF[key];
+      if (!d) return;
+      el.disabled = !has;
+      if (el === document.activeElement) return;
+      var v = Number(bgLayer[key]);
+      if (!isFinite(v)) v = d.def;
+      el.value = d.pct ? String(Math.round(v * 100)) : String(+v.toFixed(4));
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#particle-view [data-bg-reset]'), function (btn) {
+      btn.disabled = !has;
+    });
+    var fit = document.getElementById('pt-bg-fit');
+    if (fit) fit.disabled = !has;
+    var hint = document.getElementById('pt-bg-hint');
+    if (hint) {
+      hint.textContent = has
+        ? ('当前：' + (bgLayer.name || '背景') + '（' + (bgLayer.show ? '显示中' : '已隐藏') + '）')
+        : '还没有载入背景图层';
+    }
+  }
+
+  function onBgParamChanged(event) {
+    var el = event.target;
+    if (!el || !el.getAttribute) return false;
+    var key = el.getAttribute('data-bg-param');
+    if (!key) return false;
+    var d = BG_PARAM_DEF[key];
+    if (!d || !bgLayer.img) return true;
+    var v = parseFloat(el.value);
+    if (!isFinite(v)) return true;
+    if (d.pct) v = Math.max(0, Math.min(1, v / 100));
+    else if (key === 'scale') v = Math.max(0.01, v);
+    bgLayer[key] = v;
+    draw();
+    syncBgControls();
+    return true;
+  }
+
   function syncBgButtons() {
     var pick = dom.bgPick;
     var toggle = dom.bgToggle;
@@ -31311,6 +31437,10 @@ window.addEventListener('unhandledrejection', function (event) {
     if (clear) {
       clear.disabled = !has;
     }
+    /* 顺便把「背景」卡片里的四个参数框也刷一遍（2026-12-18）：
+       syncBgButtons 本来就有 5 个调用点（载入 / 显隐 / 清除 / 初始化…），
+       挂在这里就不用挨个再去补 syncBgControls。 */
+    syncBgControls();
   }
 
   function setBackground(file) {
@@ -31331,7 +31461,10 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 从「载入背景」选图时带文件名；调试接口直接传 Blob 时没有 name */
       bgLayer.name = file.name || 'background';
       bgLayer.show = true;
+      /* 新图载入：参数回到默认（大小 1 / 位置 0 / 透明度 100），卡片里的框也一起刷 */
+      bgLayer.scale = 1; bgLayer.offsetX = 0; bgLayer.offsetY = 0; bgLayer.alpha = 1;
       syncBgButtons();
+      syncBgControls();
       /* 背景一挂上，录制分辨率就钉成背景尺寸（见 syncRecControls） */
       syncRecControls();
       /* 大图按 1 图素 = 1 世界单位铺开会远超视口，导入后自动缩到看得全 */
@@ -36576,6 +36709,26 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 贴图「颜色」行尾的 ↺（2026-12-14 按用户要求加）：把这张贴图的颜色重置为纯白
          （= 不染色）。单开一支是因为通用的 `data-num-reset` 只认数字目标值，
          而这里要写的是颜色字符串（#ffffff）。 */
+      /* 背景卡片：单参数复位 + 「适配画面」（2026-12-18 按用户要求） */
+      var bgRst = event.target.closest('[data-bg-reset]');
+      if (bgRst) {
+        var bgKey = bgRst.getAttribute('data-bg-reset');
+        var bgD = BG_PARAM_DEF[bgKey];
+        if (bgD) {
+          bgLayer[bgKey] = bgD.def;
+          syncBgControls();
+          draw();
+          status('背景' + (bgKey === 'scale' ? '大小' : bgKey === 'alpha' ? '透明度' : '位置') + '已复位', 1400);
+        }
+        return;
+      }
+      if (event.target.closest('#pt-bg-fit')) {
+        fitBackgroundView();
+        syncBgControls();
+        draw();
+        status('背景已适配画面', 1400);
+        return;
+      }
       var icr = event.target.closest('[data-img-color-reset]');
       if (icr) {
         var icrI = Number(icr.getAttribute('data-img-color-reset'));
@@ -37775,7 +37928,24 @@ window.addEventListener('unhandledrejection', function (event) {
        必须用 getter：写 `_sim: sim` 只会在接口建好那一刻取一次，
        之后切换系统 / 画布轮着算别人的时候，外面拿到的还是最早那个对象。 */
     get _sim() { return simOf(current); },
-    _bg: function () { return { name: bgLayer.name, show: bgLayer.show, loaded: !!bgLayer.img }; },
+    /* 背景参数（2026-12-18）：测试 / 脚本化要用，也方便排查。 */
+  _bg: function () {
+    return {
+      name: bgLayer.name, show: bgLayer.show, loaded: !!bgLayer.img,
+      scale: bgLayer.scale, offsetX: bgLayer.offsetX, offsetY: bgLayer.offsetY, alpha: bgLayer.alpha
+    };
+  },
+  setBgParam: function (key, value) {
+    if (!BG_PARAM_DEF[key]) return false;
+    var v = Number(value);
+    if (!isFinite(v)) return false;
+    if (BG_PARAM_DEF[key].pct) v = Math.max(0, Math.min(1, v));
+    else if (key === 'scale') v = Math.max(0.01, v);
+    bgLayer[key] = v;
+    syncBgControls();
+    draw();
+    return true;
+  },
     /* 碰撞体（2026-12-10）：给外部脚本 / 自动化测试用。
        addColliderForTest 直接往场景表里塞一个，返回它的 id；
        listColliders 返回当前所有碰撞体（只读副本）。 */
