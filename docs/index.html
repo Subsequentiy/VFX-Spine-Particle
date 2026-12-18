@@ -15178,6 +15178,23 @@ window.addEventListener('unhandledrejection', function (event) {
   function localFromWorld(s, wx, wy, t) {
     var pp = systemPosAt(s, t);
     var lx = wx - pp.x, ly = wy - pp.y;
+    var shx0 = rad(systemShearX(s, t));
+    var shy0 = rad(systemShearY(s, t));
+    /* 有倾斜时用**统一的 2x2 逆矩阵**（2026-12-18）。
+       倾斜为 0 时仍然走下面的老路径，逐位不变。 */
+    if (shx0 || shy0) {
+      var sx3 = systemScaleX(s, t), sy3 = systemScaleY(s, t);
+      var a3 = rad(systemRotation(s, t));
+      var ca3 = Math.cos(a3 + shx0), sa3 = Math.sin(a3 + shx0);
+      var cb3 = Math.cos(a3 + shy0), sb3 = Math.sin(a3 + shy0);
+      var la3 = ca3 * sx3, lb3 = -sb3 * sy3;
+      var lc3 = sa3 * sx3, ld3 = cb3 * sy3;
+      var det3 = la3 * ld3 - lb3 * lc3;
+      if (Math.abs(det3) > 1e-9) {
+        return [(ld3 * lx - lb3 * ly) / det3, (-lc3 * lx + la3 * ly) / det3];
+      }
+      return [lx, ly];        /* 退化（被压成一条线）：不做逆变换 */
+    }
     var a = rad(Number(s.rotation) || 0);
     if (a) {
       var c = Math.cos(a), sn = Math.sin(a);
@@ -15504,6 +15521,15 @@ window.addEventListener('unhandledrejection', function (event) {
          导出时写到父骨骼 _GEN 的 scaleX / scaleY 上，粒子骨骼仍只带局部数据。 */
       scaleX: 1,
       scaleY: 1,
+      /* 系统级倾斜 / 斜切（2026-12-18 按用户要求「参考 spine 的倾斜，添加到我们这」）。
+         单位是**度**，语义和 Spine 的 shearX / shearY 完全一致：
+           · shearX —— 把系统的 **X 轴**额外转这么多度（Y 轴不动）→ 整体「斜」向一边
+           · shearY —— 把系统的 **Y 轴**额外转这么多度（X 轴不动）
+         两者都是「摆放」参数：只改渲染位置 / 朝向，不参与模拟。
+         缺省 0（大多数老工程没有这两个字段，读取处统一兜成 0 → 行为逐字节不变）。
+         导出时写到父骨骼 `_GEN` 的 shearX / shearY 上（静止姿态 + shear 关键帧轨）。 */
+      shearX: 0,
+      shearY: 0,
       /* 「缩放 XY 联动锁」（2026-12-16 按用户要求）：true = 锁上，改 X 或 Y 时
          另一个也跟着变（等比缩放）；false = 各管各的。
          默认 **true（锁上）**（2026-12-16 二次按用户要求改）—— 等比缩放是绝大多数
@@ -18871,6 +18897,23 @@ window.addEventListener('unhandledrejection', function (event) {
   function worldFromLocal(s, x, y, t) {
     var p = systemPosAt(s, t);
     var px = p.x, py = p.y;
+    var shx = rad(systemShearX(s, t));
+    var shy = rad(systemShearY(s, t));
+    /* 有倾斜时才走「矩阵」路径（2026-12-18 按用户要求加「倾斜」）。
+       ⚠️ 倾斜为 0 时**完整保留**下面那条老路径 —— 老工程的行为逐位不变。 */
+    if (shx || shy) {
+      var sx2 = systemScaleX(s, t), sy2 = systemScaleY(s, t);
+      var a2 = rad(systemRotation(s, t));
+      /* 和 Spine 3.8 的 Bone 矩阵同构（shear 作用在**旋转之后**、缩放之前）：
+           a = cos(rot + shearX) * scaleX      c = sin(rot + shearX) * scaleX
+           b = -sin(rot + shearY) * scaleY     d = cos(rot + shearY) * scaleY
+         无倾斜时化归「先缩放、再旋转、最后平移」，和老路径等价。 */
+      var ca = Math.cos(a2 + shx), sa = Math.sin(a2 + shx);
+      var cb = Math.cos(a2 + shy), sb = Math.sin(a2 + shy);
+      var la = ca * sx2, lb = -sb * sy2;
+      var lc = sa * sx2, ld = cb * sy2;
+      return [la * x + lb * y + px, lc * x + ld * y + py];
+    }
     /* 系统级缩放（2026-12-14）：**先缩放、再旋转、最后平移**。
        这个顺序和 Spine 里父骨骼的变换一致（scale 作用在子骨骼的局部坐标上，
        然后才是父骨骼的旋转和平移），所以预览和导出对得上。
@@ -18926,7 +18969,9 @@ window.addEventListener('unhandledrejection', function (event) {
         这样老工程、以及没打过点的系统，**导出 json 逐字节不变**。
 
      通道名 → 表（顺序就是界面上的顺序） */
-  var SYS_KEY_CH = ['position', 'rotation', 'scale'];
+  /* 通道顺序 = 时间轴子行的顺序、也是曲线块标题的顺序。
+     `shear`（倾斜，2026-12-18 按用户要求加）和位置/旋转/缩放一样能打关键帧。 */
+  var SYS_KEY_CH = ['position', 'rotation', 'scale', 'shear'];
 
   /* 关键帧「缓动曲线」的缺省值（2026-12-18）：cubic-bezier(x1,y1,x2,y2)。
      取的是常用的一组（缓入缓出）—— 打点后切到「贝塞尔」立刻是有手感的样子，
@@ -19107,6 +19152,22 @@ window.addEventListener('unhandledrejection', function (event) {
       }
     }
     return arr[n - 1].slice(1);
+  }
+
+  /* 系统倾斜（单位：度）—— 缺省 0（2026-12-18 按用户要求「参考 spine 的倾斜」）。
+     `t` 可选：有关键帧时按 t 插值（和旋转 / 缩放同一套）。
+     ⚠️ 老工程没有这两个字段 → 兜成 0，于是「没有倾斜」，行为逐位不变。 */
+  function systemShearX(s, t) {
+    var kv = sysKeyValueAt(s, 'shear', t);
+    if (kv) { var v0 = Number(kv[0]); return isFinite(v0) ? v0 : 0; }
+    var v = Number(s && s.shearX);
+    return isFinite(v) ? v : 0;
+  }
+  function systemShearY(s, t) {
+    var kv = sysKeyValueAt(s, 'shear', t);
+    if (kv) { var v1 = Number(kv[1]); return isFinite(v1) ? v1 : 0; }
+    var v = Number(s && s.shearY);
+    return isFinite(v) ? v : 0;
   }
 
   /* 系统旋转的度数（画布渲染要用它把粒子朝向和发射器图标一起转）。
@@ -21813,6 +21874,9 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 系统旋转要在粒子朝向里一起转：Spine 里 _GEN 的 rotation 会自动带动
        子骨骼，画布上没有骨骼树，这一下得自己叠上去，否则贴图朝向和导出对不上。 */
     var sysRot = systemRotation(s);
+    /* 系统倾斜（2026-12-18）—— 每颗粒子都要用，循环外面取一次 */
+    var sysShx = systemShearX(s);
+    var sysShy = systemShearY(s);
     /* 拖尾配置取一次（2026-12-08）：循环里每颗粒子都要用（在 modifiers 里） */
     var trailCfg = (s.modifiers && s.modifiers.trail) || { enabled: false };
     for (var i = 0; i < parts.length; i++) {
@@ -21893,7 +21957,28 @@ window.addEventListener('unhandledrejection', function (event) {
       if (dw < 0.3 && dh < 0.3) continue;
       ctx.save();
       ctx.translate(sx, sy);
-      ctx.rotate(-rad((Number(p.rot) || 0) + sysRot));
+      /* 粒子朝向 = 自身旋转 + 系统旋转；系统有**倾斜**时改用精确矩阵（2026-12-18）。
+         ⚠️ 无倾斜时走原来的 `rotate(-(p.rot + sysRot))` —— 逐位不变。
+         有倾斜时用与 `worldFromLocal` **同构**的矩阵（Spine 的 shearX / shearY 语义），
+         这样「预览里贴图怎么斜」和「导进 Spine 后怎么斜」是同一套数学：
+           P = M(shear+rot) × R(p.rot)
+           M = [ cos(rot+shX)  -sin(rot+shY) ]
+               [ sin(rot+shX)   cos(rot+shY) ]
+         canvas 的 y 轴朝下（=世界系镜像），所以屏幕矩阵 S = F·P·F⁻¹，
+         展开后 ctx.transform 的四个参数是 (P11, -P21, -P12, P22)。
+         （无倾斜时它恰好退化成 rotate(θ) 本身，所以两条路在数值上是一回事。） */
+      var pOwn = Number(p.rot) || 0;
+      if (sysShx || sysShy) {
+        var gA = rad(sysRot), gP = rad(pOwn);
+        var gX = rad(sysShx), gY = rad(sysShy);
+        var p11 = Math.cos(gA + gX) * Math.cos(gP) + Math.sin(gA + gY) * Math.sin(gP);
+        var p12 = -Math.cos(gA + gX) * Math.sin(gP) - Math.sin(gA + gY) * Math.cos(gP);
+        var p21 = Math.sin(gA + gX) * Math.cos(gP) + Math.cos(gA + gY) * Math.sin(gP);
+        var p22 = -Math.sin(gA + gX) * Math.sin(gP) + Math.cos(gA + gY) * Math.cos(gP);
+        ctx.transform(p11, -p21, -p12, p22, 0, 0);
+      } else {
+        ctx.rotate(-rad(pOwn + sysRot));
+      }
       ctx.globalAlpha = alpha;
       /* 每张贴图自己的**混合模式**（2026-12-14 按用户要求加）：
          在这个 save() 之后设，restore() 会自动还原，不会漏到下颗粒子。
@@ -22190,7 +22275,12 @@ window.addEventListener('unhandledrejection', function (event) {
     }
 
     /* 四边形（贴图 sprite）：屏幕坐标 + 旋转 + 轴心；uv 为 [u0,v0,u1,v1] */
-    function quad(spr, cx, cy, w, h, rotRad, pvX, pvY, col, blend, uv) {
+    /* `mat`（可选，2026-12-18 按用户要求加「倾斜」）：
+       屏幕系的 2×2 矩阵 [a, b, c, d]（语义和 `ctx.transform` 一样：
+       X' = a*x + c*y、Y' = b*x + d*y）。给了它就用它代替 `rotRad` ——
+       系统有倾斜时贴图要被剪成平行四边形，单纯的「旋转一个角度」表达不了。
+       ⚠️ 不传 `mat` 时走原来的 ca/sa 路径，逐位不变。 */
+    function quad(spr, cx, cy, w, h, rotRad, pvX, pvY, col, blend, uv, mat) {
       if (!init()) return;
       setState(spr, blend);
       if (vCount + 4 > CAP_V || iCount + 6 > CAP_I) flush();
@@ -22198,6 +22288,9 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 轴心：与 2D 路径完全一致（pvX/pvY ∈ [-1,1]，±1 = 贴图边缘对齐粒子） */
       var ox = -hw - pvX * hw, oy = -hh + pvY * hh;
       var ca = Math.cos(rotRad), sa = Math.sin(rotRad);
+      /* 屏幕矩阵：默认由 rotRad 拼出来（= ctx.rotate 的形状），有 mat 时直接用它 */
+      var ma = mat ? mat[0] : ca, mb = mat ? mat[1] : sa;
+      var mc = mat ? mat[2] : -sa, md = mat ? mat[3] : ca;
       var pts = [
         [ox, oy, uv ? uv[0] : 0, uv ? uv[1] : 0],
         [ox + w, oy, uv ? uv[2] : 1, uv ? uv[1] : 0],
@@ -22207,8 +22300,8 @@ window.addEventListener('unhandledrejection', function (event) {
       var base = vCount;
       for (var i = 0; i < 4; i++) {
         var px = pts[i][0], py = pts[i][1];
-        var rx = cx + px * ca - py * sa;
-        var ry = cy + px * sa + py * ca;
+        var rx = cx + px * ma + py * mc;
+        var ry = cy + px * mb + py * md;
         pushVert(rx, ry, pts[i][2], pts[i][3], col[0], col[1], col[2], col[3]);
       }
       pushTri(base, base + 1, base + 2);
@@ -22317,6 +22410,9 @@ window.addEventListener('unhandledrejection', function (event) {
     var ramp = previewRamp(idx, time);
     if (ramp <= 0.001) { unfocusSim(); return; }
     var sysRot = systemRotation(s);
+    /* 系统倾斜（2026-12-18）—— WebGL 路径也要用（见下面 quad 调用） */
+    var sysShx = systemShearX(s);
+    var sysShy = systemShearY(s);
     var trailCfg = (s.modifiers && s.modifiers.trail) || { enabled: false };
     var cols = trailCfg.enabled ? Math.max(1, Math.min(64, Math.round(Number(trailCfg.cols) || 5))) : 0;
     var rows = trailCfg.enabled ? Math.max(1, Math.min(16, Math.round(Number(trailCfg.rows) || 2))) : 0;
@@ -22503,8 +22599,24 @@ window.addEventListener('unhandledrejection', function (event) {
       var crow = parseHex(imgColor(attIm, cs.c || '#ffffff'));
       /* 2D 路径是 translate → rotate(-angle) 后再画矩形；
          这里等价地让矩形绕粒子中心反向旋转同样的角度。 */
-      glLayer.quad(imgSrc, px, py, dw, dh, -rad((Number(p.rot) || 0) + sysRot),
-        pvX, pvY, [crow[0] / 255, crow[1] / 255, crow[2] / 255, alpha], pBlend);
+      var pOwnG = Number(p.rot) || 0;
+      if (sysShx || sysShy) {
+        /* 有倾斜：算和 2D 路径**完全相同**的屏幕矩阵（见 drawSystemParticles 里的推导），
+           贴图于是被剪成平行四边形 —— 两条渲染路径的斜切必须一模一样，
+           不然「开 WebGL / 关 WebGL」看到的是两种效果。 */
+        var qA = rad(sysRot), qP = rad(pOwnG);
+        var qX = rad(sysShx), qY = rad(sysShy);
+        var q11 = Math.cos(qA + qX) * Math.cos(qP) + Math.sin(qA + qY) * Math.sin(qP);
+        var q12 = -Math.cos(qA + qX) * Math.sin(qP) - Math.sin(qA + qY) * Math.cos(qP);
+        var q21 = Math.sin(qA + qX) * Math.cos(qP) + Math.cos(qA + qY) * Math.sin(qP);
+        var q22 = -Math.sin(qA + qX) * Math.sin(qP) + Math.cos(qA + qY) * Math.cos(qP);
+        glLayer.quad(imgSrc, px, py, dw, dh, 0,
+          pvX, pvY, [crow[0] / 255, crow[1] / 255, crow[2] / 255, alpha], pBlend, null,
+          [q11, -q21, -q12, q22]);
+      } else {
+        glLayer.quad(imgSrc, px, py, dw, dh, -rad(pOwnG + sysRot),
+          pvX, pvY, [crow[0] / 255, crow[1] / 255, crow[2] / 255, alpha], pBlend);
+      }
     }
     unfocusSim();
   }
@@ -23471,7 +23583,7 @@ window.addEventListener('unhandledrejection', function (event) {
 
   /* 通道名 → 界面上那两个字 */
   function keyChLabel(ch) {
-    return ch === 'position' ? '位置' : ch === 'rotation' ? '旋转' : ch === 'scale' ? '缩放' : ch;
+    return ch === 'position' ? '位置' : ch === 'rotation' ? '旋转' : ch === 'scale' ? '缩放' : ch === 'shear' ? '倾斜' : ch;
   }
 
   /* 当前播放头（秒）。打点 / 找点一律用它。 */
@@ -23893,8 +24005,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var s = sys();
     if (!s || !sysHasKeys(s)) return false;
     if (!(path === 'position.x' || path === 'position.y' ||
-          path === 'rotation' || path === 'scaleX' || path === 'scaleY')) return false;
-    var kCh = (path === 'rotation') ? 'rotation' : (path.indexOf('position') === 0 ? 'position' : 'scale');
+          path === 'rotation' || path === 'scaleX' || path === 'scaleY' ||
+          path === 'shearX' || path === 'shearY')) return false;
+    var kCh = (path === 'rotation') ? 'rotation'
+      : (path.indexOf('position') === 0) ? 'position'
+      : (path.indexOf('shear') === 0) ? 'shear' : 'scale';
     var kfT = keySnapT(keyNowTime());
     /* ⚠️ 自动关键帧**关闭**时不新建关键帧（2026-12-18 按用户要求）：
        只有「当前时间已经有一个该通道的关键帧」才更新它；没有就返回 false，
@@ -23927,7 +24042,7 @@ window.addEventListener('unhandledrejection', function (event) {
       /* XY 是两个框（/ 或者拖动其中一个轴）：把另一个轴**当前时刻**的值读出来合成一对，
          否则写一个点会把另一个轴归零。 */
       var pair = keyValueNow(s, kCh, kfT);
-      if (path === 'position.x' || path === 'scaleX') pair[0] = val;
+      if (path === 'position.x' || path === 'scaleX' || path === 'shearX') pair[0] = val;
       else pair[1] = val;
       keyPut(kCh, pair);
       /* 等比锁：锁着时另一个轴跟着走（和静态那条一样的语义） */
@@ -23978,6 +24093,11 @@ window.addEventListener('unhandledrejection', function (event) {
       var ks = sysKeyValueAt(s, 'scale', t);
       if (ks) return [Number(ks[0]) || 0, Number(ks[1]) || 0];
       return [Number(s.scaleX) || 0, Number(s.scaleY) || 0];
+    }
+    if (ch === 'shear') {
+      var kh = sysKeyValueAt(s, 'shear', t);
+      if (kh) return [Number(kh[0]) || 0, Number(kh[1]) || 0];
+      return [Number(s.shearX) || 0, Number(s.shearY) || 0];
     }
     return [];
   }
@@ -28387,6 +28507,23 @@ window.addEventListener('unhandledrejection', function (event) {
       ' aria-label="缩放复位（X / Y 都回到 1）">' +
       '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>' +
+      /* 系统**倾斜**（2026-12-18 按用户要求「参考 spine 的倾斜，添加到我们这」）：
+         结构完全照上面的「缩放」行（`.pt-xy-field`：标签 / 两个框 / 18px 复位）。
+         语义和 Spine 的 shearX / shearY 一致：X 值让系统**X 轴**额外转那么多度、
+         Y 值让**Y 轴**额外转那么多度 —— 于是整个系统被「斜切」。
+         单位是度；0 = 不倾斜（老工程默认）。导出写到 `_GEN` 的 shearX / shearY。 */
+      '<div class="pt-field pt-xy-field">' +
+      '<span class="pt-label">倾斜</span>' +
+      '<span class="pt-inline">' +
+      '<input class="pt-num" type="number" step="1" aria-label="系统倾斜 X（度）"' +
+      ' data-path="shearX" data-kind="num">' +
+      '<input class="pt-num" type="number" step="1" aria-label="系统倾斜 Y（度）"' +
+      ' data-path="shearY" data-kind="num">' +
+      '</span>' +
+      '<button class="pt-pos-reset" id="pt-shear-reset" type="button" data-shear-reset' +
+      ' aria-label="倾斜复位（X / Y 都回到 0）">' +
+      '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
+      '</div>' +
       /* 「大小跟随缩放」开关（2026-12-14 按用户要求加在缩放行下面）：
          开 = 粒子位置和自身大小都跟着缩放；关 = 只缩放位置（分布范围变），
          粒子个头不变。 */
@@ -30315,6 +30452,24 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     syncPath('scaleX');
     syncPath('scaleY');
+    refreshTransport();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+  }
+
+  /* 「倾斜复位」（2026-12-18 按用户要求加「倾斜」）：把 shearX / shearY 一起归 0。
+     和上面那颗缩放复位同款 —— 只改这两个字段，不碰位置 / 旋转 / 缩放。 */
+  function onShearReset() {
+    var s = sys();
+    if (!s) return;
+    pathSet(s, 'shearX', 0);
+    pathSet(s, 'shearY', 0);
+    if (time > duration()) {
+      time = duration();
+      stepTo(time);
+    }
+    syncPath('shearX');
+    syncPath('shearY');
     refreshTransport();
     draw();
     if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
@@ -35193,6 +35348,11 @@ window.addEventListener('unhandledrejection', function (event) {
          是同一个效果。值为 1 时**不写字段**，老工程的 json 逐字节不变。 */
       var genSX = systemScaleX(s);
       var genSY = systemScaleY(s);
+      /* 系统倾斜（2026-12-18 按用户要求加「倾斜」）：写到 `_GEN` 的 shearX / shearY。
+         Spine 的 bone 字段就是这两个（单位度），和我们预览里的变换矩阵同构 ——
+         所以「预览斜切的样子」和「导进 Spine 的样子」一致。 */
+      var genSHX = systemShearX(s);
+      var genSHY = systemShearY(s);
       /* 「大小跟随缩放」关掉时的**补偿因子**（2026-12-14）。
          ⚠️ 必须在这里（`simplifyAn` 定义之前）算好：动画里的缩放轨也要用它，
             而 `simplifyAn` 是在下面被调用的；写在后面的话 `var` 提升拿到的是
@@ -35253,16 +35413,22 @@ window.addEventListener('unhandledrejection', function (event) {
         var kfSc = slimKeyObjects(sysKeysOf(s, 'scale').map(function (k) {
           return { time: spineR4(k[0]), x: spineR4(Number(k[1]) || 0), y: spineR4(Number(k[2]) || 0) };
         }), function (o) { return [o.x, o.y]; });
+        /* 倾斜关键帧（2026-12-18）：和 scale 一样是 2 维（x / y = shearX / shearY）。 */
+        var kfSh = slimKeyObjects(sysKeysOf(s, 'shear').map(function (k) {
+          return { time: spineR4(k[0]), x: spineR4(Number(k[1]) || 0), y: spineR4(Number(k[2]) || 0) };
+        }), function (o) { return [o.x, o.y]; });
         var kfPr = kfTr.length, kfRr = kfRot.length, kfSr = kfSc.length;
         /* 静止姿态取**第 0 帧**的关键帧值（Spine 的 setup pose 要和第一帧一致，
            否则切到 Animate 的瞬间会「跳」一下） */
         var k0p = kfPr ? (sysKeyValueAt(s, 'position', 0) || [0, 0]) : null;
         var k0r = kfRr ? (sysKeyValueAt(s, 'rotation', 0) || [0]) : null;
         var k0s = kfSr ? (sysKeyValueAt(s, 'scale', 0) || [1, 1]) : null;
+        var k0h = kfSh.length ? (sysKeyValueAt(s, 'shear', 0) || [0, 0]) : null;
         if (k0p) { genX = Number(k0p[0]) || 0; genY = Number(k0p[1]) || 0; }
         if (k0r) genRot = Number(k0r[0]) || 0;
         if (k0s) { genSX = Number(k0s[0]); genSY = Number(k0s[1]); }
-        genKFData = { tr: kfTr, rot: kfRot, sc: kfSc };
+        if (k0h) { genSHX = Number(k0h[0]) || 0; genSHY = Number(k0h[1]) || 0; }
+        genKFData = { tr: kfTr, rot: kfRot, sc: kfSc, sh: kfSh };
       }
       var genBone = { name: genName, parent: 'root' };
       if (Math.abs(genX) > 1e-6) genBone.x = spineR4(genX);
@@ -35270,6 +35436,9 @@ window.addEventListener('unhandledrejection', function (event) {
       if (Math.abs(genRot) > 1e-6) genBone.rotation = spineR4(genRot);
       if (Math.abs(genSX - 1) > 1e-6) genBone.scaleX = spineR4(genSX);
       if (Math.abs(genSY - 1) > 1e-6) genBone.scaleY = spineR4(genSY);
+      /* shearX / shearY 只在非 0 时写（老工程 / 没倾斜的工程 json 逐字节不变） */
+      if (Math.abs(genSHX) > 1e-6) genBone.shearX = spineR4(genSHX);
+      if (Math.abs(genSHY) > 1e-6) genBone.shearY = spineR4(genSHY);
       /* 局部空间 + 跟随（2026-12-07 方案 A）：系统位置**随时间变化**，
          所以 `_GEN` 的 x/y 不能只写静止姿态，要在主循环动画里给
          translate 关键帧 —— 整块系统（连同它下面的所有粒子骨骼）就沿轨道动。
@@ -36233,6 +36402,15 @@ window.addEventListener('unhandledrejection', function (event) {
             kfApplyEase(genKFData.sc, ver, function (o) { return [o.x, o.y]; }, kfEaseSS, kfLinS);
             gb.scale = genKFData.sc;
             keyCount.tracks += 1; keyCount.frames += genKFData.sc.length;
+          }
+          /* 倾斜轨（2026-12-18）：Spine 的 `shear` 时间轴，关键帧是 {time, x, y}
+             （x = shearX、y = shearY，单位度）。和 scale 一个形状。 */
+          if (genKFData.sh && genKFData.sh.length) {
+            var kfEaseHS = keyEaseOf(s, 'shear');
+            var kfLinH = (keyInterpOf(s, 'shear') !== 'bezier');
+            kfApplyEase(genKFData.sh, ver, function (o) { return [o.x, o.y]; }, kfEaseHS, kfLinH);
+            gb.shear = genKFData.sh;
+            keyCount.tracks += 1; keyCount.frames += genKFData.sh.length;
           }
           animBones[genName] = gb;
         }
@@ -38968,6 +39146,12 @@ window.addEventListener('unhandledrejection', function (event) {
       var sres = event.target.closest('[data-scale-reset]');
       if (sres) {
         onScaleReset();
+        return;
+      }
+      /* 「倾斜复位」（2026-12-18）：把 shearX / shearY 一起归 0 */
+      var hres = event.target.closest('[data-shear-reset]');
+      if (hres) {
+        onShearReset();
         return;
       }
       /* 「旋转复位」（2026-12-01 第三十六轮）：和上面那颗同款，只把 rotation 归零 */
