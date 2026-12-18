@@ -24001,6 +24001,93 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!sysHasKeys(s)) delete s.keys;
     return removed;
   }
+  /* ===== 关键帧的复制 / 粘贴（2026-12-18 按用户要求：ctrl+c / ctrl+v）=====
+     剪贴板（模块级变量）：
+       { items: [{ ch, vals, t }], tBase }   // tBase = 这一组里最早的那个时间
+     **复制**：把当前系统里**被选中**的关键帧收走（keySel 里存的 { sys, ch, t }）。
+     **粘贴**：写进当前系统 —— 时间 = 播放头 + 每个点相对 tBase 的偏移，
+       值照复制来的；同一时间已有关键帧则**覆盖**（同帧不允许并存两个点）。
+     ⚠️ 复制的是「当时的数值」而不是「偏移量」：用户复制一段曲线想要的是那段形状，
+        粘贴到别处时形状不变、整体挪到播放头位置。 */
+  var keyClipboard = null;
+
+  function keyCopySel() {
+    var s = sys();
+    if (!s || !sysHasKeys(s)) return 0;
+    var out = [];
+    for (var sc = 0; sc < SYS_KEY_CH.length; sc++) {
+      var ch = SYS_KEY_CH[sc];
+      var arr = sysKeysOf(s, ch);
+      for (var i = 0; i < arr.length; i++) {
+        var tt = keySnapT(arr[i][0]);
+        var picked = false;
+        for (var k = 0; k < keySel.length; k++) {
+          if (keySel[k].sys === current && keySel[k].ch === ch && Math.abs(keySel[k].t - tt) <= 1e-6) {
+            picked = true; break;
+          }
+        }
+        if (!picked) continue;
+        out.push({ ch: ch, t: tt, vals: arr[i].slice(1) });
+      }
+    }
+    if (!out.length) return 0;
+    var minT = out[0].t;
+    for (var j = 1; j < out.length; j++) if (out[j].t < minT) minT = out[j].t;
+    /* 插值方式与缓动也一起复制（2026-12-18）：用户复制的是**这一段动画**，
+       粘贴时形状（缓入缓出）该跟着走，而不是只剩一堆数值点。
+       ⚠️ 按通道各记一份 —— 插值/缓动本来就是按通道独立的。 */
+    var fx = {};
+    for (var q = 0; q < out.length; q++) {
+      if (fx[out[q].ch]) continue;
+      fx[out[q].ch] = { interp: keyInterpOf(s, out[q].ch), ease: keyEaseOf(s, out[q].ch).slice() };
+    }
+    keyClipboard = { items: out, tBase: minT, fx: fx };
+    return out.length;
+  }
+
+  function keyPasteSel() {
+    var s = sys();
+    if (!s || !keyClipboard || !keyClipboard.items.length) return 0;
+    var t0 = keySnapT(keyNowTime());
+    var items = keyClipboard.items;
+    var n = 0;
+    var fresh = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var nt = keySnapT(t0 + (it.t - keyClipboard.tBase));
+      if (nt < 0) nt = 0;
+      var arr = keyArrOf(s, it.ch, true);
+      var hit = -1;
+      for (var j = 0; j < arr.length; j++) {
+        if (Math.abs((Number(arr[j][0]) || 0) - nt) <= 1e-6) { hit = j; break; }
+      }
+      if (hit >= 0) arr[hit] = [nt].concat(it.vals);
+      else arr.push([nt].concat(it.vals));
+      sysKeysSort(arr);
+      fresh.push({ sys: current, ch: it.ch, t: nt });
+      n++;
+    }
+    /* 插值 / 缓动跟着一起粘贴（2026-12-18）：只写数值的话，
+       粘贴出来的是直线（源那段是贝塞尔的话形状就丢了）。 */
+    if (keyClipboard.fx) {
+      Object.keys(keyClipboard.fx).forEach(function (ch) {
+        if (!sysKeysOf(s, ch).length) return;
+        keySetInterp(s, ch, keyClipboard.fx[ch].interp);
+        keySetEase(s, ch, keyClipboard.fx[ch].ease);
+      });
+    }
+    /* 粘贴过来的点**变成当前选中集**（2026-12-18）：接着就能继续拖动 /
+       再复制一次；同时 ≥2 个点时「关键帧曲线」那块也立刻出现。 */
+    keySel = fresh;
+    dopeSig = '';
+    syncDope();
+    kfCurveSyncUI();
+    scheduleResim();
+    draw();
+    syncControls();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    return n;
+  }
   var DOPE_COLORS = ['#4f7cf0', '#e8b13c', '#4fd08a', '#d05fb0', '#59c7d8', '#d8704f'];
   var dopeAuto = true;   /* true = 铺满宽度（默认）；false = 按 dopeZoom 放大 */
   var dopeZoom = 1;
@@ -24793,7 +24880,9 @@ window.addEventListener('unhandledrejection', function (event) {
       syncDope();
       /* 框选结束 → 参数区可能要出现 / 收起「关键帧曲线」整块（2026-12-18） */
       kfCurveSyncUI();
-      if (keySel.length) status('已框选 ' + keySel.length + ' 个关键帧（左键拖动可整体推动）', 1800);
+      /* 提示里带上 Ctrl+C（2026-12-18）：复制关键帧是纯快捷键，不写出来的话
+         用户根本不知道有这个功能。 */
+      if (keySel.length) status('已框选 ' + keySel.length + ' 个关键帧（拖动可整体移动，Ctrl+C 复制）', 2200);
       else status('框选：这一范围里没有关键帧', 1400);
       try {
         if (cv.hasPointerCapture && cv.hasPointerCapture(event.pointerId)) cv.releasePointerCapture(event.pointerId);
@@ -38011,6 +38100,34 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 这里**不弹 status**（2026-12-17 按用户要求：「右上角不再显示这个文字」——
          按 Q 时右上角会闪一句「从头重播（Q）」，他不要这个提示）。
          重播动作本身照常执行，时间轴那颗「重播」按钮仍保留它自己的提示。 */
+    });
+    /* ===== 关键帧的复制 / 粘贴（2026-12-18 按用户要求 ctrl+c / ctrl+v）=====
+       · Ctrl+C：把**选中的**关键帧收进内部剪贴板（时间 + 值 + 通道）
+       · Ctrl+V：写到当前系统 —— 时间是「播放头 + 各点相对偏移」，位置会整体挪过去
+     只在画布 / 时间轴这类地方生效：在输入框里按这两个键仍然走浏览器默认
+     （用户正打字时不能被抢走复制粘贴）。 */
+    document.addEventListener('keydown', function (event) {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      var k = String(event.key || '').toLowerCase();
+      if (k !== 'c' && k !== 'v') return;
+      var t = event.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' ||
+          (t.isContentEditable === true))) return;
+      if (k === 'c') {
+        var n = keyCopySel();
+        if (n) {
+          event.preventDefault();
+          status('已复制 ' + n + ' 个关键帧（Ctrl+V 粘贴到播放头位置）', 2200);
+        }
+        return;
+      }
+      var m = keyPasteSel();
+      if (m) {
+        event.preventDefault();
+        status('已粘贴 ' + m + ' 个关键帧', 1800);
+      } else if (!keyClipboard) {
+        status('还没有复制过关键帧（先用 Ctrl+C 复制）', 2200, true);
+      }
     });
     /* 工程存取（2026-11-13）。导入是破坏性的：先确认，再让用户选文件。
        confirm 放在按钮这一层而不是 applyProject 里 —— 取消选文件也算「没打算
