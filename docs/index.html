@@ -26732,10 +26732,23 @@ window.addEventListener('unhandledrejection', function (event) {
           '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
         '</div>';
     }
+    /* 布局照「对象属性」里粒子那几行（用户图 2）：
+         位置  [X] [Y]  ↺
+         大小  [值]     ↺
+         透明度[值]     ↺
+       位置用 `.pt-xy-field`（标签 / 两个框并排 / 18px 复位）——
+       和粒子的「位置」「缩放」那一行**逐像素同款**。 */
     return '<div class="pt-field full"><span class="pt-hint" id="pt-bg-hint">还没有载入背景图层</span></div>' +
+      '<div class="pt-field pt-xy-field">' +
+        '<span class="pt-label">位置</span>' +
+        '<span class="pt-inline">' +
+          '<input class="pt-num" type="number" step="1" data-bg-param="offsetX" aria-label="背景位置 X">' +
+          '<input class="pt-num" type="number" step="1" data-bg-param="offsetY" aria-label="背景位置 Y">' +
+        '</span>' +
+        '<button class="pt-pos-reset" type="button" data-bg-reset="offset" aria-label="背景位置复位（X / Y 都回到 0）">' +
+          '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
+      '</div>' +
       row('大小', 'scale', '背景大小倍率', 'step="0.01" min="0.01"') +
-      row('位置 X', 'offsetX', '背景位置 X', 'step="1"') +
-      row('位置 Y', 'offsetY', '背景位置 Y', 'step="1"') +
       row('透明度', 'alpha', '背景透明度（%）', 'step="1" min="0" max="100"') +
       '<div class="pt-field full">' +
         '<button class="pt-btn" id="pt-bg-fit" type="button">适配画面</button>' +
@@ -36766,12 +36779,20 @@ window.addEventListener('unhandledrejection', function (event) {
       var bgRst = event.target.closest('[data-bg-reset]');
       if (bgRst) {
         var bgKey = bgRst.getAttribute('data-bg-reset');
+        /* `offset` = 位置那一行的 ↺，X / Y **一起**归 0（照粒子「位置复位」的做法） */
+        if (bgKey === 'offset') {
+          bgLayer.offsetX = 0; bgLayer.offsetY = 0;
+          syncBgControls();
+          draw();
+          status('背景位置已复位', 1400);
+          return;
+        }
         var bgD = BG_PARAM_DEF[bgKey];
         if (bgD) {
           bgLayer[bgKey] = bgD.def;
           syncBgControls();
           draw();
-          status('背景' + (bgKey === 'scale' ? '大小' : bgKey === 'alpha' ? '透明度' : '位置') + '已复位', 1400);
+          status('背景' + (bgKey === 'scale' ? '大小' : '透明度') + '已复位', 1400);
         }
         return;
       }
