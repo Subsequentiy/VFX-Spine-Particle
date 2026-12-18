@@ -31472,6 +31472,10 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     draw();
     syncBgControls();
+    /* 进撤销栈（2026-12-18）：配合指纹里那串 bg 参数 ——
+       指纹管「这次改动算不算新的一步」，touch 管「立刻结算这一步」。
+       两样都到位，改数值才真的能 Ctrl+Z 退回去（而不是退到更早那一步）。 */
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
     return true;
   }
 
@@ -31482,6 +31486,12 @@ window.addEventListener('unhandledrejection', function (event) {
      所以这里不再操作它们。 */
   function syncBgButtons() {
     syncBgControls();
+    /* ⚠️ **必须**重画列表里背景那一行（2026-12-18 修用户报的「背景层的开关打不开」）。
+       上一轮我把这里简化成只调 syncBgControls —— 结果载入背景后那一行还是
+       「没背景」时的样子：`checked = false`、`disabled = true`（因为当时没图），
+       于是开关既显示成关、又点不动。背景行的 checked / disabled / 圆点全是在
+       `renderList` 里按 `bgLayer` 现算的，状态一变就得重画。 */
+    if (dom.list) renderList();
   }
   function setBackground(file) {
     if (!file || !/^image\//.test(file.type || '')) return;
@@ -36338,6 +36348,8 @@ window.addEventListener('unhandledrejection', function (event) {
         renderList();
         draw();
         updateHud();
+        /* show 也在撤销指纹里 → 显隐也该能 Ctrl+Z 退回去 */
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
         return;
       }
       var eye = event.target.closest && event.target.closest('[data-eye]');
@@ -36781,6 +36793,7 @@ window.addEventListener('unhandledrejection', function (event) {
           bgLayer.offsetX = 0; bgLayer.offsetY = 0;
           syncBgControls();
           draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
           status('背景位置已复位', 1400);
           return;
         }
@@ -36789,7 +36802,8 @@ window.addEventListener('unhandledrejection', function (event) {
           bgLayer[bgKey] = bgD.def;
           syncBgControls();
           draw();
-          status('背景' + (bgKey === 'scale' ? '大小' : '透明度') + '已复位', 1400);
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+          status('背景' + (bgKey === 'scale' ? '缩放' : '透明度') + '已复位', 1400);
         }
         return;
       }
@@ -37399,7 +37413,15 @@ window.addEventListener('unhandledrejection', function (event) {
           return [n.x, n.y, n.inX, n.inY, n.outX, n.outY];
         })];
       })) +
+      /* ⚠️ 背景的**全部参数**都要进指纹（2026-12-18 修用户报的「撤回会跳过数值的
+         改动、直接退到上一步」）。
+         原因：historyCommit 是「指纹没变就不记历史」—— 原来这里只有
+         `name / url / show`，改缩放 / 旋转 / 位置 / 透明度时指纹**一点没变**，
+         于是那些数值改动根本不进撤销栈；用户一按 Ctrl+Z，退的是**更早**那条
+         （看起来就是「跳过了刚改的数值」）。 */
       '|' + current + '|' + (bgLayer.name || '') + (bgLayer.url || '') + (bgLayer.show ? '1' : '0') +
+      '|bg:' + [bgLayer.scaleX, bgLayer.scaleY, !!bgLayer.scaleLocked, bgLayer.rotation,
+        bgLayer.offsetX, bgLayer.offsetY, bgLayer.alpha].join(',') +
       '|an:' + animNames.born + ',' + animNames.idle + ',' + animNames.die;
   }
 
@@ -38042,6 +38064,7 @@ window.addEventListener('unhandledrejection', function (event) {
       bgLayer[key === 'scaleX' ? 'scaleY' : 'scaleX'] = v;
     }
     syncBgControls();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
     draw();
     return true;
   },
