@@ -3190,9 +3190,39 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
    底下那行还是原来的播放按钮 / 进度条 / 时间文本 —— 三个 id 一个没动，
    所以绑定和每帧刷新都不用改，只是多了一颗「回第 0 帧」、帧计数和横向缩放。
    左右两边都是「标尺 20px + 每行 22px」，行高一致，所以两边永远对齐。 */
+/* 自动关键帧开关条（2026-12-18 按用户要求，就在画布与时间轴之间）：
+   高度压在 26px —— 它只是一个开关 + 一句说明，不该占掉画布的高度。 */
+.pt-autokey-bar {
+  grid-column: 1 / -1;      /* 跨左右两列（2026-12-18）：它是时间轴顶部的一条，
+                               不占画布高度（原来放在画布下方会把画布压矮 26px） */
+  display: flex; align-items: center; gap: 8px;
+  height: 26px; padding: 0 10px;
+  border-top: 1px solid var(--line-soft);
+  background: #0e1015;
+  font-size: 10px; color: var(--muted);
+}
+.pt-autokey { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.pt-autokey input { position: absolute; opacity: 0; width: 0; height: 0; }
+.pt-autokey i {
+  position: relative; flex: none; width: 26px; height: 14px; border-radius: 999px;
+  background: #2a2e3a; transition: background .15s;
+}
+.pt-autokey i::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px;
+  border-radius: 50%; background: #8b8f9a; transition: transform .15s, background .15s;
+}
+.pt-autokey input:checked + i { background:color-mix(in srgb, rgba(139, 92, 246, 0.55) calc(var(--ui-accent-inv) * 100%), rgba(0,0,0,.35)); }
+.pt-autokey input:checked + i::after { transform: translateX(12px); background: #fff; }
+.pt-autokey input:focus-visible + i { box-shadow: 0 0 0 2px color-mix(in srgb, rgba(167, 139, 250, .35) calc(var(--ui-accent-inv) * 100%), rgba(0,0,0,.2)); }
+.pt-autokey span { color: #cdd3e6; }
+.pt-autokey-hint { color: var(--dim); font-size: 9px; }
 .pt-dope {
   flex: none;
   display: grid; grid-template-columns: 148px minmax(0, 1fr);
+  /* 第一行放「自动关键帧」条（跨两列），第二行才是原来的左列表 + 右轨道区。
+     ⚠️ 不写 grid-template-rows：行高交给默认的 auto（右栏时间轴高度本来
+        就由内容撑开；写 `minmax(0,1fr)` 在 auto 高度容器里会塌成 0）。 */
+  grid-auto-rows: auto;
   border-top: 1px solid var(--line-soft);
   background: #101218;
 }
@@ -4216,6 +4246,21 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
            右边帧标尺 + 每个系统一条轨道条（实心 = 发射区间，淡色 = 粒子尾巴）
            + 播放头；点 / 拖轨道就能定位。下面那一行是原来的播放 / 进度 / 时间。 -->
       <div class="pt-dope" id="pt-dope">
+      <!-- 自动关键帧开关（2026-12-18 按用户要求，位置就在画布与时间轴之间 ——
+           用户图 3 红框那一条）。**默认关闭**：
+             关闭 = 改属性时，只有「当前时间**已经**有该通道的关键帧」才写进去；
+                   当前时间没有关键帧就只改静态值，**不会凭空多出新关键帧**
+                   （用户原话「我不要这样，这是自动关键帧的功能」）。
+             打开 = 改属性一律在**当前时间**写 / 更新关键帧（传统的自动打点）。
+           状态存 localStorage（跨会话记住，和「预设库」一样的做法）。 -->
+      <div class="pt-autokey-bar" id="pt-autokey-bar">
+        <label class="pt-autokey" for="pt-autokey">
+          <input type="checkbox" id="pt-autokey">
+          <i></i>
+          <span>自动关键帧</span>
+        </label>
+        <span class="pt-autokey-hint" id="pt-autokey-hint"></span>
+      </div>
         <div class="pt-dope-list" id="pt-dope-list"></div>
         <div class="pt-dope-main">
           <div class="pt-dope-scroll" id="pt-dope-scroll">
@@ -18892,6 +18937,18 @@ window.addEventListener('unhandledrejection', function (event) {
      不存关键帧本身（那是这个系统的数据，复制过去会改掉别人的动画）。 */
   var kfClip = null;
 
+  /* ===== 自动关键帧（2026-12-18 按用户要求，**默认关闭**）=====
+     打开：改属性一律在**当前时间**写 / 更新关键帧（传统的自动打点）。
+     关闭：只有「当前时间**已经**有该通道的关键帧」才更新它；
+           当前时间没有 → 只改静态值，**不凭空多出新关键帧**
+           （用户原话「我不要这样，这是自动关键帧的功能」）。
+     ⚠️ **不留 localStorage 记忆**（2026-12-18）：用户要的是「默认关闭」——
+        记住了上次打开的状态，下次打开页面就不是默认关了。
+        每次打开页面都回到关闭态。 */
+  var autoKeyframe = false;
+  /* 提示节流：画布拖动时每一帧都会调 kfWriteChannel，不能每帧刷一条状态 */
+  var autoKeyHintAt = 0;
+
   /* 预设 → 缓动参数（和 CSS 的 cubic-bezier 同值） */
   var KE_PRESETS = {
     'linear': [0, 0, 1, 1],
@@ -23319,9 +23376,10 @@ window.addEventListener('unhandledrejection', function (event) {
      比系统行矮一点，一眼能看出是从属关系（配合左列缩进）。 */
   var DOPE_SUB_ROW = 18;
   /* 关键帧子行的展开 / 收起（2026-12-18 按用户要求「在系统行右端增加展开关上图标」）。
-     默认**展开** —— 用户刚用上这个功能，默认收起来会以为「没有子行」。
+     ⚠️ 默认**收起**（同日按用户要求「如图 2 默认不展开，关闭」）——
+     展开后时间轴会长出 3 条子行，平时不需要看就收着，点右边的 ▸ 才展开。
      只对**当前选中**的那个系统生效（和子行本身的显示规则一致）。 */
-  var dopeKeyOpen = true;
+  var dopeKeyOpen = false;
 
   /* 被框选中的关键帧（2026-12-18 按用户要求「增加可以左键推动框选关键帧」）。
      数组元素 = { sys, ch, t }（t = 关键帧时间，**整数帧**）。
@@ -23646,6 +23704,23 @@ window.addEventListener('unhandledrejection', function (event) {
         ctx.stroke();
       }
     }
+    /* 只有**一个**关键帧时（2026-12-18 按用户要求「框选一个关键帧时关键帧曲线
+       也要出现」）：画一条穿过它的水平虚线。
+       一个点时没有「段」可连、画布上只剩一颗方块，看着像是「没画出来」——
+       虚线提示「轨迹就是这一条，再打一个点就成形」。 */
+    if (arr.length === 1) {
+      var oneY = cy(Number(arr[0][1]) || 0);
+      ctx.save();
+      if (ctx.setLineDash) ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(255,255,255,.3)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(PADX, oneY);
+      ctx.lineTo(W - PADX, oneY);
+      ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      ctx.restore();
+    }
     /* 关键帧手柄：**方块**（照 Spine 的关键帧曲线，图 2 / 图 3）；
        粉色填充 + 深色描边，选中的那一颗加白边并放大一点。 */
     var COLK = '#f472b6';
@@ -23717,6 +23792,20 @@ window.addEventListener('unhandledrejection', function (event) {
           path === 'rotation' || path === 'scaleX' || path === 'scaleY')) return false;
     var kCh = (path === 'rotation') ? 'rotation' : (path.indexOf('position') === 0 ? 'position' : 'scale');
     var kfT = keySnapT(keyNowTime());
+    /* ⚠️ 自动关键帧**关闭**时不新建关键帧（2026-12-18 按用户要求）：
+       只有「当前时间已经有一个该通道的关键帧」才更新它；没有就返回 false，
+       交回调用方写静态值 —— 于是「在第一帧打了点、跳到第二帧改数值」
+       不会自动多出一个关键帧（那正是自动关键帧开关的功能）。 */
+    if (!autoKeyframe) {
+      var hasAtNow = false;
+      var arrNow = keyArrOf(s, kCh, false);
+      if (arrNow) {
+        for (var jj = 0; jj < arrNow.length; jj++) {
+          if (Math.abs((Number(arrNow[jj][0]) || 0) - kfT) <= 1e-6) { hasAtNow = true; break; }
+        }
+      }
+      if (!hasAtNow) return false;
+    }
     var keyPut = function (ch, vals) {
       keyAddAt(s, ch, kfT);              /* 没有就新建（值取当前有效值） */
       var arr = keyArrOf(s, ch, true);
@@ -23750,6 +23839,20 @@ window.addEventListener('unhandledrejection', function (event) {
     draw();
     if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
     return true;
+  }
+
+  /* 自动关键帧开关的界面同步（2026-12-18）：勾选态 + 一句随状态变化的说明。
+     说明随手写清楚「开 / 关 分别会怎样」—— 这两条行为差别是这个开关的核心，
+     不写出来用户只能靠试。 */
+  function syncAutoKeyUI() {
+    var cb = document.getElementById('pt-autokey');
+    if (cb) cb.checked = !!autoKeyframe;
+    var hint = document.getElementById('pt-autokey-hint');
+    if (hint) {
+      hint.textContent = autoKeyframe
+        ? '打开：改属性会在当前时间自动写 / 更新关键帧'
+        : '关闭：只在「当前时间已有关键帧」时更新它，不会新建';
+    }
   }
 
   /* 当前有效值（关键帧插值优先，否则静态值）—— 「打点时取的值」和
@@ -24116,6 +24219,22 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 菱形：实心 = 有关键帧；空心圈 = 无（提示「这里可以打点」） */
       var arr = sysKeysOf(s, r.ch);
       var midY = ky + r.h / 2;
+      /* 帧与帧之间的连线（2026-12-18 按用户要求「帧之间增加连线」）：
+         把这一行上**相邻两个菱形**用一条短线连起来 —— 一眼看出「这段是插值出来的」。
+         只有一颗时没有连线（一个点连不成线）。 */
+      if (arr.length >= 2) {
+        ctx.strokeStyle = 'rgba(201,162,39,.75)';
+        ctx.lineWidth = 2;
+        for (var kli = 0; kli < arr.length - 1; kli++) {
+          var xa = Math.round(5 + keyFrameOf(arr[kli][0]) * ppf);
+          var xb = Math.round(5 + keyFrameOf(arr[kli + 1][0]) * ppf);
+          if (xb <= xa) continue;
+          ctx.beginPath();
+          ctx.moveTo(xa, midY);
+          ctx.lineTo(xb, midY);
+          ctx.stroke();
+        }
+      }
       arr.forEach(function (k) {
         /* ⚠️ 落在**整数帧像素**上（2026-12-18 按用户要求「关键帧必须出现在整数上」）：
            `Math.round(5 + 整数帧 * ppf)` —— 菱形中心永远在整数帧的刻度线上，
@@ -24712,6 +24831,17 @@ window.addEventListener('unhandledrejection', function (event) {
         if (i !== current) setSystem(i);
       });
     }
+    /* 自动关键帧开关（2026-12-18）：勾上就写 localStorage（跨会话记住），
+       并立刻刷一次界面说明。默认关闭见 autoKeyframe 的声明处。 */
+    var akEl = document.getElementById('pt-autokey');
+    if (akEl) {
+      akEl.addEventListener('change', function () {
+        autoKeyframe = !!akEl.checked;
+        syncAutoKeyUI();
+        status(autoKeyframe ? '自动关键帧：开' : '自动关键帧：关', 1600);
+      });
+    }
+    syncAutoKeyUI();
     /* 重播：回开头 + 立刻播（2026-11-03 第二十八轮）。原来那颗「跳到第 0 帧」
        （图 2）被删了，它只回开头不播，功能被这颗覆盖。 */
     if (dom.dopeReplay) dom.dopeReplay.addEventListener('click', function () {
@@ -29730,6 +29860,19 @@ window.addEventListener('unhandledrejection', function (event) {
        ⚠️ 画布上拖动系统 / 拖旋转手柄也走**同一个函数**（见 onCanvasPointerMove）——
           两条路各写一套的话迟早出现「参数行写关键帧、画布上写静态值」这种不一致。 */
     if (kfWriteChannel(path, val)) return;
+    /* 关闭自动关键帧、且当前时间没有该通道的关键帧 → 上面只写静态值，
+       而显示仍由关键帧插值决定（看起来「改了没反应」）。
+       这里提示一句并给出口，否则用户会以为功能坏了。节流 2.5 秒，
+       避免连续输入时把状态栏刷爆。 */
+    if (!autoKeyframe && sysHasKeys(sys()) &&
+        (path === 'position.x' || path === 'position.y' ||
+         path === 'rotation' || path === 'scaleX' || path === 'scaleY')) {
+      var akNow = Date.now();
+      if (akNow - autoKeyHintAt > 2500) {
+        autoKeyHintAt = akNow;
+        status('当前时间没有关键帧 —— 只改了基础值；要在这里打点请打开「自动关键帧」', 2600, true);
+      }
+    }
     pathSet(sys(), path, val);
     /* 贴图颜色框带 `data-cp-alpha="1"` 时，取色器里的 Alpha 也要落到 `im.colorAlpha`
        （2026-12-18 按用户要求）。和颜色一起写、一起刷新 —— 界面下面那个
@@ -38901,6 +39044,15 @@ window.addEventListener('unhandledrejection', function (event) {
         /* 序列帧（2026-12-16）：kind / frames 都进撤销指纹 ——
            不加的话改「延迟 / 帧率 / 循环」不会进撤销栈（Ctrl+Z 退不回去）。 */
         kind: s.kind, frames: s.frames,
+        /* 关键帧（2026-12-18 按用户要求「撤回不会撤回我对关键帧的跳帧，
+           （新功能）一直要自动适配撤回」）：
+           打点 / 拖点 / 删点 / 整体推动 / 缓动切换全部只动 `s.keys` ——
+           ⚠️ 不进指纹的话 historyCommit 会判定「指纹没变」，
+              这些操作**永远进不了撤销栈**，Ctrl+Z 退的是更早那一步
+              （用户看到的正是「撤回跳过了关键帧」）。
+           用 JSON 字符串而不是对象引用：指纹只要求「变了就不同」，
+           keys 里全是数字与字符串，字符串化最省事也最稳。 */
+        keys: sysHasKeys(s) ? JSON.stringify(s.keys) : '',
         images: s.appearance.images.map(function (im) {
           /* weight / 轴心都是「会被用户拨、要能撤销」的值，必须进指纹。
              ⚠️ 2026-12-14 补：每张贴图的 blend / color / colorAlpha 也是
