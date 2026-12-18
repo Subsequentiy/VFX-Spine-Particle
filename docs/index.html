@@ -2697,7 +2697,22 @@ body.particle-active .sidebar { display: none !important; }
    框宽一截，看着凸出来）。现在改成和 `.pt-life-preset-row` **同一套网格**
    （`34px + minmax(0,1fr)`），标签列同宽、控件列同宽 —— 于是它和上面那行、
    下面「预设」那行的左边缘 / 右边缘都对齐。 */
-.pt-life-axis { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 6px; }
+/* ⚠️ 三个值都要和「范围」行**实测**对齐（2026-12-18 第二次改，用户指出还没对齐）：
+   范围行是 flex（标签 auto 宽 28.6 + gap 4）→ 框 1 左边缘 = 块左 + 28.6 + 4；
+   框 2 右边缘 = 块右 − 25（↺ 宽）− 4（gap）。
+   所以这里用 `auto minmax(0,1fr) 25px` + gap 4：
+     · 第一列 auto ≈ 28.6（「编辑」/「范围」都是两个汉字、同字号 → 同宽）
+     · 第三列 25px 是「给 ↺ 留的位」—— 编辑行没有 ↺，但**位置要留出来**，
+       否则分段条会一直铺到 1867、比上面的输入框组宽 29px（这就是用户红线看到的）。
+   改完：seg 从 1626.6 到 1838，与范围行 框1左 / 框2右 **完全一致**。 */
+/* ⚠️⚠️ 第一列写死 **28.6px**（2026-12-18 第三次改，前两版都没对齐）：
+   实测 —— 「编辑」两字 = 20px，而上一行「范围 X」三字 = 28.6px，**两个标签本来就不等宽**，
+   所以 `auto`（被 1fr 压成 min-content，20px）和 `max-content`（20px）都差了 8.6px。
+   而这一行**只在 X/Y 分离时出现**（`if (!xy) return ''`），那时上面的标签必定是
+   「范围 X」/「范围 Y」（都是 28.6px）—— 所以跟它对齐就是要 28.6px。
+   第二列 `minmax(0,1fr)` + 第三列 25px（给 ↺ 留位，编辑行自己没有 ↺）。
+   改完 seg：左 1626.6 = 框1 左，右 1838 = 框2 右，**与上面的输入框组完全一致**。 */
+.pt-life-axis { display: grid; grid-template-columns: 28.6px minmax(0, 1fr) 25px; align-items: center; gap: 4px; }
 .pt-life-axis .pt-life-range-label { font-size: 10px; }
 .pt-life-axis .pt-seg { width: 100%; }
 .pt-life-axis .pt-seg button { height: 20px; font-size: 10.5px; }
