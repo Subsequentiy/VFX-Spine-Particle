@@ -22679,9 +22679,14 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.fillRect(ex, y + 3, 1, DOPE_ROW - 8);
       ctx.restore();
 
-      /* 2) 「播放进度填充」2026-12-18 按用户要求**去掉**（用户原话「轨道条不再有填充的过程」）：
-         原来条会从左往右填到播放头，看着像进度条；现在只保留下面那段「当前系统」的描边，
-         条本身始终是一个静态的实心块。 */
+      /* 2) 条：**整段始终填满**（静态实心块）——
+         2026-12-18 用户原话是「不再有填充动画，但是它是填充满得」：
+         去掉的是「从左往右填到播放头」那个**动画**，条本身要一直是满满一整块。 */
+      ctx.save();
+      ctx.fillStyle = col;
+      dopeRoundRect(ctx, bx, by, spanEnd - bx, bh2, 3);
+      ctx.fill();
+      ctx.restore();
       /* 3) 当前系统：给整段窗口描一圈淡边，选中态看得出来但不抢进度条 */
       if (i === current) {
         ctx.save();
@@ -23861,6 +23866,16 @@ window.addEventListener('unhandledrejection', function (event) {
 
 
 
+  /* 选点行**下方**那一个「颜色块」（2026-12-18 按用户要求）：
+     选中曲线上的点时，这里显示并可以改**那个点的颜色**。
+     ⚠️ 旁边那颗「＋ 颜色键」按钮已按用户要求删掉（**颜色块保留**）。 */
+  function fLifeColorSwatchRow() {
+    return '<div class="pt-color-key-row" data-life-color>' +
+      '<input class="pt-color pt-color-key" type="color" id="pt-color-swatch" ' +
+        'aria-label="选中曲线点的颜色">' +
+      '</div>';
+  }
+
   function lifeCfg(key) {
     /* 进度曲线（发射器跟随）借用同一套 canvas 机制：把它的数据包装成
        生命曲线那边认识的形状（curve + min/max + on + interp）。
@@ -24688,6 +24703,7 @@ window.addEventListener('unhandledrejection', function (event) {
     lifeSel = null;
     syncLifeAxisBtns();
     syncLifePresetAndInterp();
+    syncColorSwatch();
 
     syncAllLifePoints();
     drawLifeCanvases();
@@ -24750,6 +24766,8 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!row) return;
     /* 分离 XY 时选中的点可能在 Y 那条线上 —— cfg 要跟着 lifeSel.axis 换 */
     var cfg = lifeCfg(lifeSelCfgKey(key, lifeSel && lifeSel.axis));
+    /* 选点一变就刷「选点行下面的颜色块」（它显示的是该点位置的颜色） */
+    if (key === 'opacity') syncColorSwatch();
     /* 选点一变就刷「选点行颜色块」与「＋ 颜色键」的可用状态 + 色块里显示的颜色 */
 
     var pts = cfg && lifeSel && lifeSel.key === key ? cfg[lifeSel.which] : null;
@@ -25369,6 +25387,68 @@ window.addEventListener('unhandledrejection', function (event) {
        渐变条只留纯粹的渐变本体。 */
   }
 
+
+  /* ===== 选中点的颜色块（2026-12-18 按用户要求）=====
+     选中曲线上的某个点后：
+       · 颜色块显示**这个点对应的颜色**（= 渐变里位置最接近该点 u 的那个色标；
+         没有对应的色标时显示该处插值色 —— 表示「还没定色」）
+       · 直接改颜色块 = 把那个色标改成新颜色；如果该 u 处本来没有色标，
+         就**新建**一个（位置 = 该点的 u，不透明度 = 该点的值）
+     没有选中点时颜色块置灰。 */
+  function colorStopNear(cfg, u, tol) {
+    var stops = cfg ? colorStops(cfg) : [];
+    var best = -1, bd = Infinity;
+    stops.forEach(function (s, i) {
+      var d = Math.abs(Number(s[0]) - u);
+      if (d < bd) { bd = d; best = i; }
+    });
+    return (best >= 0 && bd <= (tol == null ? 0.02 : tol)) ? best : -1;
+  }
+
+  function selectedCurveU() {
+    if (!lifeSel || lifeSel.key !== 'opacity') return null;
+    var curve = sys().life && sys().life.opacity;
+    var pts = curve && curve.curve;
+    var pt = pts && pts[lifeSel.index];
+    if (!pt) return null;
+    return { u: clamp(Number(pt[0]) || 0, 0, 1), v: clamp(Number(pt[1]) || 0, 0, 1) };
+  }
+
+  function syncColorSwatch() {
+    var el = document.getElementById('pt-color-swatch');
+    if (!el) return;
+    var sel = selectedCurveU();
+    if (!sel) { el.disabled = true; return; }
+    el.disabled = false;
+    if (el === document.activeElement) return;
+    var cfg = sys().life && sys().life.color;
+    var i = colorStopNear(cfg, sel.u);
+    if (i >= 0) el.value = String(colorStops(cfg)[i][1]).toLowerCase();
+    else el.value = colorSample(cfg || {}, sel.u).c;
+  }
+
+  function onColorSwatchEdit(event) {
+    var el = event.target;
+    if (!el || el.id !== 'pt-color-swatch') return;
+    var sel = selectedCurveU();
+    if (!sel) return;
+    if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(el.value))) return;
+    var cfg = sys().life && sys().life.color;
+    if (!cfg) return;
+    var stops = colorStops(cfg);
+    var i = colorStopNear(cfg, sel.u);
+    if (i >= 0) {
+      stops[i][1] = String(el.value).toLowerCase();
+    } else {
+      /* 该位置还没有颜色键 → 新建一个（位置取点的 u、不透明度取点的值） */
+      var np = [+sel.u.toFixed(3), String(el.value).toLowerCase(), +sel.v.toFixed(2)];
+      stops.push(np);
+      stops.sort(function (a, b) { return a[0] - b[0]; });
+    }
+    drawGradCanvas();
+    scheduleResim();
+    draw();
+  }
 
   /* 渐变的复制 / 粘贴（onColorCopy / onColorPaste）第二十九轮整段删了：
      用户把颜色块上那两颗按钮去掉了（见 fLifeColor），没有了入口，
@@ -26533,7 +26613,8 @@ window.addEventListener('unhandledrejection', function (event) {
            · afterPoint = 选点行**下方**那一段：颜色块（改选中点的颜色）+ 颜色键按钮
                           + 色标列表（精确增删改，图 1 里那些 UI 都收在这里） */
       fLifeCurve('opacity', '生命周期内透明度', 0.05, {
-        gradBar: fLifeColorBar()
+        gradBar: fLifeColorBar(),
+        afterPoint: fLifeColorSwatchRow()
       });
 
     /* 「影响器」折叠组（2026-11-03 第二十六轮）：重力 / 风 / 阻力 / 噪波从这里
@@ -27053,6 +27134,7 @@ window.addEventListener('unhandledrejection', function (event) {
        显示的到底是哪条轴，都跟着 `lifeAxis` 走（2026-12-17）。 */
     syncLifeAxisBtns();
     syncLifePresetAndInterp();
+    syncColorSwatch();
 
     drawLifeCanvases();
     /* 拖尾「长度」的临界值提示（2026-12-09）：改速度 / 寿命 / 长度都要重算，
@@ -36071,6 +36153,8 @@ window.addEventListener('unhandledrejection', function (event) {
       var t = event.target;
       if (!t || !t.closest) return;
       if (t.closest('[data-life-pt]')) { onLifePointEdit(event); return; }
+      /* 选点行下面那个颜色块：改色 = 改/建该点的颜色键 */
+      if (t.id === 'pt-color-swatch') { onColorSwatchEdit(event); return; }
 
 
     }
