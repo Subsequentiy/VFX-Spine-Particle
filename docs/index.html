@@ -2958,20 +2958,16 @@ body.particle-active .sidebar { display: none !important; }
 }
 .pt-grad-add:hover { background: #1b2029; color: color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
 /* 「生命期内颜色」并进「生命周期内透明度」之后的那一段 */
-/* 选点行**下方**那一行（2026-12-18 按用户要求，用户图 2 红框）：
-   左边是**颜色块**（选中点后直接在这里改颜色），右边是「＋ 颜色键」按钮。
-   颜色块的尺寸/圆角跟别处的 .pt-color 一致，点击就打开浏览器取色器。 */
-.pt-color-key-row { display: flex; align-items: center; gap: 6px; padding: 4px 0 2px; }
-.pt-color-key {
-  width: 46px; height: 24px; padding: 1px; flex: none;
-  border: 1px solid var(--line); border-radius: 6px; background: #0c0e13;
-  cursor: pointer;
+/* 选点行**下方**那一行（2026-12-18 按用户要求）：
+   颜色块的大小 / 位置和「初始角度」那一行的输入框**完全一致** ——
+   它现在走 `.pt-field.pt-mode-field` 网格（82px 标签 + 1fr 框 + 18px 空列），
+   这里只负责把颜色框撑满 1fr、并保持颜色框本身的样子。 */
+.pt-mode-inputs .pt-color {
+  flex: 1 1 0; min-width: 0; width: auto; height: 25px;
+  padding: 2px; border: 1px solid var(--line); border-radius: 6px;
+  background: #0c0e13; cursor: pointer;
 }
-.pt-color-key:disabled { opacity: .45; cursor: not-allowed; }
-.pt-color-key-add { flex: 1 1 auto; height: 24px; font-size: 11px; border-style: dashed; }
-.pt-color-key-add[disabled] { opacity: .45; cursor: not-allowed; }
-/* 色标列表（精确增删改）跟在颜色块下面 */
-.pt-life-stops { display: grid; gap: 4px; padding: 3px 0 0; }
+.pt-mode-inputs .pt-color:disabled { opacity: .45; cursor: not-allowed; }
 .pt-life-color { display: grid; gap: 5px; padding: 5px 0 0; }
 .pt-life-color .pt-life-head { justify-content: flex-start; }
 
@@ -23870,9 +23866,15 @@ window.addEventListener('unhandledrejection', function (event) {
      选中曲线上的点时，这里显示并可以改**那个点的颜色**。
      ⚠️ 旁边那颗「＋ 颜色键」按钮已按用户要求删掉（**颜色块保留**）。 */
   function fLifeColorSwatchRow() {
-    return '<div class="pt-color-key-row" data-life-color>' +
-      '<input class="pt-color pt-color-key" type="color" id="pt-color-swatch" ' +
-        'aria-label="选中曲线点的颜色">' +
+    /* ⚠️ 2026-12-18 按用户要求（图 1）：颜色块的**大小和位置**要和
+       「初始角度」那一行的输入框完全一样 —— 所以用同一套 `.pt-field.pt-mode-field`
+       网格（82px 标签 + 1fr 框 + 18px 空列），框本身由 CSS 撑满 1fr。 */
+    return '<div class="pt-field pt-mode-field" data-life-color>' +
+      '<span class="pt-label">颜色</span>' +
+      '<div class="pt-mode-inputs">' +
+        '<input class="pt-color" type="color" id="pt-color-swatch" ' +
+          'aria-label="选中曲线点的颜色">' +
+      '</div>' +
       '</div>';
   }
 
