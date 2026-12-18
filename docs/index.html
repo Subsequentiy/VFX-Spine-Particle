@@ -3234,6 +3234,31 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 }
 .pt-dope-kbtn:hover { background: color-mix(in srgb, rgba(201, 162, 39, .22) calc(var(--ui-accent-inv) * 100%), rgba(0,0,0,.1)); }
 .pt-dope-len { font: 9px var(--mono); color: var(--dim); flex: none; }
+/* 展开 / 收起关键帧子行的图标（2026-12-18 按用户要求，位置在该系统行右端）：
+   刻意做得比 ◆ 更小更暗 —— 它是「视图开关」，不该和「打关键帧」那颗抢注意力。 */
+.pt-dope-fold {
+  flex: none; width: 14px; height: 14px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; border-radius: 3px;
+  color: var(--muted); font-size: 9px; line-height: 1; cursor: pointer;
+}
+.pt-dope-fold:hover { color:color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); background: #232838; }
+/* 关键帧曲线（2026-12-18 按用户要求「把图 2 位置改成一跳曲线」）：
+   「关键帧」那一行的右边不是两颗按钮，而是一块小曲线画布（高 64px，
+   和「生命周期内」曲线那套同一类观感），插值切换那两颗按钮浮在右上角。 */
+.pt-kf-curve-row { display: block; }
+.pt-kf-curve-row > .pt-label { display: block; margin-bottom: 4px; }
+.pt-kf-curve-wrap { position: relative; }
+.pt-kf-curve {
+  display: block; width: 100%; height: 64px;
+  background: #0a0c11; border: 1px solid rgba(255,255,255,.12);
+  border-radius: 4px; box-sizing: border-box;
+}
+.pt-kf-curve-wrap .pt-kf-interp {
+  position: absolute; top: 3px; right: 3px;
+  display: inline-flex; gap: 0; opacity: .92;
+}
+.pt-kf-curve-wrap .pt-kf-interp button { height: 16px; font-size: 9px; padding: 0 5px; }
 .pt-dope-main { min-width: 0; display: flex; flex-direction: column; }
 .pt-dope-scroll { overflow-x: auto; overflow-y: hidden; }
 /* 时间轴光标（2026-12-17 按用户要求）：**手形**。
@@ -23216,6 +23241,19 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 关键帧子行高（2026-12-18 按用户要求「系统轨道下加 3 条子行」）：
      比系统行矮一点，一眼能看出是从属关系（配合左列缩进）。 */
   var DOPE_SUB_ROW = 18;
+  /* 关键帧子行的展开 / 收起（2026-12-18 按用户要求「在系统行右端增加展开关上图标」）。
+     默认**展开** —— 用户刚用上这个功能，默认收起来会以为「没有子行」。
+     只对**当前选中**的那个系统生效（和子行本身的显示规则一致）。 */
+  var dopeKeyOpen = true;
+
+  /* 被框选中的关键帧（2026-12-18 按用户要求「增加可以左键推动框选关键帧」）。
+     数组元素 = { sys, ch, t }（t = 关键帧时间，**整数帧**）。
+     ⚠️ 存的是**时间**而不是下标：拖动 / 增删之后数组下标会变，
+        存下标就会出现「拖了一个点，另一个点被误伤」。同一通道同一时间
+        只可能有一个关键帧（keyAddAt 保证同帧覆盖），所以时间就是稳定标识。 */
+  var keySel = [];
+  /* 框选矩形（画布坐标，null = 没在框选）。绘制和命中都用它。 */
+  var dopeMarquee = null;
 
   /* 时间轴的行布局**唯一**出处（2026-12-18）。
      以前行号 = 系统下标（`dopeRowSystem` 直接拿 y 除 DOPE_ROW），
@@ -23233,7 +23271,7 @@ window.addEventListener('unhandledrejection', function (event) {
       y += DOPE_ROW;
       /* 子行只跟着**当前选中**的那个系统展开 —— 每个系统都展开的话，
          系统一多时间轴就会长到没法看。 */
-      if (i === current) {
+      if (i === current && dopeKeyOpen) {
         for (var c = 0; c < SYS_KEY_CH.length; c++) {
           rows.push({ y: y, h: DOPE_SUB_ROW, kind: 'key', sys: i, ch: SYS_KEY_CH[c] });
           y += DOPE_SUB_ROW;
@@ -23262,6 +23300,182 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 当前播放头（秒）。打点 / 找点一律用它。 */
   function keyNowTime() { return clamp(Number(time) || 0, 0, 1e9); }
 
+  /* 关键帧时间**一律吸附到整数帧**（2026-12-18 按用户要求「添加的关键帧必须出现在
+     整数上」）。所有写入路径（打点 / 拖动 / 参数行改数字 / 曲线调整）都走这里，
+     于是关键帧永远落在整数帧刻度上，不会出现 2.37 帧这种位置。
+     ⚠️ 盘算用**帧号**而不是秒：`Math.round(t * SPINE_FPS)` 先得到整数帧，
+        再除回秒 —— 模型里仍存秒（Spine 的时间基准就是秒），只是值一定是整帧。
+        旧数据里可能存在非整帧的点（早期版本拖出来的），读取时也照这个口径吸附。 */
+  function keySnapT(t) {
+    var f = Math.round((Number(t) || 0) * SPINE_FPS);
+    if (f < 0) f = 0;
+    return f / SPINE_FPS;
+  }
+  /* 关键帧时间 → 整数帧号（绘制 / 命中都用它，保证「画在哪」和「点哪能中」一致） */
+  function keyFrameOf(t) { return Math.round((Number(t) || 0) * SPINE_FPS); }
+
+  /* ===== 关键帧曲线（2026-12-18 按用户要求：把「线性/贝塞尔」那一行改成一条曲线）=====
+     曲线编辑的是**当前选中的通道**。选中规则：
+       · 框选 / 点选里有哪个通道，就画哪个（多个通道时按位置 → 旋转 → 缩放 取第一个）
+       · 没有任何选中的关键帧 → 画**有数据的第一个通道**（有位置就画位置，否则旋转…）
+         —— 这样刚打完点就能看到曲线，不用先手动选一次。
+     通道确定后返回 { ch, dims }：dims 是这条曲线上画几条线（位置 / 缩放 = 2 条 X/Y，
+     旋转 = 1 条）。 */
+  function kfCurveChannel() {
+    var s = sys();
+    if (!s) return null;
+    /* ① 选中项优先 */
+    for (var sc = 0; sc < SYS_KEY_CH.length; sc++) {
+      var chSel = SYS_KEY_CH[sc];
+      for (var i = 0; i < keySel.length; i++) {
+        if (keySel[i].sys === current && keySel[i].ch === chSel && sysKeysOf(s, chSel).length) {
+          return { ch: chSel, dims: (chSel === 'rotation') ? 1 : 2 };
+        }
+      }
+    }
+    /* ② 没选中 → 有数据的第一个通道 */
+    for (var c2 = 0; c2 < SYS_KEY_CH.length; c2++) {
+      var ch2 = SYS_KEY_CH[c2];
+      if (sysKeysOf(s, ch2).length) return { ch: ch2, dims: (ch2 === 'rotation') ? 1 : 2 };
+    }
+    return null;
+  }
+
+  /* 画关键帧曲线（重画整块画布）。
+     （映射集中在 kfCurveGeom 里，绘制和命中**共用同一份** —— 各算一份迟早对不上，
+      用户遇到的就是「看着点中了、其实差几像素」。） */
+  var kfCurveDrag = null;
+
+  /* 曲线画布的几何与映射：绘制 / 命中 / 拖动全用它。
+     返回 null 表示「这块画布现在没内容可画」（没关键帧、太窄、没系统）。 */
+  function kfCurveGeom(cv) {
+    var s = sys();
+    if (!s || !cv) return null;
+    var chInfo = kfCurveChannel();
+    if (!chInfo) return null;
+    var ch = chInfo.ch;
+    var arr = sysKeysOf(s, ch);
+    if (!arr.length) return null;
+    var W = cv.clientWidth || 240, H = cv.clientHeight || 64;
+    if (W < 40) return null;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+    if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+    var PADX = 6, PADY = 8;
+    var f0 = keyFrameOf(arr[0][0]);
+    var f1 = keyFrameOf(arr[arr.length - 1][0]);
+    var spanF = Math.max(1, f1 - f0);
+    var lo = 1e9, hi = -1e9;
+    for (var i = 0; i < arr.length; i++) {
+      for (var d = 1; d < arr[i].length; d++) {
+        var v = Number(arr[i][d]) || 0;
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    }
+    if (hi - lo < 1e-9) { hi = lo + 1; lo -= 1; }
+    var pad = (hi - lo) * 0.12;
+    lo -= pad; hi += pad;
+    return {
+      s: s, ch: ch, chInfo: chInfo, arr: arr, W: W, H: H, dpr: dpr,
+      PADX: PADX, PADY: PADY, f0: f0, spanF: spanF, lo: lo, hi: hi,
+      cx: function (f) { return PADX + (f - f0) / spanF * (W - PADX * 2); },
+      cy: function (v) { return PADY + (1 - (v - lo) / (hi - lo)) * (H - PADY * 2); },
+      frameAt: function (x) { return f0 + (x - PADX) / Math.max(1, W - PADX * 2) * spanF; },
+      valAt: function (y) { return lo + (1 - (y - PADY) / Math.max(1, H - PADY * 2)) * (hi - lo); }
+    };
+  }
+
+  /* 命中曲线上的关键帧点：返回 { idx, dim, geom }，没命中给 null。
+     半径 11px —— 点只有 3~4px，给够容差才抓得住（和菱形那边一个道理）。 */
+  function kfCurveHit(cv, clientX, clientY) {
+    var g = kfCurveGeom(cv);
+    if (!g) return null;
+    var rect = cv.getBoundingClientRect();
+    var x = clientX - rect.left, y = clientY - rect.top;
+    var best = null, bestD = 11;
+    for (var i = 0; i < g.arr.length; i++) {
+      var k = g.arr[i];
+      var kx = g.cx(keyFrameOf(k[0]));
+      for (var d = 1; d <= g.chInfo.dims; d++) {
+        var ky = g.cy(Number(k[d]) || 0);
+        var dd = Math.sqrt((x - kx) * (x - kx) + (y - ky) * (y - ky));
+        if (dd < bestD) { bestD = dd; best = { idx: i, dim: d, geom: g }; }
+      }
+    }
+    return best;
+  }
+
+  /* 画关键帧曲线（2026-12-18 按用户要求把「线性 / 贝塞尔」那颗按钮那一行改成
+     一条真的曲线）。坐标系：x 从第一个关键帧到最后一个关键帧（差为 0 时用 1 帧
+     兜底，避免除 0），y 取该通道所有维度的 min/max（上下各留 12% 余量）。
+     几何映射全部来自 kfCurveGeom（绘制 / 命中 / 拖动共用一份）。 */
+  function drawKfCurve() {
+    var s = sys();
+    if (!s) return;
+    var cv = document.querySelector('#particle-view canvas[data-kf-curve]');
+    if (!cv) return;
+    var g = kfCurveGeom(cv);
+    if (!g) return;
+    var s = g.s, ch = g.ch, arr = g.arr, chInfo = g.chInfo;
+    var W = g.W, H = g.H, PADX = g.PADX, PADY = g.PADY, dpr = g.dpr;
+    var cx = g.cx, cy = g.cy;
+    var ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#0a0c11';
+    ctx.fillRect(0, 0, W, H);
+    var PADX = 6, PADY = 8;
+    var f0 = g.f0, spanF = g.spanF;
+    /* 网格 */
+    ctx.strokeStyle = 'rgba(255,255,255,.055)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var gi = 0; gi <= 4; gi++) {
+      var gx = Math.round(PADX + (W - PADX * 2) * gi / 4) + .5;
+      ctx.moveTo(gx, PADY); ctx.lineTo(gx, H - PADY);
+    }
+    for (var gj = 0; gj <= 2; gj++) {
+      var gy = Math.round(PADY + (H - PADY * 2) * gj / 2) + .5;
+      ctx.moveTo(PADX, gy); ctx.lineTo(W - PADX, gy);
+    }
+    ctx.stroke();
+    /* 每个维度一条线（位置/缩放 = X 蓝 Y 粉；旋转 = 一条绿线） */
+    var cols = (chInfo.dims === 1) ? ['#4ade80'] : ['#60a5fa', '#f472b6'];
+    for (var d2 = 1; d2 <= chInfo.dims; d2++) {
+      ctx.beginPath();
+      for (var sx = 0; sx <= W; sx++) {
+        var ff = f0 + (sx - PADX) / Math.max(1, W - PADX * 2) * spanF;
+        var kv = sysKeyValueAt(s, ch, ff / SPINE_FPS);
+        var vv = kv ? (Number(kv[d2 - 1]) || 0) : 0;
+        var px = sx, py = cy(vv);
+        if (sx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = cols[d2 - 1];
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+    /* 关键帧点：每个关键帧画一个圆；选中的描白边放大。 */
+    for (var ki = 0; ki < arr.length; ki++) {
+      var kf = arr[ki];
+      var kF = keyFrameOf(kf[0]);
+      var kx = cx(kF);
+      var picked = keySel.some(function (sel) {
+        return sel.sys === current && sel.ch === ch && Math.abs(sel.t - keySnapT(kf[0])) <= 1e-6;
+      });
+      for (var d3 = 1; d3 <= chInfo.dims; d3++) {
+        var kv2 = Number(kf[d3]) || 0;
+        ctx.beginPath();
+        ctx.arc(kx, cy(kv2), picked ? 4.2 : 3, 0, Math.PI * 2);
+        ctx.fillStyle = cols[d3 - 1];
+        ctx.fill();
+        ctx.strokeStyle = picked ? '#ffffff' : 'rgba(0,0,0,.6)';
+        ctx.lineWidth = picked ? 1.4 : 1;
+        ctx.stroke();
+      }
+    }
+  }
+
   /* 取某个系统某通道的关键帧数组（顺带保证它存在、已排序） */
   function keyArrOf(s, ch, create) {
     if (!s) return null;
@@ -23283,8 +23497,8 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!s) return null;
     var arr = keyArrOf(s, ch, true);
     var t = clamp(Number(tNow == null ? keyNowTime() : tNow), 0, 1e9);
-    /* 先把 t 吸到整帧（和轨道条 / 时间轴一致） */
-    t = Math.round(t * SPINE_FPS) / SPINE_FPS;
+    /* 吸到**整数帧**（2026-12-18 按用户要求「添加的关键帧必须出现在整数上」） */
+    t = keySnapT(t);
     var cur = keyValueNow(s, ch, t);
     var item = [t].concat(cur);
     /* 同一帧已有 → 覆盖（不叠加两个同帧的点，Spine 里同帧关键帧取哪个没保证） */
@@ -23430,10 +23644,21 @@ window.addEventListener('unhandledrejection', function (event) {
            rgb(119,186,255)，跟旁边补偿过的圆点对不上（2026-11-14 第五十三轮）。 */
         '<i class="pt-dope-dot" style="--dope-c:' + dopeColor(i) + '"></i>' +
         '<span class="pt-dope-name">' + escapeHtml(s.name) + '</span>' +
-        '<span class="pt-dope-len">' + dopeFramesOf(s) + '</span></div>';
+        '<span class="pt-dope-len">' + dopeFramesOf(s) + '</span>' +
+        /* 展开 / 收起关键帧子行的图标（2026-12-18 按用户要求，就在这一行右端）。
+           只有**当前选中**的系统才显示 —— 子行本来就只跟选中那个走，
+           别的系统上摆一颗没有作用的箭头只会让人困惑。 */
+        (i === current
+          ? '<button class="pt-dope-fold" type="button" data-dope-fold="' + i + '"' +
+            ' aria-expanded="' + (dopeKeyOpen ? 'true' : 'false') + '"' +
+            ' aria-label="' + (dopeKeyOpen ? '收起' : '展开') + '关键帧子行"' +
+            ' title="' + (dopeKeyOpen ? '收起' : '展开') + '关键帧子行">' +
+            (dopeKeyOpen ? '&#9662;' : '&#9656;') + '</button>'
+          : '') +
+        '</div>';
       /* 选中系统的 3 条关键帧子行（2026-12-18）：缩进 + 一颗 ◆ 打点按钮。
          和画布上的子行一一对应（同一份 dopeRowPlan 的顺序）。 */
-      if (i === current) {
+      if (i === current && dopeKeyOpen) {
         for (var kc = 0; kc < SYS_KEY_CH.length; kc++) {
           var kch = SYS_KEY_CH[kc];
           html += '<div class="pt-dope-sub" data-dope-key="' + kch + '">' +
@@ -23494,6 +23719,22 @@ window.addEventListener('unhandledrejection', function (event) {
        （给拖动平移留的富余），只画到 n 的话右边会是一块没刻度的黑条 ——
        拖过去看着像「时间轴坏了」。这里按画布实际宽度算要画到哪一帧。 */
     var nDraw = Math.max(n, Math.ceil((w - 10) / ppf));
+    /* 每**整数帧**一根短刻度（2026-12-18 按用户要求「关键帧必须出现在整数上」）：
+       关键帧和播放头都吸附到整数帧，标尺上就得能看见整数帧在哪一格 ——
+       否则用户看到的关键帧像是「随便卡在两个大刻度之间」。
+       太密（ppf 小）时不画，否则整条标尺糊成一片。 */
+    if (ppf >= 6) {
+      ctx.strokeStyle = 'rgba(255,255,255,.05)';
+      ctx.beginPath();
+      for (var ff = 0; ff <= nDraw; ff++) {
+        var ftx = Math.round(fx(ff)) + .5;
+        ctx.moveTo(ftx, DOPE_RULER - 3);
+        ctx.lineTo(ftx, DOPE_RULER);
+      }
+      ctx.stroke();
+      /* 大刻度的样式要被短刻度那段借用过 strokeStyle，这里还原回去 */
+      ctx.strokeStyle = 'rgba(255,255,255,.10)';
+    }
     for (var f = 0; f <= nDraw; f += step) {
       var tx = Math.round(fx(f)) + .5;
       ctx.beginPath();
@@ -23635,7 +23876,11 @@ window.addEventListener('unhandledrejection', function (event) {
       var arr = sysKeysOf(s, r.ch);
       var midY = ky + r.h / 2;
       arr.forEach(function (k) {
-        var kx = fx((Number(k[0]) || 0) * SPINE_FPS);
+        /* ⚠️ 落在**整数帧像素**上（2026-12-18 按用户要求「关键帧必须出现在整数上」）：
+           `Math.round(5 + 整数帧 * ppf)` —— 菱形中心永远在整数帧的刻度线上，
+           不会出现「这颗菱形卡在 13.4 帧」那种看着别扭的位置。
+           命中（dopeRowHit）用的是同一个算式，所以画在哪就能点中哪。 */
+        var kx = Math.round(5 + keyFrameOf(k[0]) * ppf);
         ctx.beginPath();
         ctx.moveTo(kx, midY - 5);
         ctx.lineTo(kx + 5, midY);
@@ -23648,7 +23893,43 @@ window.addEventListener('unhandledrejection', function (event) {
         ctx.lineWidth = 1;
         ctx.stroke();
       });
+      /* 选中的菱形描一圈白（2026-12-18 框选）：一眼看出「这 5 颗会被一起推动」 */
+      arr.forEach(function (k) {
+        var kkT = keySnapT(k[0]);
+        var picked = keySel.some(function (sel) {
+          return sel.sys === r.sys && sel.ch === r.ch &&
+            Math.abs(sel.t - kkT) <= 1e-6;
+        });
+        if (!picked) return;
+        var pkx = Math.round(5 + keyFrameOf(k[0]) * ppf);
+        ctx.beginPath();
+        ctx.moveTo(pkx, midY - 7);
+        ctx.lineTo(pkx + 7, midY);
+        ctx.lineTo(pkx, midY + 7);
+        ctx.lineTo(pkx - 7, midY);
+        ctx.closePath();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      });
     });
+
+    /* 框选矩形（2026-12-18）：半透明填充 + 虚线边 —— 传统框选的观感，
+       底下是关键帧也看得清（填充只有 8% 不透明度）。 */
+    if (dopeMarquee) {
+      var mbw = Math.max(0, dopeMarquee.x2 - dopeMarquee.x1);
+      var mbh = Math.max(0, dopeMarquee.y2 - dopeMarquee.y1);
+      ctx.save();
+      ctx.fillStyle = 'rgba(139, 92, 246, .10)';
+      ctx.fillRect(dopeMarquee.x1, dopeMarquee.y1, mbw, mbh);
+      ctx.strokeStyle = 'rgba(167, 139, 250, .85)';
+      ctx.lineWidth = 1;
+      if (ctx.setLineDash) ctx.setLineDash([4, 3]);
+      ctx.strokeRect(Math.round(dopeMarquee.x1) + .5, Math.round(dopeMarquee.y1) + .5,
+        Math.round(mbw), Math.round(mbh));
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      ctx.restore();
+    }
 
     /* 播放头：先描一道深色，再压一道亮红 —— 底下是彩色色块时，
        单根 1px 红线会被色块吃掉，看着像根本没有播放头（用户第三次
@@ -23679,7 +23960,7 @@ window.addEventListener('unhandledrejection', function (event) {
   function dopeSignature() {
     /* ⚠️ 带上关键帧（2026-12-18）：签名没变 syncDope 就不重画 ——
        打点 / 拖点 / 删点都只动 keys，不写进签名的话菱形不会跟着变。 */
-    return systems.length + '|' + current + '|' + systems.map(function (s) {
+    return systems.length + '|' + current + '|' + (dopeKeyOpen ? '1' : '0') + '|' + systems.map(function (s) {
       return s.name + ':' + dopeFramesOf(s) + ':' + (sysHasKeys(s)
         ? JSON.stringify(s.keys) + (s.keys.interp || '') : '-');
     }).join(',');
@@ -23758,9 +24039,15 @@ window.addEventListener('unhandledrejection', function (event) {
     if (row.kind !== 'key') return out;
     var s = systems[row.sys];
     var arr = sysKeysOf(s, row.ch);
-    var bestD = 8, best = -1;
+    /* ⚠️ 半径 6（2026-12-18 从 8 收窄）：菱形本身只有 5px 半宽，
+       8px 会把「菱形旁边一点」也算成点中它 —— 于是用户想在子行上**框选**
+       （从菱形边上开始拖）时会变成「拖走这一颗」，框选永远起不来。
+       6px 仍够点中（实测点了就中），但留出了框选的着手余地。 */
+    var bestD = 6, best = -1;
     for (var i = 0; i < arr.length; i++) {
-      var kx = 5 + (Number(arr[i][0]) || 0) * SPINE_FPS * ppf;
+      /* 命中用的 x 和绘制**完全同一套**（整数帧 → 整数像素，见 drawDope 的说明），
+         否则「看着点中、实际差一点」—— 用户会觉得菱形抓不住。 */
+      var kx = Math.round(5 + keyFrameOf(arr[i][0]) * ppf);
       var d = Math.abs(x - kx);
       if (d <= bestD) { bestD = d; best = i; }
     }
@@ -23820,11 +24107,53 @@ window.addEventListener('unhandledrejection', function (event) {
        「seek 定位」，菱形永远拖不动。 */
     var kf = dopeRowHit(event.clientX, event.clientY);
     if (kf && kf.row.kind === 'key' && kf.ki >= 0) {
+      /* 点击菱形 = 选中这一颗（2026-12-18：框选之外也支持单颗选中，方便后面调曲线）。
+         ⚠️ **已经在选中集里**的那一颗不要再重置选中集（2026-12-18 修）：
+            否则「框选 5 颗 → 按其中一颗想一起推动」会立刻退化成「只动这一颗」，
+            框选就成了摆设。只有点到**没选中**的菱形时才改成单选。 */
+      var hitSnap = keySnapT(kf.hit);
+      var alreadySel = keySel.some(function (sel) {
+        return sel.sys === kf.row.sys && sel.ch === kf.row.ch &&
+          Math.abs(sel.t - hitSnap) <= 1e-6;
+      });
+      if (!alreadySel) keySel = [{ sys: kf.row.sys, ch: kf.row.ch, t: hitSnap }];
+      dopeSig = '';
+      syncDope();
+      /* 把选中项解析成「数组 + 下标 + 初始时间」的快照（2026-12-18）。
+         ⚠️ 拖动时必须从**初始时间**算新时间，不能累加 —— 用当前 t 反查下标
+            的话，点多之后 t 已经变了，下一帧就找不回它了（点会「丢一次」）。 */
+      var movedKeys = [];
+      keySel.forEach(function (sel) {
+        var karr0 = keyArrOf(systems[sel.sys], sel.ch, false);
+        if (!karr0) return;
+        var kix = -1;
+        for (var qi = 0; qi < karr0.length; qi++) {
+          if (Math.abs((Number(karr0[qi][0]) || 0) - sel.t) <= 1e-6) { kix = qi; break; }
+        }
+        if (kix >= 0) movedKeys.push({ arr: karr0, idx: kix, origT: Number(karr0[kix][0]) || 0 });
+      });
       dopeDrag = {
         cv: cv, mode: 'key', moved: false,
-        startX: event.clientX, startScroll: dom.dopeScroll ? dom.dopeScroll.scrollLeft : 0,
+        startX: event.clientX, startY: event.clientY,
+        startScroll: dom.dopeScroll ? dom.dopeScroll.scrollLeft : 0,
         keySys: kf.row.sys, keyCh: kf.row.ch, keyIdx: kf.ki,
-        startKeyT: kf.hit
+        startKeyT: kf.hit, movedKeys: movedKeys
+      };
+      try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (err) { }
+      return;
+    }
+    /* 左键在**关键帧子行的空白处**按下 = 开始框选（2026-12-18 按用户要求
+       「增加可以左键推动框选关键帧」）。
+       范围取整条子行所在的纵向区域；框选矩形只认这个矩形里的菱形。
+       没命中菱形的那一下不能落到「seek / 拖轨道」上 —— 否则一拖就变成拖播放头。 */
+    if (kf && kf.row.kind === 'key') {
+      keySel = [];
+      dopeDrag = {
+        cv: cv, mode: 'marquee', moved: false,
+        startX: event.clientX, startY: event.clientY,
+        curX: event.clientX, curY: event.clientY,
+        startScroll: dom.dopeScroll ? dom.dopeScroll.scrollLeft : 0,
+        box: null
       };
       try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (err) { }
       return;
@@ -23860,9 +24189,13 @@ window.addEventListener('unhandledrejection', function (event) {
   function onDopePointerMove(event) {
     if (!dopeDrag || dopeDrag.cv !== event.currentTarget) return;
     var dx = event.clientX - dopeDrag.startX;
-    if (!dopeDrag.moved && Math.abs(dx) >= DOPE_PAN_SLOP) {
+    /* ⚠️ 纵向也要算（2026-12-18）：框选是**拉一个矩形**，用户往往往下拖，
+       只按 dx 判定的话纵向拖动永远不置 moved，框选就画不出来。 */
+    var dy0 = event.clientY - (dopeDrag.startY == null ? event.clientY : dopeDrag.startY);
+    if (!dopeDrag.moved && (Math.abs(dx) >= DOPE_PAN_SLOP || Math.abs(dy0) >= DOPE_PAN_SLOP)) {
       dopeDrag.moved = true;
-      dopeDrag.cv.classList.add('is-panning');
+      /* 框选不挂 is-panning 光标（那是「平移中」的样式，框选不是平移） */
+      if (dopeDrag.mode !== 'marquee') dopeDrag.cv.classList.add('is-panning');
     }
     /* 拖播放头：不用等位移阈值，按下就已经在拖了（连续定位，seekCoalesced 自带节流） */
     if (dopeDrag.mode === 'head' || dopeDrag.mode === 'seek') {
@@ -23872,21 +24205,51 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     if (!dopeDrag.moved) return;
     event.preventDefault();
-    /* 拖关键帧菱形：改它的时间（值不变），拖完按时间重排。
-       吸到整帧 —— 和播放头 / 轨道条同一套口径。 */
+    /* 框选（2026-12-18）：只更新矩形，松手时才算命中 —— 拖动过程中反复算
+       「谁在里面」没有意义（用户还在改矩形），而且每帧算一遍纯属浪费。 */
+    if (dopeDrag.mode === 'marquee') {
+      dopeDrag.curX = event.clientX;
+      dopeDrag.curY = event.clientY;
+      var mrect = dopeDrag.cv.getBoundingClientRect();
+      var mx1 = dopeDrag.startX - mrect.left, mx2 = dopeDrag.curX - mrect.left;
+      var my1 = dopeDrag.startY - mrect.top, my2 = dopeDrag.curY - mrect.top;
+      dopeMarquee = {
+        x1: Math.min(mx1, mx2), x2: Math.max(mx1, mx2),
+        y1: Math.min(my1, my2), y2: Math.max(my1, my2)
+      };
+      dopeSig = '';
+      syncDope();
+      return;
+    }
+    /* 拖关键帧：改它的时间（值不变）。
+       2026-12-18 按用户要求「可以左键推动框选关键帧」——**框选中了几颗就一起推**，
+       整体平移同样的帧数（相对位置保持不变，这才是「推动一组关键帧」该有的手感）。
+       吸到**整数帧**（keySnapT）；时间从**初始时间**算，不累加。 */
     if (dopeDrag.mode === 'key') {
-      var ks = systems[dopeDrag.keySys];
-      var karr = keyArrOf(ks, dopeDrag.keyCh, false);
-      if (karr && karr[dopeDrag.keyIdx]) {
-        var ppfK = dopePpf(dopeViewWidth());
-        var dt = dx / ppfK / SPINE_FPS;
-        var nt = Math.max(0, dopeDrag.startKeyT + dt);
-        nt = Math.round(nt * SPINE_FPS) / SPINE_FPS;
-        karr[dopeDrag.keyIdx][0] = nt;
-        var mv = karr[dopeDrag.keyIdx];
-        sysKeysSort(karr);
-        dopeDrag.keyIdx = karr.indexOf(mv);
+      var ppfK = dopePpf(dopeViewWidth());
+      var dFrames = Math.round(dx / ppfK);      /* 整体平移多少**帧**（整数） */
+      var mks = dopeDrag.movedKeys || [];
+      for (var mi = 0; mi < mks.length; mi++) {
+        var mk = mks[mi];
+        if (!mk.arr || !mk.arr[mk.idx]) continue;
+        var want = keySnapT(mk.origT + dFrames / SPINE_FPS);
+        /* 目标帧已经被**别的**关键帧占着 → 这一颗留在原位。
+           （允许重叠会产生两个同帧关键帧，Spine 里取哪个没保证，不能留这种数据） */
+        var clash = false;
+        for (var ci = 0; ci < mk.arr.length; ci++) {
+          if (ci === mk.idx) continue;
+          if (Math.abs((Number(mk.arr[ci][0]) || 0) - want) <= 1e-6) { clash = true; break; }
+        }
+        if (clash) { mk.arr[mk.idx][0] = mk.origT; continue; }
+        mk.arr[mk.idx][0] = want;
+        var elRef = mk.arr[mk.idx];
+        sysKeysSort(mk.arr);
+        mk.idx = mk.arr.indexOf(elRef);
       }
+      /* 选中集的时间跟着更新（后面重画高亮要用新时间） */
+      keySel = keySel.map(function (sel) {
+        return { sys: sel.sys, ch: sel.ch, t: keySnapT(sel.t + dFrames / SPINE_FPS) };
+      });
       dopeSig = '';
       syncDope();
       scheduleResim();
@@ -23922,8 +24285,48 @@ window.addEventListener('unhandledrejection', function (event) {
     var wasHead = (dopeDrag.mode === 'head');
     var keyDropped = dopeDrag.moved && dopeDrag.mode === 'key';
     var keySysIdx = dopeDrag.keySys, keyCh = dopeDrag.keyCh;
+    /* ⚠️ 要 `&& moved`（2026-12-18）：在子行空白处**单击**（没拖动）应该是
+       「定位播放头」，不是「框选了一个空矩形」—— 不判 moved 的话，
+       单击子行会弹出「这一范围里没有关键帧」的提示，手感很怪。 */
+    var marqueeDropped = dopeDrag.mode === 'marquee' && dopeDrag.moved;
     dopeDrag = null;
     cv.classList.remove('is-panning');
+    /* 框选收尾（2026-12-18）：把矩形里的关键帧全部收进 keySel。
+       ⚠️ 命中判定用**画出来的菱形位置**（整数帧 → 像素），和绘制/单点命中同一套，
+          否则「框看着罩住了、却没选中」。判定半径给 7px（菱形本身的视觉大小）。 */
+    if (marqueeDropped) {
+      var rectU = cv.getBoundingClientRect();
+      var mb = dopeMarquee;
+      keySel = [];
+      if (mb && (mb.x2 - mb.x1) >= 2 && (mb.y2 - mb.y1) >= 2) {
+        var ppfU = dopePpf(dopeViewWidth());
+        var planU = dopeRowPlan();
+        planU.rows.forEach(function (r) {
+          if (r.kind !== 'key') return;
+          var sU = systems[r.sys];
+          if (!sU) return;
+          /* 条子行的纵向范围不落在选框里就整行跳过（快） */
+          if (r.y + r.h < mb.y1 || r.y > mb.y2) return;
+          var midYU = r.y + r.h / 2;
+          if (midYU < mb.y1 || midYU > mb.y2) return;
+          sysKeysOf(sU, r.ch).forEach(function (kU) {
+            var kxU = Math.round(5 + keyFrameOf(kU[0]) * ppfU);
+            if (kxU >= mb.x1 - 10 && kxU <= mb.x2 + 10) {
+              keySel.push({ sys: r.sys, ch: r.ch, t: keySnapT(kU[0]) });
+            }
+          });
+        });
+      }
+      dopeMarquee = null;
+      dopeSig = '';
+      syncDope();
+      if (keySel.length) status('已框选 ' + keySel.length + ' 个关键帧（左键拖动可整体推动）', 1800);
+      else status('框选：这一范围里没有关键帧', 1400);
+      try {
+        if (cv.hasPointerCapture && cv.hasPointerCapture(event.pointerId)) cv.releasePointerCapture(event.pointerId);
+      } catch (err) { }
+      return;
+    }
     /* 单击才算定位（拖动过就不改播放头，免得「拖完播放头又跳一下」）。
        抓播放头时按下就已经 seek 过、move 里也一直跟手，这里不用再补。 */
     /* 拖过关键帧菱形：不 seek（用户拖的是点，不是播放头） */
@@ -24018,6 +24421,17 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     if (dom.dopeList) {
       dom.dopeList.addEventListener('click', function (event) {
+        /* 展开 / 收起关键帧子行（2026-12-18 按用户要求：图标在系统行右端）。
+           要**先判**，否则它会被下面的 `[data-dope-sys]` 那支吞掉（按钮就在那一行里）。 */
+        var fold = event.target.closest ? event.target.closest('[data-dope-fold]') : null;
+        if (fold) {
+          event.stopPropagation();
+          dopeKeyOpen = !dopeKeyOpen;
+          dopeSig = '';          /* 行布局变了，必须重画（签名里带了 dopeKeyOpen） */
+          syncDope();
+          status(dopeKeyOpen ? '已展开关键帧子行' : '已收起关键帧子行', 1200);
+          return;
+        }
         /* ◆ 打点按钮（2026-12-18）：在当前播放头给这个通道记一个关键帧。
            值取「当前有效值」（有关键帧时是插值值，否则是静态值），
            所以连点两次不会插出两个同帧的点（keyAddAt 里同帧覆盖）。 */
@@ -27087,6 +27501,79 @@ window.addEventListener('unhandledrejection', function (event) {
       dom.right.addEventListener('pointerup', onTrailCurvePointerUp);
       dom.right.addEventListener('pointercancel', onTrailCurvePointerUp);
       dom.right.addEventListener('dblclick', onTrailCurveDblClick);
+
+    /* ===== 关键帧曲线上的拖动（2026-12-18）=====
+       把曲线上的关键帧点往哪儿拖，它就变成「那个时间 + 那个数值」——
+       用户说的「框选关键帧在这可以更改曲线」就是这个：框选（或点中）的点，
+       在曲线上直接拖，曲线形状随之改变。
+       走**捕获阶段**：这样在别的右栏委托（轨迹曲线那套、click 那堆）之前就拦下来，
+       不会出现「拖曲线的同时把画布也拖了」。 */
+    dom.right.addEventListener('pointerdown', function (event) {
+      var cv = event.target.closest ? event.target.closest('canvas[data-kf-curve]') : null;
+      if (!cv) return;
+      var hit = kfCurveHit(cv, event.clientX, event.clientY);
+      if (!hit) return;
+      event.preventDefault();
+      event.stopPropagation();
+      var g0 = hit.geom;
+      var k0 = g0.arr[hit.idx];
+      /* 拖哪一颗就选中哪一颗 —— 曲线上同时画着两维（X/Y），
+         被拖的那一维才是「当前焦点」，选中集里用通道 + 时间即可表示。 */
+      keySel = [{ sys: current, ch: g0.ch, t: keySnapT(k0[0]) }];
+      kfCurveDrag = {
+        cv: cv, arr: g0.arr, idx: hit.idx, dim: hit.dim, ch: g0.ch,
+        origT: Number(k0[0]) || 0, geom: g0
+      };
+      try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+      drawKfCurve();
+      dopeSig = '';
+      syncDope();
+    }, true);
+
+    dom.right.addEventListener('pointermove', function (event) {
+      if (!kfCurveDrag) return;
+      var d = kfCurveDrag;
+      event.preventDefault();
+      /* 几何按当前画布重新算（画布可能因为在拖而变了尺寸），
+         拿不到就退回按下时那份 —— 不退回的话中途一次拿不到就整段拖不动了。 */
+      var g = kfCurveGeom(d.cv) || d.geom;
+      var rect = d.cv.getBoundingClientRect();
+      var x = event.clientX - rect.left, y = event.clientY - rect.top;
+      var wantT = keySnapT(g.frameAt(x) / SPINE_FPS);   /* 时间：吸整数帧 */
+      var wantV = g.valAt(y);                           /* 数值：跟着鼠标走，不夹 */
+      /* 目标帧已被**别的**关键帧占着 → 时间保持不动，只改数值
+         （两个同帧关键帧在 Spine 里取哪个没保证，不能产出这种数据）。 */
+      var clash = false;
+      for (var ci = 0; ci < d.arr.length; ci++) {
+        if (ci === d.idx) continue;
+        if (Math.abs((Number(d.arr[ci][0]) || 0) - wantT) <= 1e-6) { clash = true; break; }
+      }
+      var applyT = clash ? d.origT : wantT;
+      d.arr[d.idx][0] = applyT;
+      d.arr[d.idx][d.dim] = wantV;
+      var elRef = d.arr[d.idx];
+      sysKeysSort(d.arr);
+      d.idx = d.arr.indexOf(elRef);
+      keySel = [{ sys: current, ch: d.ch, t: keySnapT(applyT) }];
+      drawKfCurve();
+      syncKeyRowInputs();
+      dopeSig = '';
+      syncDope();
+      scheduleResim();
+      draw();
+    }, true);
+
+    dom.right.addEventListener('pointerup', function (event) {
+      if (!kfCurveDrag) return;
+      var cv = kfCurveDrag.cv;
+      kfCurveDrag = null;
+      try {
+        if (cv.hasPointerCapture && cv.hasPointerCapture(event.pointerId)) cv.releasePointerCapture(event.pointerId);
+      } catch (e) { /* ignore */ }
+      syncControls();
+      status('已调整关键帧曲线', 1400);
+      if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    }, true);
     }
     /* 渐变条上的五个监听（拖动 / 点空白加色标 / 双击删除）2026-12-17 按用户要求
        全部删掉 —— 条改成**只读显示**，颜色的增删改都走下面那张色标列表
@@ -27283,22 +27770,35 @@ window.addEventListener('unhandledrejection', function (event) {
          开 = 粒子位置和自身大小都跟着缩放；关 = 只缩放位置（分布范围变），
          粒子个头不变。 */
       fCheck('大小跟随缩放', 'scaleSizeFollow', null, null, {}) +
-      /* 关键帧插值方式（2026-12-18 按用户要求「线性 / 贝塞尔两者都要」）。
-         只在**已经有关键帧**时出现 —— 没有关键帧时这个选项没有任何作用，
-         多一行反而让人以为「这里也能设点什么」。
-         用分段按钮（和「生命周期内」曲线那套的插值切换同款），用户一眼认得。 */
+      /* 关键帧**曲线**（2026-12-18 按用户要求「把图 2 位置改成一跳曲线，
+         框选关键帧在这可以更改曲线」）——
+         原来这一行是「线性 / 贝塞尔」两颗按钮，现在改成一条真的曲线：
+           · 横轴 = 时间（0 → 该通道最后一个关键帧），纵轴 = 数值（自适应范围）
+           · 关键帧画成点；**框选中 / 选中的点拖得动**（拖 = 同时改时间和数值）
+           · 位置 / 缩放画两条线（X / Y），旋转一条
+           · 插值方式那两颗按钮挪到画布右上角（还在，只是不占一整行）
+         只在**已经有关键帧**时出现 —— 没有关键帧时画一条空曲线没有意义。 */
       (sysHasKeys(sys())
-        ? '<div class="pt-field pt-val-field pt-half-field">' +
+        ? '<div class="pt-field full pt-kf-curve-row">' +
             '<span class="pt-label">关键帧</span>' +
-            '<span class="pt-inline"><div class="pt-seg pt-kf-interp" role="group" aria-label="关键帧插值方式">' +
-              '<button type="button" data-kf-interp="linear"' +
-                (String(sys().keys && sys().keys.interp) === 'bezier' ? '' : ' class="active"') + '>线性</button>' +
-              '<button type="button" data-kf-interp="bezier"' +
-                (String(sys().keys && sys().keys.interp) === 'bezier' ? ' class="active"' : '') + '>贝塞尔</button>' +
-            '</div></span>' +
+            '<div class="pt-kf-curve-wrap">' +
+              '<canvas class="pt-kf-curve" data-kf-curve="1" ' +
+                'aria-label="关键帧曲线：拖动圆点可改关键帧的时间与数值"></canvas>' +
+              '<div class="pt-seg pt-kf-interp" role="group" aria-label="关键帧插值方式">' +
+                '<button type="button" data-kf-interp="linear"' +
+                  (String(sys().keys && sys().keys.interp) === 'bezier' ? '' : ' class="active"') + '>线性</button>' +
+                '<button type="button" data-kf-interp="bezier"' +
+                  (String(sys().keys && sys().keys.interp) === 'bezier' ? ' class="active"' : '') + '>贝塞尔</button>' +
+              '</div>' +
+            '</div>' +
           '</div>'
         : '') +
       '';
+    /* 曲线画布刚生成，必须**马上**画一次（2026-12-18）：
+       syncControls 里虽然也画，但 buildProps 单独被调用的那几个场合
+       （切系统 / 打完点让它出现 / 切插值）不会走 syncControls，
+       不画的话那块就是一片空白 —— 用户会以为曲线坏了。 */
+    drawKfCurve();
     /* 「位置复位」2026-11-03 第二十五轮按用户要求搬到标题栏、放在「载入背景」
        左边；第三十轮又按用户要求搬回这里（图1 红框），文字删掉只留 ↺。
        它改的是系统 X / Y，紧挨着 XY 两个输入框最顺手。
@@ -28308,6 +28808,14 @@ window.addEventListener('unhandledrejection', function (event) {
        隐藏粒子那几组；粒子系统反过来。放在最前面 —— 面板显隐先定下来，
        下面刷 #particle-view [data-path] 时才会把正确那一套的框填上值。 */
     syncSysKindUI();
+    /* ⚠️ 「关键帧曲线」那一行是**按「有没有关键帧」决定生不生成**的，
+       而参数区（buildProps）只在切系统 / 打点那几处重建 —— 于是
+       「导入一个带关键帧的工程」时面板里没有曲线行（用户看不到曲线）。
+       这里做一次一致性检查：DOM 里有没有曲线画布 与 模型里有没有关键帧
+       不一致就重建参数区。只在**状态翻转**时重建，所以不会每帧都跑重活。 */
+    var kfHasModel = sysHasKeys(s);
+    var kfHasDom = !!document.querySelector('#particle-view [data-kf-curve]');
+    if (!bgSelected && kfHasModel !== kfHasDom) buildProps();
     /* 时长是算出来的，刷新界面之前先把它跟当前参数对齐，免得输入框里
        显示的是上一套参数算出来的旧值。 */
     syncTimelineDuration();
@@ -28415,6 +28923,8 @@ window.addEventListener('unhandledrejection', function (event) {
     syncColorSwatch();
 
     drawLifeCanvases();
+    /* 关键帧曲线（2026-12-18）：打点 / 删点 / 切插值 / 换系统之后都要重画 */
+    drawKfCurve();
     /* 拖尾「长度」的临界值提示（2026-12-09）：改速度 / 寿命 / 长度都要重算，
        所以放在 syncControls 里（参数一动的统一刷新点）。 */
     refreshTrailLenHint();
@@ -28990,44 +29500,39 @@ window.addEventListener('unhandledrejection', function (event) {
       path === 'rotation' || path === 'scaleX' || path === 'scaleY');
     if (kfWrite) {
       var kCh = (path === 'rotation') ? 'rotation' : (path.indexOf('position') === 0 ? 'position' : 'scale');
-      if (kCh !== 'rotation') {
+      /* ⚠️ 时间**只算一次**（2026-12-18）：播放中 `time` 每帧都在变，多次调
+         keyNowTime() 可能落在不同帧上，于是「刚写的点」和「去找那个点」错位，
+         值根本写不进去（用户看到的就是「改了数字关键帧不变」）。
+         另外一律走 keySnapT —— 关键帧必须落在整数帧上。 */
+      var kfT = keySnapT(keyNowTime());
+      /* 写 / 更新某通道在 kfT 处的关键帧：三处（位置 / 旋转 / 缩放）同一套逻辑，
+         抽成一个内部函数，免得三份重复代码以后改一处忘两处。 */
+      var keyPut = function (ch, vals) {
+        keyAddAt(sys(), ch, kfT);          /* 没有就新建（值取当前有效值） */
+        var arr = keyArrOf(sys(), ch, true);
+        for (var ii = 0; ii < arr.length; ii++) {
+          if (Math.abs((Number(arr[ii][0]) || 0) - kfT) <= 1e-6) {
+            arr[ii] = [kfT].concat(vals);
+            break;
+          }
+        }
+        sysKeysSort(arr);
+      };
+      if (kCh === 'rotation') {
+        keyPut('rotation', [val]);
+      } else {
         /* XY 是两个框：先把另一个轴**当前时刻**的值读出来，合成一对再写 ——
            不然写一个点会把另一个轴归零。 */
-        var pair = keyValueNow(sys(), kCh);
-        if (path === 'position.x') pair[0] = val; else if (path === 'position.y') pair[1] = val;
-        else if (path === 'scaleX') pair[0] = val; else if (path === 'scaleY') pair[1] = val;
-        keyAddAt(sys(), kCh, keyNowTime());
-        var arrW = keyArrOf(sys(), kCh, true);
-        for (var wi = 0; wi < arrW.length; wi++) {
-          if (Math.abs((Number(arrW[wi][0]) || 0) - Math.round(keyNowTime() * SPINE_FPS) / SPINE_FPS) <= 1e-6) {
-            arrW[wi] = [arrW[wi][0]].concat(pair);
-            break;
-          }
+        var pair = keyValueNow(sys(), kCh, kfT);
+        if (path === 'position.x' || path === 'scaleX') pair[0] = val;
+        else pair[1] = val;
+        keyPut(kCh, pair);
+        /* 等比锁：锁着时另一个轴跟着走（和静态那条一样的语义） */
+        if (kCh === 'scale' && sys().scaleLocked) {
+          var pairL = keyValueNow(sys(), 'scale', kfT);
+          pairL[path === 'scaleX' ? 1 : 0] = val;
+          keyPut('scale', pairL);
         }
-        sysKeysSort(arrW);
-      } else {
-        keyAddAt(sys(), 'rotation', keyNowTime());
-        var arrR = keyArrOf(sys(), 'rotation', true);
-        for (var ri = 0; ri < arrR.length; ri++) {
-          if (Math.abs((Number(arrR[ri][0]) || 0) - Math.round(keyNowTime() * SPINE_FPS) / SPINE_FPS) <= 1e-6) {
-            arrR[ri] = [arrR[ri][0], val];
-            break;
-          }
-        }
-        sysKeysSort(arrR);
-      }
-      /* 等比锁：锁着时另一个轴跟着走（和静态那条一样的语义） */
-      if ((path === 'scaleX' || path === 'scaleY') && sys().scaleLocked) {
-        var pairL = keyValueNow(sys(), 'scale');
-        pairL[path === 'scaleX' ? 1 : 0] = val;
-        var arrL = keyArrOf(sys(), 'scale', true);
-        for (var li = 0; li < arrL.length; li++) {
-          if (Math.abs((Number(arrL[li][0]) || 0) - Math.round(keyNowTime() * SPINE_FPS) / SPINE_FPS) <= 1e-6) {
-            arrL[li] = [arrL[li][0]].concat(pairL);
-            break;
-          }
-        }
-        sysKeysSort(arrL);
       }
       dopeSig = '';
       syncDope();
