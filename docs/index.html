@@ -4832,8 +4832,11 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   /* 重画 + 把值写回目标 input。
      ⚠️ 不管是从面板里的输入框（HEX / H / S / V / A）改的，还是直接拖色相环 / SV /
         滑条改的，**都要写回目标 input** —— 早先这里用 `silent` 把输入框那一路的写回
-        也一起跳过了，结果「在 HEX 框里打颜色」不会同步到外面（实测踩到）。 */
-  function paint() {
+        也一起跳过了，结果「在 HEX 框里打颜色」不会同步到外面（实测踩到）。
+     `skipCommit = true` 时只重画面板、**不写回**目标 input ——
+     用于「外面（曲线点）变了，把面板刷成最新值」这条**反向**同步，
+     否则会形成 input ↔ 面板的循环写回。 */
+  function paint(skipCommit) {
     var rgb = hsvToRgb(st.h, st.s, st.v);
     var hex = toHex(rgb);
     if (preview) preview.style.background = 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + st.a + ')';
@@ -4843,7 +4846,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
     if (numV && numV !== document.activeElement) numV.value = Math.round(st.v * 100);
     if (numA && numA !== document.activeElement) numA.value = Math.round(st.a * 100);
     drawWheel(); drawSV(); drawHue(); if (alphaWrap && alphaWrap.classList.contains('show')) drawAlpha();
-    commit(hex);
+    if (!skipCommit) commit(hex);
   }
 
   function commit(hex) {
@@ -5010,11 +5013,17 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
     openFor(el);
   }, true);
 
-  /* 点面板外面就关（面板内部已经 stopPropagation 了） */
+  /* 点面板外面就关（面板内部已经 stopPropagation 了）。
+     ⚠️ 例外：点在**生命曲线画布**上时不关（2026-12-18 按用户要求「Alpha 与曲线要实时联动」）——
+     否则用户一拖曲线点，面板就被关掉，根本看不到两边的联动。 */
+  function isCurveCanvas(el) {
+    return !!(el && el.tagName === 'CANVAS' && el.hasAttribute && el.hasAttribute('data-curve'));
+  }
   document.addEventListener('pointerdown', function (e) {
     if (!open) return;
     if (root && root.contains(e.target)) return;
     if (isColorInput(e.target)) return;    /* 换一个颜色框时由上面那支接管 */
+    if (isCurveCanvas(e.target)) return;   /* 拖曲线：面板留着，看联动 */
     close();
   }, true);
 
@@ -5034,10 +5043,19 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   window.addEventListener('scroll', reposition, true);
 
   /* 对外接口（其它地方想主动打开某个颜色框时用得上） */
+  /* `syncFrom(input)`：外部改了那个 input 的值（比如拖动了曲线点），
+     把面板刷成最新 —— 只重画、不写回（见 paint 的 skipCommit）。 */
+  function syncFrom(input) {
+    if (!open || !input || target !== input) return;
+    readFrom(input);
+    paint(true);
+  }
+
   window.VFXColorPicker = {
     open: openFor,
     close: close,
-    isOpen: function () { return open; }
+    isOpen: function () { return open; },
+    syncFrom: syncFrom
   };
 })();
 </script>
@@ -26018,16 +26036,25 @@ window.addEventListener('unhandledrejection', function (event) {
     var sel = selectedCurveU();
     if (!sel) { el.disabled = true; return; }
     el.disabled = false;
-    if (el === document.activeElement) return;
     var cfg = sys().life && sys().life.color;
     var i = colorStopNear(cfg, sel.u);
-    if (i >= 0) el.value = String(colorStops(cfg)[i][1]).toLowerCase();
-    else el.value = colorSample(cfg || {}, sel.u).c;
+    var col = i >= 0 ? String(colorStops(cfg)[i][1]).toLowerCase() : colorSample(cfg || {}, sel.u).c;
+    /* ⚠️ 「正在输入的那个框不回写」这条**只能**管 `el.value` 这一句
+       （2026-12-18 修「拖曲线点，取色器的 Alpha 不实时更新」）：
+       取色器一打开，焦点常常就落在这个颜色块上 —— 原来这里图省事整段 `return`，
+       于是连下面的 `dataset.cpAlphaVal` 和反向同步都一起跳过了，
+       拖动曲线点时面板里的 Alpha 条自然一动不动。 */
+    if (el !== document.activeElement) el.value = col;
     /* ⚠️ 带给取色器的 Alpha = **选中那个曲线点的值**（`sel.v`），不是色标的 alpha。
        2026-12-18 按用户要求「修改颜色中的 Alpha，曲线要对应变化」——
        于是两者**合一**：颜色块的 Alpha 就是该点的生命周期内透明度，
        色标自己的 alpha 固定为 1（否则绘制时 v × a 会算两遍，见 onColorSwatchEdit）。 */
     el.dataset.cpAlphaVal = String(+sel.v.toFixed(3));
+    /* 反方向同步：如果取色器正开着、而且编辑的就是这个颜色块
+       （比如用户刚拖动了曲线上的点），把面板里的颜色 / Alpha 也刷成最新。 */
+    if (window.VFXColorPicker && window.VFXColorPicker.syncFrom) {
+      window.VFXColorPicker.syncFrom(el);
+    }
   }
 
   function onColorSwatchEdit(event) {
@@ -26060,6 +26087,10 @@ window.addEventListener('unhandledrejection', function (event) {
     var pt = pts && pts[lifeSel.index];
     if (pt && aVal != null) pt[1] = +aVal.toFixed(4);
     drawGradCanvas();
+    /* ⚠️ 曲线画布必须**自己重画一次**（2026-12-18 修「改了 Alpha 曲线不实时更新」）：
+       `syncAllLifePoints()` 只刷「选点那一行」的输入框，**不画曲线画布**；
+       少了这句，绿色曲线要等下一次别的原因重画才变（看着就像没联动）。 */
+    drawLifeCanvases();
     syncAllLifePoints();
     scheduleResim();
     draw();
