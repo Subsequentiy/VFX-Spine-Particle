@@ -2692,8 +2692,14 @@ body.particle-active .sidebar { display: none !important; }
    · 「范围 Y」那一行只是多出来的一行，样式沿用 .pt-life-range
    · 上面那条「编辑 X | 编辑 Y」的切换 + 曲线头部的锁 */
 .pt-life-range-y { margin-top: -1px; }
-.pt-life-axis { display: flex; align-items: center; gap: 4px; }
-.pt-life-axis .pt-seg { flex: 1 1 auto; }
+/* 「编辑 X / Y」那一行（2026-12-18 按用户要求收窄）：
+   原来它是 `flex`，分段条 `flex:1 1 auto` 会**吃满整行**（比上面「范围 Y」那行的
+   框宽一截，看着凸出来）。现在改成和 `.pt-life-preset-row` **同一套网格**
+   （`34px + minmax(0,1fr)`），标签列同宽、控件列同宽 —— 于是它和上面那行、
+   下面「预设」那行的左边缘 / 右边缘都对齐。 */
+.pt-life-axis { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 6px; }
+.pt-life-axis .pt-life-range-label { font-size: 10px; }
+.pt-life-axis .pt-seg { width: 100%; }
 .pt-life-axis .pt-seg button { height: 20px; font-size: 10.5px; }
 /* 曲线头部的锁（和基础属性「大小」那颗同款，但头部是 space-between 布局，
    所以给名字和锁包一小组，锁紧跟在名字后面 —— 见 fLifeCurve 的 head） */
@@ -4167,9 +4173,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
             <input class="pt-scrub" id="pt-scrub" type="range" min="0" max="2000" step="1" value="0" aria-label="粒子时间轴">
             <span class="pt-time" id="pt-time">0.00 / 2.00s</span>
             <span class="pt-dope-frame" id="pt-dope-frame">0 / 0</span>
-            <button class="pt-dope-btn" id="pt-dope-out" type="button" aria-label="横向缩小">&#8722;</button>
-            <button class="pt-dope-btn" id="pt-dope-fit" type="button" aria-label="铺满宽度">&#9974;</button>
-            <button class="pt-dope-btn" id="pt-dope-in" type="button" aria-label="横向放大">&#65291;</button>
+            <!-- 时间轴横向缩放那三颗（− / ⤢ / ＋）2026-12-18 按用户要求**删掉**：\n                 缩放仍然可用 —— 用滚轮（见 onDopeWheel）。 -->\n
           </div>
         </div>
       </div>
@@ -23590,11 +23594,12 @@ window.addEventListener('unhandledrejection', function (event) {
     syncDope();
     var ppfAfter = dopePpf(dopeViewWidth());
     sc.scrollLeft = Math.max(0, Math.round((5 + frameAtMouse * ppfAfter) - mxInView));
-    if (dom.dopeIn && dom.dopeOut) {
-      var pct = Math.round((dopeAuto ? 1 : dopeZoom) * 100);
-      if (dom.dopeFit) dom.dopeFit.classList[dopeAuto ? 'add' : 'remove']('active');
-      status('时间轴缩放 ' + pct + '%' + (dopeAuto ? '（铺满）' : ''), 1000);
-    }
+    /* ⚠️ 这里原来用 `if (dom.dopeIn && dom.dopeOut)` 把提示包着（那是给加减按钮用的判断）
+       —— 2026-12-18 三颗按钮删掉后 dopeIn/dopeOut 恒为 null，提示就再也不显示了。
+       现在直接给提示（缩放好不好用和按钮在不在无关）。 */
+    var pct = Math.round((dopeAuto ? 1 : dopeZoom) * 100);
+    if (dom.dopeFit) dom.dopeFit.classList[dopeAuto ? 'add' : 'remove']('active');
+    status('时间轴缩放 ' + pct + '%' + (dopeAuto ? '（铺满）' : ''), 1000);
   }
 
   function dopeSetZoom(z) {
@@ -23636,13 +23641,8 @@ window.addEventListener('unhandledrejection', function (event) {
       refreshTransport();
       status(dopeLoop ? '循环播放：开' : '循环播放：关', 1400);
     });
-    if (dom.dopeIn) dom.dopeIn.addEventListener('click', function () { dopeSetZoom((dopeAuto ? 1 : dopeZoom) * 2); });
-    if (dom.dopeOut) dom.dopeOut.addEventListener('click', function () { dopeSetZoom((dopeAuto ? 1 : dopeZoom) / 2); });
-    if (dom.dopeFit) dom.dopeFit.addEventListener('click', function () {
-      dopeAuto = true;
-      dopeZoom = 1;
-      syncDope();
-    });
+    /* 时间轴缩放三颗按钮（− / ⤢ / ＋）2026-12-18 按用户要求删掉，
+       它们的 click 绑定也一起删 —— 缩放现在只有滚轮一条路（见 onDopeWheel）。 */
   }
 
   function resize() {
@@ -26747,6 +26747,9 @@ window.addEventListener('unhandledrejection', function (event) {
         '<button class="pt-pos-reset" type="button" data-bg-reset="offset" aria-label="背景位置复位（X / Y 都回到 0）">' +
           '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>' +
+      /* ⚠️ 顺序（2026-12-18 按用户要求「把背景层的旋转放位置下面」）：
+         位置 → 旋转 → 缩放 → 透明度。旋转属于「摆放」、紧跟位置；缩放和透明度排后面。 */
+      row('旋转', 'rotation', '背景旋转（度）', 'step="1"') +
       /* 缩放：和粒子的「缩放」同一结构 —— 标签后面紧跟一把等比锁，
          再是两个框 + 一颗 ↺（X / Y 一起归 1）。 */
       '<div class="pt-field pt-xy-field">' +
@@ -26765,13 +26768,13 @@ window.addEventListener('unhandledrejection', function (event) {
         '<button class="pt-pos-reset" type="button" data-bg-reset="scale" aria-label="背景缩放复位（X / Y 都回到 1）">' +
           '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>' +
-      row('旋转', 'rotation', '背景旋转（度）', 'step="1"') +
       row('透明度', 'alpha', '背景透明度（%）', 'step="1" min="0" max="100"') +
       /* 导入 / 清除背景图（2026-12-18 按用户要求：工具栏那三颗删掉之后，
-         这两件事挪到这里）。并排一行，各占一半。 */
+         这两件事挪到这里）。并排一行，各占一半。
+         文字按用户要求缩短成「导入」「清除」（原来是「导入背景图」「清除背景图」）。 */
       '<div class="pt-project-row">' +
-        '<button class="pt-btn" id="pt-bg-pick2" type="button">导入背景图</button>' +
-        '<button class="pt-btn" id="pt-bg-clear2" type="button">清除背景图</button>' +
+        '<button class="pt-btn" id="pt-bg-pick2" type="button">导入</button>' +
+        '<button class="pt-btn" id="pt-bg-clear2" type="button">清除</button>' +
       '</div>';
   }
 
@@ -36361,13 +36364,17 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 点「背景」那一行（2026-12-18）：把它选中，下面参数区切成背景的参数。
          和系统行互斥 —— 选中背景时系统那行的高亮要退掉（renderList 会按
          bgSelected 重画）。 */
-      if (event.target.closest('[data-bg-row]')) {
-        event.preventDefault();
-        setBgSelected(true);
-        return;
-      }
+      /* ⚠️ 顺序**必须**先判开关（2026-12-18 修用户报的「背景层的开关无法打开」）：
+         开关就在背景行**内部**，原来先命中 `[data-bg-row]` 那支并 preventDefault，
+         而 preventDefault 会把 checkbox 的**默认切换行为**一起干掉 ——
+         于是点开关时 checked 不变、change 也不触发，看起来就是「开关点不动」。
+         系统行一直是先判 `.pt-switch` 再判 `[data-index]`，所以系统开关一直正常。 */
       if (event.target.closest('.pt-switch')) {
         event.stopPropagation();
+        return;
+      }
+      if (event.target.closest('[data-bg-row]')) {
+        setBgSelected(true);
         return;
       }
       /* 拖动换层级之后浏览器还会补一个 click，别让它把刚挪好的系统又选中一遍 */
@@ -37278,9 +37285,7 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.dopeFrame = $('pt-dope-frame');
     dom.dopeReplay = $('pt-dope-replay');
     dom.dopeLoop = $('pt-dope-loop');
-    dom.dopeIn = $('pt-dope-in');
-    dom.dopeOut = $('pt-dope-out');
-    dom.dopeFit = $('pt-dope-fit');
+    /* 时间轴缩放三颗按钮 2026-12-18 已删（改用滚轮），元素引用一并去掉 */
     dom.add = $('pt-add');
     dom.addFrames = $('pt-add-frames');
     dom.dup = $('pt-dup');
