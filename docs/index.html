@@ -27026,10 +27026,18 @@ window.addEventListener('unhandledrejection', function (event) {
   function syncSysKindUI() {
     var framesCard = document.getElementById('pt-frames-card');
     var panels = document.getElementById('pt-panels');
-    var isFr = isFrames(sys());
+    /* ⚠️ 选中「背景」时两块**都得藏**（2026-12-18 修用户报的
+       「先点序列帧层再点背景层，序列帧的控制 UI 会出现在背景层」）。
+       原因：选中背景并不会改 `current`，`sys()` 还停在刚才那个序列帧系统上 ——
+       原来这里只看 `isFrames(sys())`，于是 `framesCard.hidden = false`，
+       序列帧那整块就留在背景的参数下面了。
+       背景不属于任何系统 → 两块系统参数面板一律不显示。 */
+    var isFr = !bgSelected && isFrames(sys());
     if (framesCard) framesCard.hidden = !isFr;
-    /* 粒子那几组（发射模式 / 基础属性 / 影响器）在序列帧系统上整块隐藏 */
-    if (panels) panels.hidden = isFr;
+    /* 粒子那几组（发射模式 / 基础属性 / 影响器）在序列帧系统上整块隐藏；
+       选中背景时也一样（buildPanels 里那条 `bgSelected ? '' : …` 管内容，
+       这里管容器本身） */
+    if (panels) panels.hidden = bgSelected || isFr;
     if (isFr) buildFramesPanel();
     /* 缩放 XY 联动锁的图标状态（2026-12-16）：`is-locked` 只影响外观
        （锁梁是否合上、颜色变金），实际联动逻辑在 onFieldInput 里。
@@ -29214,6 +29222,12 @@ window.addEventListener('unhandledrejection', function (event) {
        buildPanels 写进 #pt-panels 的，选中背景时要让它们**整块消失**
        （见 buildPanels 里 `bgSelected ? '' : (...)`）。 */
     buildPanels();
+    /* ⚠️ 还要 syncSysKindUI（2026-12-18 第二次改：只 buildPanels 不够）：
+       序列帧那张卡片（#pt-frames-card）的显隐**不在** buildPanels 里，
+       而是 syncSysKindUI 按「当前系统类型」设 hidden —— 它在 syncControls 开头调。
+       少了这一句，先点序列帧层再点背景层时，序列帧卡片会一直留在背景参数下面
+       （用户报的就是这个）。 */
+    if (typeof syncSysKindUI === 'function') syncSysKindUI();
     renderList();
     buildProps();
     syncBgControls();
