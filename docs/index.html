@@ -28361,6 +28361,22 @@ window.addEventListener('unhandledrejection', function (event) {
     }
 
     pathSet(sys(), path, val);
+    /* 贴图颜色框带 `data-cp-alpha="1"` 时，取色器里的 Alpha 也要落到 `im.colorAlpha`
+       （2026-12-18 按用户要求）。和颜色一起写、一起刷新 —— 界面下面那个
+       「透明度」框和取色器的 Alpha 现在是同一个值。 */
+    if (el.getAttribute('data-cp-alpha') === '1') {
+      var iaM = /^appearance\.images\.(\d+)\.color$/.exec(path);
+      if (iaM) {
+        var iaIdx = Number(iaM[1]);
+        var iaA = parseFloat(el.dataset.cpAlphaVal);
+        if (isFinite(iaA)) {
+          var iaIm = sys().appearance && sys().appearance.images && sys().appearance.images[iaIdx];
+          if (iaIm) iaIm.colorAlpha = Math.max(0, Math.min(1, iaA));
+          syncImageAlphaInputs();
+          spriteCacheReset();
+        }
+      }
+    }
     /* 「缩放 XY 联动锁」（2026-12-16 按用户要求）：锁上时改一个轴，另一个跟着变。
        ⚠️ 直接在**模型**上写、不派发事件 —— 否则会再走一遍 onFieldInput，
           两条路互相触发就死循环了。写完显式刷一次另一个轴的框即可。 */
@@ -30227,7 +30243,11 @@ window.addEventListener('unhandledrejection', function (event) {
           /* 颜色一行：取色器 + ↺（重置为纯白） */
           '<span class="pt-img-row pt-field">' +
             '<span class="pt-img-cap">颜色</span>' +
+            /* `data-cp-alpha="1"`（2026-12-18 按用户要求「粒子贴图的 Alpha 为啥没办法改」）：
+               贴图的透明度本来就有（模型字段 `im.colorAlpha`，界面是下面那个「透明度」框），
+               只是取色器里没有 Alpha 条 —— 打上这个标记，两边就通到同一个字段。 */
             '<input class="pt-color" type="color" data-path="appearance.images.' + i + '.color"' +
+              ' data-cp-alpha="1" data-cp-alpha-val="' + (alphaPct / 100).toFixed(3) + '"' +
               ' value="' + escapeHtml(/^#[0-9a-fA-F]{6}$/.test(String(im.color || '')) ? im.color : '#ffffff') + '"' +
               ' aria-label="贴图颜色">' +
             '<button class="pt-img-reset" type="button" data-img-color-reset="' + i + '"' +
@@ -30845,6 +30865,16 @@ window.addEventListener('unhandledrejection', function (event) {
         ? Math.round(Math.max(0, Math.min(1, Number(m.colorAlpha))) * 100) : 100;
       if (rm && rm !== document.activeElement) { rm.value = String(pct); fillRange(rm); }
       if (nm && nm !== document.activeElement) nm.value = String(pct);
+      /* 反方向：颜色框上的 `data-cp-alpha-val` 也跟着刷 ——
+         用户在下面「透明度」框里改完，取色器里的 Alpha 条才是同一个值
+         （2026-12-18，贴图颜色框加了 `data-cp-alpha` 之后两边必须一致）。 */
+      var sw = card.querySelector('[data-path$=".color"][data-cp-alpha="1"]');
+      if (sw) {
+        sw.dataset.cpAlphaVal = String(+(pct / 100).toFixed(3));
+        if (window.VFXColorPicker && window.VFXColorPicker.syncFrom) {
+          window.VFXColorPicker.syncFrom(sw);
+        }
+      }
     });
   }
 
