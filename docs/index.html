@@ -23398,7 +23398,13 @@ window.addEventListener('unhandledrejection', function (event) {
   function kfCurveVisible() {
     var s = sys();
     if (!s || !sysHasKeys(s)) return false;
-    return keySel.length > 0;
+    /* ⚠️ 必须是**当前系统**的关键帧被选中（2026-12-18 修）：
+       切换系统后 keySel 里还留着上一个系统的选中项 —— 只判 length 的话
+       新系统上也会冒出这块曲线（用户会以为「没框选也显示」）。 */
+    for (var i = 0; i < keySel.length; i++) {
+      if (keySel[i].sys === current && sysKeysOf(s, keySel[i].ch).length) return true;
+    }
+    return false;
   }
 
   /* 选择集一变就要刷新「关键帧曲线」这一块（2026-12-18）：
@@ -23473,8 +23479,9 @@ window.addEventListener('unhandledrejection', function (event) {
       return '<option value="' + id + '"' + (preset === id ? ' selected' : '') + '>' + label + '</option>';
     }
     return '<div class="pt-kf-life" data-kf-life="1">' +
-      '<div class="pt-kf-head"><span class="pt-kf-title">关键帧曲线</span>' +
-        '<span class="pt-kf-sub">' + keyChLabel(ch) + '</span></div>' +
+      /* 标题后面**不再显示通道名**（2026-12-18 按用户要求「如图 1 后面不再显示位置」）——
+         曲线画的是哪个通道由「选中哪个通道的关键帧」决定，标题后面再挂一个灰字只是噪音。 */
+      '<div class="pt-kf-head"><span class="pt-kf-title">关键帧曲线</span></div>' +
       /* 范围行（纵轴刻度，只影响显示）—— 和「生命周期内」的范围行同款 */
       '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
         '<input class="pt-num" type="number" step="1" data-kf-range="min" value="' + rng[0] + '" aria-label="曲线纵轴下限">' +
@@ -23524,7 +23531,10 @@ window.addEventListener('unhandledrejection', function (event) {
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     var bw = Math.round(W * dpr), bh = Math.round(H * dpr);
     if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
-    var PADX = 6, PADY = 8;
+    /* ⚠️ 内边距从 (6, 8) 加大到 (14, 14)（2026-12-18 按用户要求「曲线我现在没办法
+       控制点击」）：**首尾两个关键帧以前紧贴画布边缘**（帧 0 画在 x=6，方块半宽 4 →
+       一半在画布外），那一点几乎点不中。留出 14px 之后方块完整落在画布内。 */
+    var PADX = 14, PADY = 14;
     var f0 = keyFrameOf(arr[0][0]);
     var f1 = keyFrameOf(arr[arr.length - 1][0]);
     var spanF = Math.max(1, f1 - f0);
@@ -23543,22 +23553,23 @@ window.addEventListener('unhandledrejection', function (event) {
     };
   }
 
-  /* 命中曲线上的关键帧点：返回 { idx, dim, geom }，没命中给 null。
-     半径 11px —— 点只有 3~4px，给够容差才抓得住（和菱形那边一个道理）。 */
+  /* 命中曲线上的关键帧方块：返回 { idx, dim, geom }，没命中给 null。
+     ⚠️ 判定从「欧氏距离 ≤ 11」改成「**横向** ≤ 12 且**纵向** ≤ 22」」（2026-12-18 修
+        「曲线没办法控制点击」）：手柄是竖排在时间轴上的小方块，用户点的时候纵向常偏
+        几个像素 —— 按欧氏距离会「明明看着点到了却没反应」。横向严格（避免点错帧），
+        纵向放宽（容得下手抖）。 */
   function kfCurveHit(cv, clientX, clientY) {
     var g = kfCurveGeom(cv);
     if (!g) return null;
     var rect = cv.getBoundingClientRect();
     var x = clientX - rect.left, y = clientY - rect.top;
-    var best = null, bestD = 11;
+    var best = null, bestX = 12;
     for (var i = 0; i < g.arr.length; i++) {
       var k = g.arr[i];
       var kx = g.cx(keyFrameOf(k[0]));
-      for (var d = 1; d <= g.chInfo.dims; d++) {
-        var ky = g.cy(Number(k[d]) || 0);
-        var dd = Math.sqrt((x - kx) * (x - kx) + (y - ky) * (y - ky));
-        if (dd < bestD) { bestD = dd; best = { idx: i, dim: d, geom: g }; }
-      }
+      var ky = g.cy(Number(k[1]) || 0);
+      var dx = Math.abs(x - kx), dy = Math.abs(y - ky);
+      if (dx <= bestX && dy <= 22) { bestX = dx; best = { idx: i, dim: 1, geom: g }; }
     }
     return best;
   }
@@ -23598,22 +23609,46 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.moveTo(PADX, gy); ctx.lineTo(W - PADX, gy);
     }
     ctx.stroke();
-    /* 只有**一条**曲线（用户要求）：用主维度的值逐像素采样。
-       颜色用和「生命周期内」曲线同一个绿 —— 整套工具的曲线都长一样。 */
-    var COLC = '#4ade80';
-    ctx.beginPath();
-    for (var sx = 0; sx <= W; sx++) {
-      var ff = f0 + (sx - PADX) / Math.max(1, W - PADX * 2) * spanF;
-      var kv = sysKeyValueAt(s, ch, ff / SPINE_FPS);
-      var vv = kv ? (Number(kv[0]) || 0) : 0;
-      var py = cy(vv);
-      if (sx === 0) ctx.moveTo(sx, py); else ctx.lineTo(sx, py);
+    /* ===== 相邻关键帧之间的连线（2026-12-18 按用户要求「帧之间增加连线」）=====
+       只画**两个手柄之间**那一段（原来是从画布最左采样到最右，两端外推的部分
+       也画了线，看着像是「曲线延伸到了帧范围之外」）：
+         · 线性 → 两点之间**直线**（用户图 2）
+         · 贝塞尔 → 这一段的缓动曲线（用户图 3，缓入缓出的形状）
+       连线颜色用**灰白**（图 2 / 图 3 里 Spine 的连线就是灰的），
+       手柄才是醒目的那一层。 */
+    var COLINE = 'rgba(214, 220, 232, .8)';
+    for (var li = 0; li < arr.length - 1; li++) {
+      var aK = arr[li], bK = arr[li + 1];
+      var ax = cx(keyFrameOf(aK[0])), ay = cy(Number(aK[1]) || 0);
+      var bx = cx(keyFrameOf(bK[0])), by = cy(Number(bK[1]) || 0);
+      var tA = Number(aK[0]) || 0, tB = Number(bK[0]) || 0;
+      if ((tB - tA) > 1e-9) {
+        /* 逐像素采样这一段（sysKeyValueAt 已经把缓动算进去）：
+           线性时采出来的就是直线，所以两种插值用同一套采样都正确。 */
+        ctx.beginPath();
+        var xFrom = Math.min(ax, bx), xTo = Math.max(ax, bx);
+        for (var sx2 = Math.floor(xFrom); sx2 <= Math.ceil(xTo); sx2++) {
+          var fq = f0 + (sx2 - PADX) / Math.max(1, W - PADX * 2) * spanF;
+          var tq = clamp(fq / SPINE_FPS, tA, tB);
+          var kvq = sysKeyValueAt(s, ch, tq);
+          var pyq = cy(kvq ? (Number(kvq[0]) || 0) : 0);
+          if (sx2 === Math.floor(xFrom)) ctx.moveTo(sx2, pyq); else ctx.lineTo(sx2, pyq);
+        }
+        ctx.strokeStyle = COLINE;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else {
+        /* 两帧重合（同帧不允许出现，这里只是兜底）：直接两点连线 */
+        ctx.beginPath();
+        ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+        ctx.strokeStyle = COLINE;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
     }
-    ctx.strokeStyle = COLC;
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    /* 关键帧手柄：**方块**（照 Spine 的关键帧曲线，图 1）；
-       选中的那一颗加白描边并放大一点。 */
+    /* 关键帧手柄：**方块**（照 Spine 的关键帧曲线，图 2 / 图 3）；
+       粉色填充 + 深色描边，选中的那一颗加白边并放大一点。 */
+    var COLK = '#f472b6';
     for (var ki = 0; ki < arr.length; ki++) {
       var kf = arr[ki];
       var kF = keyFrameOf(kf[0]);
@@ -23622,13 +23657,13 @@ window.addEventListener('unhandledrejection', function (event) {
         return sel.sys === current && sel.ch === ch && Math.abs(sel.t - keySnapT(kf[0])) <= 1e-6;
       });
       var kky = cy(Number(kf[1]) || 0);
-      var hs = picked ? 4.5 : 3.5;      /* 半宽 */
+      var hs = picked ? 5 : 4;          /* 半宽 */
       ctx.beginPath();
       ctx.rect(Math.round(kx - hs), Math.round(kky - hs), Math.round(hs * 2), Math.round(hs * 2));
-      ctx.fillStyle = picked ? '#ffffff' : COLC;
+      ctx.fillStyle = COLK;
       ctx.fill();
       ctx.strokeStyle = picked ? '#ffffff' : 'rgba(0,0,0,.65)';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = picked ? 1.6 : 1;
       ctx.stroke();
     }
   }
