@@ -2682,7 +2682,7 @@ body.particle-active .sidebar { display: none !important; }
 .pt-life-body { display: grid; gap: 5px; padding: 0; }
 .pt-life-range { display: flex; align-items: center; gap: 4px; }
 .pt-life-range-label { font-size: 10px; color: var(--muted); flex: none; }
-.pt-life-range .pt-num { width: 44px; flex: 1 1 0; height: 22px; font-size: 10.5px; }
+.pt-life-range .pt-num { width: 44px; flex: 1 1 0; height: 25px; font-size: 10.5px; }
 .pt-life-range .pt-color { flex: 1 1 0; width: auto; min-width: 0; }
 .pt-life-dash { font-size: 10px; color: var(--dim); }
 /* 「生命周期内缩放」分离 XY 之后的两行（2026-12-17 方案 A）：
@@ -2696,7 +2696,7 @@ body.particle-active .sidebar { display: none !important; }
    所以给名字和锁包一小组，锁紧跟在名字后面 —— 见 fLifeCurve 的 head） */
 .pt-life-head .pt-lock { margin-left: 0; }
 .pt-life-reset {
-  width: 22px; height: 22px; flex: none; padding: 0;
+  width: 25px; height: 25px; flex: none; padding: 0;
   border: 1px solid var(--line); border-radius: 5px;
   background: #0c0e13; color: var(--muted);
   font-size: 12px; line-height: 1; cursor: pointer;
@@ -2705,7 +2705,7 @@ body.particle-active .sidebar { display: none !important; }
 /* 曲线：复制 / 粘贴 */
 .pt-life-tools { display: flex; gap: 3px; flex: none; }
 .pt-life-tool {
-  height: 22px; padding: 0 5px; flex: none;
+  height: 25px; padding: 0 5px; flex: none;
   border: 1px solid var(--line); border-radius: 5px;
   background: #0c0e13; color: var(--muted);
   font-size: 9.5px; line-height: 1; cursor: pointer; white-space: nowrap;
@@ -2717,7 +2717,7 @@ body.particle-active .sidebar { display: none !important; }
   display: flex; align-items: center; gap: 4px;
   padding: 3px 0 0;
 }
-.pt-life-pt .pt-num { width: 56px; flex: 1 1 0; height: 22px; font-size: 10.5px; }
+.pt-life-pt .pt-num { width: 56px; flex: 1 1 0; height: 25px; font-size: 10.5px; }
 .pt-life-pt-tag { font-size: 9.5px; color: var(--muted); flex: none; white-space: nowrap; }
 /* 没选中点：整行降到半透明，两个输入框和 ✕ 都点不动，
    标签写「未选点」。宽度不变，所以曲线上下的高度不会跳。 */
@@ -23875,6 +23875,11 @@ window.addEventListener('unhandledrejection', function (event) {
         '<input class="pt-color" type="color" id="pt-color-swatch" ' +
           'aria-label="选中曲线点的颜色">' +
       '</div>' +
+      /* 行尾的 ↺（2026-12-18 按用户要求「框后增加重置按钮」）：把这个点的颜色恢复成白色。
+         位置和别的行尾按钮一样落在 18px 那一列（`.pt-pos-reset`）。 */
+      '<button class="pt-pos-reset" type="button" id="pt-color-swatch-reset" ' +
+        'aria-label="把这个点的颜色重置为白色">' +
+        '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>';
   }
 
@@ -25450,6 +25455,29 @@ window.addEventListener('unhandledrejection', function (event) {
     drawGradCanvas();
     scheduleResim();
     draw();
+  }
+
+  /* 颜色框后面的 ↺（2026-12-18 按用户要求）：把这个点对应的颜色恢复成**白色**
+     （白色 = 不染色，等于「这里没有颜色变化」）。没有对应色标时就建一个白色的。 */
+  function onColorSwatchReset() {
+    var sel = selectedCurveU();
+    if (!sel) { status('先在曲线上选一个点', 2200, true); return; }
+    var cfg = sys().life && sys().life.color;
+    if (!cfg) return;
+    var stops = colorStops(cfg);
+    var i = colorStopNear(cfg, sel.u);
+    if (i >= 0) {
+      stops[i][1] = '#ffffff';
+    } else {
+      var np = [+sel.u.toFixed(3), '#ffffff', +sel.v.toFixed(2)];
+      stops.push(np);
+      stops.sort(function (a, b) { return a[0] - b[0]; });
+    }
+    drawGradCanvas();
+    scheduleResim();
+    draw();
+    syncColorSwatch();
+    status('已把这个点的颜色重置为白色', 1600);
   }
 
   /* 渐变的复制 / 粘贴（onColorCopy / onColorPaste）第二十九轮整段删了：
@@ -36071,6 +36099,12 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       if (event.target.closest('[data-pt-del]')) {
         onLifePointDelete(event);
+        return;
+      }
+      /* 颜色块后面那颗 ↺（2026-12-18）：把该点的颜色重置为白色。
+         按钮走 click 委托（按钮不触发 input 事件）。 */
+      if (event.target.closest('#pt-color-swatch-reset')) {
+        onColorSwatchReset();
         return;
       }
 
