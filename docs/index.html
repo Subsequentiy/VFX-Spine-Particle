@@ -27831,11 +27831,16 @@ window.addEventListener('unhandledrejection', function (event) {
     })();
     var influenceHtml = influence.replace(/<SEL>/g, String(selIdx));
 
-    dom.panels.innerHTML =
+    /* ⚠️ 选中「背景」那一行时，这三块**整块不显示**（2026-12-18 按用户要求：
+       「当我选择背景层时，下面不会显示（发射器模式）（基础属性）（影响器）」）。
+       它们讲的都是**粒子系统**的东西，而背景不属于任何系统、这些参数对它毫无意义，
+       摆在那里只会让人以为背景也有发射器 / 影响器。 */
+    dom.panels.innerHTML = bgSelected ? '' : (
       group('发射模式', emission) +
       group('基础属性', base) +
       /* 影响器默认收起：见上面 group() 的注释。 */
-      group('影响器', influenceHtml, { collapsed: true });
+      group('影响器', influenceHtml, { collapsed: true })
+    );
 
     dom.images = $('pt-images');
     /* 上面把 dom.panels.innerHTML 整块换掉了，#pt-images 是个新节点（内容为空）。
@@ -29205,6 +29210,10 @@ window.addEventListener('unhandledrejection', function (event) {
     on = !!on;
     if (bgSelected === on) { renderList(); return; }
     bgSelected = on;
+    /* ⚠️ 必须 buildPanels（2026-12-18）：`发射模式 / 基础属性 / 影响器` 三块是
+       buildPanels 写进 #pt-panels 的，选中背景时要让它们**整块消失**
+       （见 buildPanels 里 `bgSelected ? '' : (...)`）。 */
+    buildPanels();
     renderList();
     buildProps();
     syncBgControls();
