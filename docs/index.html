@@ -3218,6 +3218,21 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 .pt-dope-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px rgba(0, 0, 0, .6);
   background: color-mix(in srgb, var(--dope-c) calc(var(--ui-accent-inv) * 100%), #000); }
 .pt-dope-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 关键帧子行（2026-12-18）：缩进 + 小字号，和系统行一眼分得开。
+   高度必须和画布上的 DOPE_SUB_ROW 一致，否则左列和右侧菱形会错行。 */
+.pt-dope-sub {
+  display: flex; align-items: center; gap: 4px;
+  height: 18px; padding-left: 22px; box-sizing: border-box;
+  color: var(--muted); font-size: 10px;
+}
+.pt-dope-sub-name { flex: 1 1 auto; min-width: 0; }
+.pt-dope-kbtn {
+  flex: none; width: 16px; height: 14px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; border-radius: 3px;
+  color: #c9a227; font-size: 9px; line-height: 1; cursor: pointer;
+}
+.pt-dope-kbtn:hover { background: color-mix(in srgb, rgba(201, 162, 39, .22) calc(var(--ui-accent-inv) * 100%), rgba(0,0,0,.1)); }
 .pt-dope-len { font: 9px var(--mono); color: var(--dim); flex: none; }
 .pt-dope-main { min-width: 0; display: flex; flex-direction: column; }
 .pt-dope-scroll { overflow-x: auto; overflow-y: hidden; }
@@ -18749,6 +18764,10 @@ window.addEventListener('unhandledrejection', function (event) {
     s = s || sys();
     var px = Number(s.position && s.position.x) || 0;
     var py = Number(s.position && s.position.y) || 0;
+    /* 位置关键帧（2026-12-18）：有就按 t 插值 —— 这是位置的**唯一出口**，
+       所以世界→局部换算、发射点、粒子轨迹、导出一律自动跟上。 */
+    var kvp = sysKeyValueAt(s, 'position', t);
+    if (kvp) return { x: Number(kvp[0]) || 0, y: Number(kvp[1]) || 0 };
     var f = s.modifiers && s.modifiers.follow;
     if (!f || !f.enabled) return { x: px, y: py };
     /* 只有「局部空间」才是「整块系统沿轨道移动」；世界空间仍然是轨道固定、
@@ -18776,8 +18795,8 @@ window.addEventListener('unhandledrejection', function (event) {
        这个顺序和 Spine 里父骨骼的变换一致（scale 作用在子骨骼的局部坐标上，
        然后才是父骨骼的旋转和平移），所以预览和导出对得上。
        两个轴都是 1 时走原来的老路径，结果逐位相同（不影响既有注册表 / 回归）。 */
-    var sx = systemScaleX(s), sy = systemScaleY(s);
-    var a = rad(Number(s.rotation) || 0);
+    var sx = systemScaleX(s, t), sy = systemScaleY(s, t);
+    var a = rad(systemRotation(s, t));
     if (sx !== 1 || sy !== 1) { x = x * sx; y = y * sy; }
     if (!a) return [x + px, y + py];
     var c = Math.cos(a);
@@ -18788,11 +18807,16 @@ window.addEventListener('unhandledrejection', function (event) {
   /* 系统缩放的 X / Y 倍数（缺省 1）。和 systemRotation 一样统一兜底：
      老工程没有这两个字段、或者被 API 塞进非法值，都按「不变」处理。
      ⚠️ 0 是合法值（把那个轴压扁成一条线），所以只判 isFinite、不判真假。 */
-  function systemScaleX(s) {
+  /* `t` 可选（2026-12-18）：有关键帧时按 t 插值。 */
+  function systemScaleX(s, t) {
+    var kv = sysKeyValueAt(s, 'scale', t);
+    if (kv) { var v0 = Number(kv[0]); return isFinite(v0) ? v0 : 1; }
     var v = Number(s && s.scaleX);
     return isFinite(v) ? v : 1;
   }
-  function systemScaleY(s) {
+  function systemScaleY(s, t) {
+    var kv = sysKeyValueAt(s, 'scale', t);
+    if (kv) { var v0 = Number(kv[1]); return isFinite(v0) ? v0 : 1; }
     var v = Number(s && s.scaleY);
     return isFinite(v) ? v : 1;
   }
@@ -18807,9 +18831,89 @@ window.addEventListener('unhandledrejection', function (event) {
     return [Math.abs(systemScaleX(s)), Math.abs(systemScaleY(s))];
   }
 
+  /* ===== 系统变换关键帧（2026-12-18 按用户要求新增）=====
+     位置 / 旋转 / 缩放各一组关键帧，挂在**一条全局时间轴**上（用户选的方案甲），
+     导出时写进 Spine 里 `_GEN` 父骨骼的 translate / rotate / scale 时间轴。
+
+     模型（全部可选，缺省 = 没关键帧 = 走老的静态路径）：
+       s.keys = {
+         interp: 'linear' | 'bezier',     // 全局插值方式（这组关键帧共用）
+         position: [[t, x, y], ...],      // 世界单位
+         rotation: [[t, deg], ...],       // 度
+         scale:    [[t, sx, sy], ...]     // 倍数
+       }
+     ⚠️ 空数组 / 少于 1 个点都当「没有关键帧」处理 ——
+        这样老工程、以及没打过点的系统，**导出 json 逐字节不变**。
+
+     通道名 → 表（顺序就是界面上的顺序） */
+  var SYS_KEY_CH = ['position', 'rotation', 'scale'];
+
+  /* 取某个通道的关键帧数组（没有就返回空数组，绝不返回 null） */
+  function sysKeysOf(s, ch) {
+    var k = s && s.keys;
+    var arr = k && k[ch];
+    return Array.isArray(arr) ? arr : [];
+  }
+  function sysHasKeys(s) {
+    if (!s || !s.keys) return false;
+    for (var i = 0; i < SYS_KEY_CH.length; i++) {
+      if (sysKeysOf(s, SYS_KEY_CH[i]).length) return true;
+    }
+    return false;
+  }
+  /* 按时间排序（原地），保证后续插值 / 绘制都按 t 递增 */
+  function sysKeysSort(arr) {
+    arr.sort(function (a, b) { return (Number(a[0]) || 0) - (Number(b[0]) || 0); });
+    return arr;
+  }
+  /* 关键帧求值：给定通道、时间 t，返回该处的值数组（不含 t），没有关键帧时返回 null。
+     - 0 个点 → null（调用方回落到静态值）
+     - 1 个点 → 恒等于那个点（不做插值，避免「只有一个点却随时间变」）
+     - 线性 → 两点之间线性插值
+     - 贝塞尔 → 复用生命曲线那套 bezierAt（把每一维拆成独立的 [[t,v]] 再求） */
+  function sysKeyValueAt(s, ch, t) {
+    var arr = sysKeysOf(s, ch);
+    if (!arr.length) return null;
+    var n = arr.length;
+    if (n === 1) return arr[0].slice(1);
+    var tt = clamp(Number(t == null ? time : t) || 0, 0, 1e9);
+    /* 两端外推：直接用最近的那一端（关键帧不做外插，和 Spine 的 hold 行为一致） */
+    if (tt <= Number(arr[0][0])) return arr[0].slice(1);
+    if (tt >= Number(arr[n - 1][0])) return arr[n - 1].slice(1);
+    var bez = (s.keys && s.keys.interp === 'bezier');
+    if (bez) {
+      var dims = arr[0].length - 1;
+      var outp = [];
+      for (var d = 0; d < dims; d++) {
+        /* 把这一维抽成 [[t, v]] 交给 bezierAt —— 它按整条曲线算切线，
+           于是「位置 / 旋转 / 缩放」三个通道得到的是同一种平滑手感。 */
+        var pts = arr.map(function (k) { return [Number(k[0]) || 0, Number(k[d + 1]) || 0]; });
+        outp.push(bezierAt(pts, tt));
+      }
+      return outp;
+    }
+    for (var i = 1; i < n; i++) {
+      if (tt <= Number(arr[i][0])) {
+        var a = arr[i - 1], b = arr[i];
+        var span = (Number(b[0]) || 0) - (Number(a[0]) || 0);
+        if (span <= 1e-9) return b.slice(1);
+        var f = (tt - Number(a[0])) / span;
+        var outv = [];
+        for (var dd = 1; dd < a.length; dd++) {
+          outv.push((Number(a[dd]) || 0) + ((Number(b[dd]) || 0) - (Number(a[dd]) || 0)) * f);
+        }
+        return outv;
+      }
+    }
+    return arr[n - 1].slice(1);
+  }
+
   /* 系统旋转的度数（画布渲染要用它把粒子朝向和发射器图标一起转）。
-     系统对象可能来自老工程文件、没有这个字段，统一在这里兜成 0。 */
-  function systemRotation(s) {
+     系统对象可能来自老工程文件、没有这个字段，统一在这里兜成 0。
+     t 可选（2026-12-18）：有关键帧时按 t 取插值值，缺省用当前播放头。 */
+  function systemRotation(s, t) {
+    var kv = sysKeyValueAt(s, 'rotation', t);
+    if (kv) return Number(kv[0]) || 0;
     return Number(s && s.rotation) || 0;
   }
 
@@ -23109,6 +23213,132 @@ window.addEventListener('unhandledrejection', function (event) {
 
   var DOPE_RULER = 20;   /* 标尺高 */
   var DOPE_ROW = 22;     /* 每行高 —— 左列的行和画布的行必须一样高 */
+  /* 关键帧子行高（2026-12-18 按用户要求「系统轨道下加 3 条子行」）：
+     比系统行矮一点，一眼能看出是从属关系（配合左列缩进）。 */
+  var DOPE_SUB_ROW = 18;
+
+  /* 时间轴的行布局**唯一**出处（2026-12-18）。
+     以前行号 = 系统下标（`dopeRowSystem` 直接拿 y 除 DOPE_ROW），
+     现在选中那个系统下面会插入 3 条关键帧子行，行和系统的对应关系不再是 1:1 ——
+     于是把「第几行是谁」集中到这里算一次，绘制 / 左列 / 命中全用它，
+     三处永远一致（各算一份迟早会错位）。
+     返回 rows（自上而下）与整块高度：
+       { kind: 'sys', sys: i, ch: null }        系统行（轨道条）
+       { kind: 'key', sys: i, ch: 'position' }  关键帧子行（位置 / 旋转 / 缩放） */
+  function dopeRowPlan() {
+    var rows = [];
+    var y = DOPE_RULER;
+    for (var i = 0; i < systems.length; i++) {
+      rows.push({ y: y, h: DOPE_ROW, kind: 'sys', sys: i, ch: null });
+      y += DOPE_ROW;
+      /* 子行只跟着**当前选中**的那个系统展开 —— 每个系统都展开的话，
+         系统一多时间轴就会长到没法看。 */
+      if (i === current) {
+        for (var c = 0; c < SYS_KEY_CH.length; c++) {
+          rows.push({ y: y, h: DOPE_SUB_ROW, kind: 'key', sys: i, ch: SYS_KEY_CH[c] });
+          y += DOPE_SUB_ROW;
+        }
+      }
+    }
+    return { rows: rows, height: y };
+  }
+
+  /* 画布 y 坐标 → 落在哪一行（返回 plan 里的那一项，没命中给 null）。
+     标尺区（y < DOPE_RULER）返回 null。 */
+  function dopeRowAtY(y) {
+    var plan = dopeRowPlan();
+    for (var i = 0; i < plan.rows.length; i++) {
+      var r = plan.rows[i];
+      if (y >= r.y && y < r.y + r.h) return r;
+    }
+    return null;
+  }
+
+  /* 通道名 → 界面上那两个字 */
+  function keyChLabel(ch) {
+    return ch === 'position' ? '位置' : ch === 'rotation' ? '旋转' : ch === 'scale' ? '缩放' : ch;
+  }
+
+  /* 当前播放头（秒）。打点 / 找点一律用它。 */
+  function keyNowTime() { return clamp(Number(time) || 0, 0, 1e9); }
+
+  /* 取某个系统某通道的关键帧数组（顺带保证它存在、已排序） */
+  function keyArrOf(s, ch, create) {
+    if (!s) return null;
+    if (!s.keys) {
+      if (!create) return null;
+      s.keys = { interp: 'linear' };
+    }
+    var arr = s.keys[ch];
+    if (!Array.isArray(arr)) {
+      if (!create) return null;
+      arr = s.keys[ch] = [];
+    }
+    return arr;
+  }
+
+  /* 在当前时间打一个关键帧：值取自「当前有效值」（关键帧插值 / 静态值）。
+     返回 { ch, t, created } 供状态提示用。 */
+  function keyAddAt(s, ch, tNow) {
+    if (!s) return null;
+    var arr = keyArrOf(s, ch, true);
+    var t = clamp(Number(tNow == null ? keyNowTime() : tNow), 0, 1e9);
+    /* 先把 t 吸到整帧（和轨道条 / 时间轴一致） */
+    t = Math.round(t * SPINE_FPS) / SPINE_FPS;
+    var cur = keyValueNow(s, ch, t);
+    var item = [t].concat(cur);
+    /* 同一帧已有 → 覆盖（不叠加两个同帧的点，Spine 里同帧关键帧取哪个没保证） */
+    var hit = -1;
+    for (var i = 0; i < arr.length; i++) {
+      if (Math.abs((Number(arr[i][0]) || 0) - t) <= 1e-6) { hit = i; break; }
+    }
+    if (hit >= 0) arr[hit] = item; else arr.push(item);
+    sysKeysSort(arr);
+    return { ch: ch, t: t, created: hit < 0 };
+  }
+
+  /* 当前有效值（关键帧插值优先，否则静态值）—— 「打点时取的值」和
+     「参数行显示的值」都用它，两处口径必须一致。 */
+  function keyValueNow(s, ch, tNow) {
+    s = s || sys();
+    var t = (tNow == null) ? keyNowTime() : tNow;
+    if (ch === 'position') {
+      var kp = sysKeyValueAt(s, 'position', t);
+      if (kp) return [Number(kp[0]) || 0, Number(kp[1]) || 0];
+      return [Number(s.position && s.position.x) || 0, Number(s.position && s.position.y) || 0];
+    }
+    if (ch === 'rotation') {
+      var kr = sysKeyValueAt(s, 'rotation', t);
+      if (kr) return [Number(kr[0]) || 0];
+      return [Number(s.rotation) || 0];
+    }
+    if (ch === 'scale') {
+      var ks = sysKeyValueAt(s, 'scale', t);
+      if (ks) return [Number(ks[0]) || 0, Number(ks[1]) || 0];
+      return [Number(s.scaleX) || 0, Number(s.scaleY) || 0];
+    }
+    return [];
+  }
+
+  /* 删掉某通道上「离给定时间最近」的关键帧（双击菱形用）。
+     返回删掉的那个 t，没得删给 null。 */
+  function keyRemoveNear(s, ch, t) {
+    var arr = keyArrOf(s, ch, false);
+    if (!arr || !arr.length) return null;
+    var best = -1, bestD = 1e9;
+    for (var i = 0; i < arr.length; i++) {
+      var d = Math.abs((Number(arr[i][0]) || 0) - t);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best < 0) return null;
+    var removed = Number(arr[best][0]) || 0;
+    arr.splice(best, 1);
+    /* 删空了就把 keys 里这一通道一起抹掉 —— 让「没有关键帧」= 字段不存在，
+       导出 / 工程文件回到和从没打过点一样的状态 */
+    if (!arr.length) delete s.keys[ch];
+    if (!sysHasKeys(s)) delete s.keys;
+    return removed;
+  }
   var DOPE_COLORS = ['#4f7cf0', '#e8b13c', '#4fd08a', '#d05fb0', '#59c7d8', '#d8704f'];
   var dopeAuto = true;   /* true = 铺满宽度（默认）；false = 按 dopeZoom 放大 */
   var dopeZoom = 1;
@@ -23201,6 +23431,17 @@ window.addEventListener('unhandledrejection', function (event) {
         '<i class="pt-dope-dot" style="--dope-c:' + dopeColor(i) + '"></i>' +
         '<span class="pt-dope-name">' + escapeHtml(s.name) + '</span>' +
         '<span class="pt-dope-len">' + dopeFramesOf(s) + '</span></div>';
+      /* 选中系统的 3 条关键帧子行（2026-12-18）：缩进 + 一颗 ◆ 打点按钮。
+         和画布上的子行一一对应（同一份 dopeRowPlan 的顺序）。 */
+      if (i === current) {
+        for (var kc = 0; kc < SYS_KEY_CH.length; kc++) {
+          var kch = SYS_KEY_CH[kc];
+          html += '<div class="pt-dope-sub" data-dope-key="' + kch + '">' +
+            '<span class="pt-dope-sub-name">' + keyChLabel(kch) + '</span>' +
+            '<button class="pt-dope-kbtn" type="button" data-dope-key-add="' + kch +
+              '" aria-label="在当前时间为' + keyChLabel(kch) + '打关键帧">&#9670;</button></div>';
+        }
+      }
     });
     dom.dopeList.innerHTML = html;
   }
@@ -23218,7 +23459,7 @@ window.addEventListener('unhandledrejection', function (event) {
        现在平移已按用户要求改成滚轮缩放，那段富余没用了 —— 去掉，
        否则铺满时也会冒出一条横向滚动条、右边还多一块空白。 */
     var w = Math.max(vw, Math.round(ppf * n + 10));
-    var h = DOPE_RULER + Math.max(1, systems.length) * DOPE_ROW;
+    var h = Math.max(1, dopeRowPlan().height);   /* 2026-12-18：跟着行布局（含关键帧子行）走 */
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     var bw = Math.round(w * dpr), bh = Math.round(h * dpr);
     if (cv.width !== bw || cv.height !== bh) {
@@ -23283,7 +23524,10 @@ window.addEventListener('unhandledrejection', function (event) {
          · 发射结束位置（f1）留一根 1px 短刻度，把「什么时候停止发射」仍标出来。
        这样「动的时候会动」和「信息不丢」两头都占住。 */
     systems.forEach(function (s, i) {
-      var y = DOPE_RULER + i * DOPE_ROW;
+      /* ⚠️ 行 y 走 dopeRowPlan（2026-12-18：选中系统的子行会占掉高度，
+         死算 `DOPE_RULER + i*DOPE_ROW` 会让下面的系统画错位） */
+      var planR = dopeRowPlan().rows.filter(function (r) { return r.kind === 'sys' && r.sys === i; })[0];
+      var y = planR ? planR.y : (DOPE_RULER + i * DOPE_ROW);
       if (i === current) { ctx.fillStyle = '#161b25'; ctx.fillRect(0, y, w, DOPE_ROW); }
       ctx.strokeStyle = 'rgba(255,255,255,.05)';
       ctx.beginPath();
@@ -23362,6 +23606,50 @@ window.addEventListener('unhandledrejection', function (event) {
       }
     });
 
+    /* ===== 关键帧子行（2026-12-18）=====
+       画在**所有系统行之后**（子行占据的空间已经算进 dopeRowPlan 的高度里，
+       所以这里只是把内容补上）。每条子行：
+         · 一行淡底 + 左侧竖条（表示从属于上面那个系统）
+         · 该通道的关键帧：菱形 ◆ 画在对应时间上
+       菱形位置 = fx(t * SPINE_FPS)，和播放头同一套映射，所以「菱形对着播放头」= 那一帧。 */
+    var kPlan = dopeRowPlan();
+    kPlan.rows.forEach(function (r) {
+      if (r.kind !== 'key') return;
+      var s = systems[r.sys];
+      if (!s) return;
+      var ky = r.y;
+      /* 子行底色（比系统行深一点，视觉上退到后面） */
+      ctx.fillStyle = '#0d1017';
+      ctx.fillRect(0, ky, w, r.h);
+      ctx.strokeStyle = 'rgba(255,255,255,.045)';
+      ctx.beginPath();
+      ctx.moveTo(0, ky + r.h - .5);
+      ctx.lineTo(w, ky + r.h - .5);
+      ctx.stroke();
+      /* 左侧从属竖条 */
+      ctx.fillStyle = dopeColor(r.sys);
+      ctx.globalAlpha = .4;
+      ctx.fillRect(3, ky + 3, 2, r.h - 6);
+      ctx.globalAlpha = 1;
+      /* 菱形：实心 = 有关键帧；空心圈 = 无（提示「这里可以打点」） */
+      var arr = sysKeysOf(s, r.ch);
+      var midY = ky + r.h / 2;
+      arr.forEach(function (k) {
+        var kx = fx((Number(k[0]) || 0) * SPINE_FPS);
+        ctx.beginPath();
+        ctx.moveTo(kx, midY - 5);
+        ctx.lineTo(kx + 5, midY);
+        ctx.lineTo(kx, midY + 5);
+        ctx.lineTo(kx - 5, midY);
+        ctx.closePath();
+        ctx.fillStyle = '#c9a227';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,.55)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      });
+    });
+
     /* 播放头：先描一道深色，再压一道亮红 —— 底下是彩色色块时，
        单根 1px 红线会被色块吃掉，看着像根本没有播放头（用户第三次
        报「进度条卡住」时，图上就是找不到它）。5px 三角也比 8px 更显眼。 */
@@ -23389,8 +23677,11 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function dopeSignature() {
+    /* ⚠️ 带上关键帧（2026-12-18）：签名没变 syncDope 就不重画 ——
+       打点 / 拖点 / 删点都只动 keys，不写进签名的话菱形不会跟着变。 */
     return systems.length + '|' + current + '|' + systems.map(function (s) {
-      return s.name + ':' + dopeFramesOf(s);
+      return s.name + ':' + dopeFramesOf(s) + ':' + (sysHasKeys(s)
+        ? JSON.stringify(s.keys) + (s.keys.interp || '') : '-');
     }).join(',');
   }
 
@@ -23438,6 +23729,8 @@ window.addEventListener('unhandledrejection', function (event) {
   var DOPE_PAN_SLOP = 3;
 
   /* 某一行（0 基）对应的系统下标；标尺行 / 越界返回 -1。 */
+  /* 旧接口：问「这一点在**哪个系统行**上」（子行不算）——
+     拖轨道条那套逻辑还在用它，行为保持原样。 */
   function dopeRowSystem(clientY) {
     var cv = dom.dopeCanvas;
     if (!cv) return -1;
@@ -23446,6 +23739,33 @@ window.addEventListener('unhandledrejection', function (event) {
     if (y < DOPE_RULER) return -1;
     var row = Math.floor((y - DOPE_RULER) / DOPE_ROW);
     return (row >= 0 && row < systems.length) ? row : -1;
+  }
+
+  /* 新接口（2026-12-18）：这一点落在哪一行 —— 系统行或关键帧子行都认。
+     返回 { row, hit, kt, ki }：
+       row  行布局项（{kind,sys,ch,...}）
+       hit  子行上离按下点最近的关键帧**时间**（<=8px 才算命中），没命中给 null
+       ki   命中关键帧在该通道数组里的下标（-1 = 没命中） */
+  function dopeRowHit(clientX, clientY) {
+    var cv = dom.dopeCanvas;
+    if (!cv) return null;
+    var rect = cv.getBoundingClientRect();
+    var row = dopeRowAtY(clientY - rect.top);
+    if (!row) return null;
+    var ppf = dopePpf(dopeViewWidth());
+    var x = clientX - rect.left;
+    var out = { row: row, hit: null, ki: -1 };
+    if (row.kind !== 'key') return out;
+    var s = systems[row.sys];
+    var arr = sysKeysOf(s, row.ch);
+    var bestD = 8, best = -1;
+    for (var i = 0; i < arr.length; i++) {
+      var kx = 5 + (Number(arr[i][0]) || 0) * SPINE_FPS * ppf;
+      var d = Math.abs(x - kx);
+      if (d <= bestD) { bestD = d; best = i; }
+    }
+    if (best >= 0) { out.ki = best; out.hit = Number(arr[best][0]) || 0; }
+    return out;
   }
 
   /* 这个系统当前「从第几秒开始」（秒）。爆发 = 延迟发射 emission.time，
@@ -23495,6 +23815,20 @@ window.addEventListener('unhandledrejection', function (event) {
     var cv = event.currentTarget;
     event.preventDefault();
     if (playing) setPlaying(false);
+    /* ⚠️ 关键帧菱形**最先判**（2026-12-18）：它画在子行上，
+       而子行 y 落在「系统行的行号算式」之外 —— 不先判的话按下去会被当成
+       「seek 定位」，菱形永远拖不动。 */
+    var kf = dopeRowHit(event.clientX, event.clientY);
+    if (kf && kf.row.kind === 'key' && kf.ki >= 0) {
+      dopeDrag = {
+        cv: cv, mode: 'key', moved: false,
+        startX: event.clientX, startScroll: dom.dopeScroll ? dom.dopeScroll.scrollLeft : 0,
+        keySys: kf.row.sys, keyCh: kf.row.ch, keyIdx: kf.ki,
+        startKeyT: kf.hit
+      };
+      try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (err) { }
+      return;
+    }
     var rowSys = dopeRowSystem(event.clientY);
     var s = (rowSys >= 0) ? systems[rowSys] : null;
     /* ⚠️ 播放头**优先**（2026-12-18 按用户要求：用户图 2 红框里那根播放头拖不动）：
@@ -23538,6 +23872,27 @@ window.addEventListener('unhandledrejection', function (event) {
     }
     if (!dopeDrag.moved) return;
     event.preventDefault();
+    /* 拖关键帧菱形：改它的时间（值不变），拖完按时间重排。
+       吸到整帧 —— 和播放头 / 轨道条同一套口径。 */
+    if (dopeDrag.mode === 'key') {
+      var ks = systems[dopeDrag.keySys];
+      var karr = keyArrOf(ks, dopeDrag.keyCh, false);
+      if (karr && karr[dopeDrag.keyIdx]) {
+        var ppfK = dopePpf(dopeViewWidth());
+        var dt = dx / ppfK / SPINE_FPS;
+        var nt = Math.max(0, dopeDrag.startKeyT + dt);
+        nt = Math.round(nt * SPINE_FPS) / SPINE_FPS;
+        karr[dopeDrag.keyIdx][0] = nt;
+        var mv = karr[dopeDrag.keyIdx];
+        sysKeysSort(karr);
+        dopeDrag.keyIdx = karr.indexOf(mv);
+      }
+      dopeSig = '';
+      syncDope();
+      scheduleResim();
+      draw();
+      return;
+    }
     if (dopeDrag.clipSys != null) {
       /* 拖轨道条：把这个系统的时间整体左右挪。1px = 1/ppf 帧。 */
       var s = systems[dopeDrag.clipSys];
@@ -23565,11 +23920,14 @@ window.addEventListener('unhandledrejection', function (event) {
     var clipDropped = dopeDrag.moved && dopeDrag.clipSys != null;   /* 拖过轨道条 */
     var clipIdx = dopeDrag.clipSys;      /* 收尾提示语要用它的名字（置 null 之前先存） */
     var wasHead = (dopeDrag.mode === 'head');
+    var keyDropped = dopeDrag.moved && dopeDrag.mode === 'key';
+    var keySysIdx = dopeDrag.keySys, keyCh = dopeDrag.keyCh;
     dopeDrag = null;
     cv.classList.remove('is-panning');
     /* 单击才算定位（拖动过就不改播放头，免得「拖完播放头又跳一下」）。
        抓播放头时按下就已经 seek 过、move 里也一直跟手，这里不用再补。 */
-    if (wasClick && !wasHead) dopeSeekAt(event.clientX);
+    /* 拖过关键帧菱形：不 seek（用户拖的是点，不是播放头） */
+    if (wasClick && !wasHead && !keyDropped) dopeSeekAt(event.clientX);
     /* 松手时把最后一帧压着的那次 seek 立刻落下去，别等 rAF（拖完停在哪儿就是哪儿） */
     flushSeek();
     /* 拖过轨道条：收尾时做一次完整同步（把界面其它跟着发射时间走的提示、
@@ -23578,6 +23936,13 @@ window.addEventListener('unhandledrejection', function (event) {
       syncControls();
       if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
       status('已移动「' + (systems[clipIdx] ? systems[clipIdx].name : '') + '」的时间', 1400);
+    }
+    /* 拖过关键帧菱形：收尾刷一次（参数行 / 子行都要跟着走）并记一笔历史 */
+    if (keyDropped) {
+      syncControls();
+      renderDopeList();
+      if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      status('已移动「' + keyChLabel(keyCh) + '」关键帧', 1400);
     }
     try {
       if (cv.hasPointerCapture && cv.hasPointerCapture(event.pointerId)) cv.releasePointerCapture(event.pointerId);
@@ -23633,9 +23998,50 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 滚轮缩放（2026-12-17）：passive:false 才能 preventDefault，
          否则浏览器会同时滚动外层容器，手感很乱。 */
       dom.dopeCanvas.addEventListener('wheel', onDopeWheel, { passive: false });
+      /* 双击关键帧菱形 = 删掉它（2026-12-18）。点在子行空白处**不**加点 ——
+         加点只走左列那颗 ◆，免得「想拖一下却多出一个点」。 */
+      dom.dopeCanvas.addEventListener('dblclick', function (event) {
+        var hit = dopeRowHit(event.clientX, event.clientY);
+        if (!hit || hit.row.kind !== 'key' || hit.ki < 0) return;
+        event.preventDefault();
+        var s = systems[hit.row.sys];
+        var gone = keyRemoveNear(s, hit.row.ch, hit.hit);
+        if (gone == null) return;
+        status('已删除关键帧：' + keyChLabel(hit.row.ch) + ' @ ' + spineR4(gone) + 's', 1600);
+        dopeSig = '';
+        /* 删光了 → 参数区那行「关键帧插值」也该收掉（它只在有关键帧时存在） */
+        if (!sysHasKeys(s)) buildProps();
+        syncDope();
+        syncControls();
+        if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      });
     }
     if (dom.dopeList) {
       dom.dopeList.addEventListener('click', function (event) {
+        /* ◆ 打点按钮（2026-12-18）：在当前播放头给这个通道记一个关键帧。
+           值取「当前有效值」（有关键帧时是插值值，否则是静态值），
+           所以连点两次不会插出两个同帧的点（keyAddAt 里同帧覆盖）。 */
+        var kbtn = event.target.closest ? event.target.closest('[data-dope-key-add]') : null;
+        if (kbtn) {
+          event.stopPropagation();
+          var kch = kbtn.getAttribute('data-dope-key-add');
+          var s = sys();
+          /* 打点之前先记「本来有没有关键帧」：参数区里那行「关键帧插值」
+             只在有关键帧时才生成 —— 从「没有」变成「有」时必须重建参数区，
+             否则那行永远不出现（我第一版就漏了这步）。 */
+          var hadKeys = sysHasKeys(s);
+          var r = keyAddAt(s, kch, keyNowTime());
+          if (r) {
+            status((r.created ? '已打关键帧：' : '已更新关键帧：') + keyChLabel(kch) +
+              ' @ ' + spineR4(r.t) + 's', 1600);
+            dopeSig = '';
+            if (!hadKeys) buildProps();     /* 让「关键帧插值」那行出现 */
+            syncDope();
+            syncControls();
+            if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+          }
+          return;
+        }
         var row = event.target.closest ? event.target.closest('[data-dope-sys]') : null;
         if (!row) return;
         var i = parseInt(row.getAttribute('data-dope-sys'), 10);
@@ -26877,6 +27283,21 @@ window.addEventListener('unhandledrejection', function (event) {
          开 = 粒子位置和自身大小都跟着缩放；关 = 只缩放位置（分布范围变），
          粒子个头不变。 */
       fCheck('大小跟随缩放', 'scaleSizeFollow', null, null, {}) +
+      /* 关键帧插值方式（2026-12-18 按用户要求「线性 / 贝塞尔两者都要」）。
+         只在**已经有关键帧**时出现 —— 没有关键帧时这个选项没有任何作用，
+         多一行反而让人以为「这里也能设点什么」。
+         用分段按钮（和「生命周期内」曲线那套的插值切换同款），用户一眼认得。 */
+      (sysHasKeys(sys())
+        ? '<div class="pt-field pt-val-field pt-half-field">' +
+            '<span class="pt-label">关键帧</span>' +
+            '<span class="pt-inline"><div class="pt-seg pt-kf-interp" role="group" aria-label="关键帧插值方式">' +
+              '<button type="button" data-kf-interp="linear"' +
+                (String(sys().keys && sys().keys.interp) === 'bezier' ? '' : ' class="active"') + '>线性</button>' +
+              '<button type="button" data-kf-interp="bezier"' +
+                (String(sys().keys && sys().keys.interp) === 'bezier' ? ' class="active"' : '') + '>贝塞尔</button>' +
+            '</div></span>' +
+          '</div>'
+        : '') +
       '';
     /* 「位置复位」2026-11-03 第二十五轮按用户要求搬到标题栏、放在「载入背景」
        左边；第三十轮又按用户要求搬回这里（图1 红框），文字删掉只留 ↺。
@@ -27891,8 +28312,21 @@ window.addEventListener('unhandledrejection', function (event) {
        显示的是上一套参数算出来的旧值。 */
     syncTimelineDuration();
     var nodes = document.querySelectorAll('#particle-view [data-path]');
+    /* 位置 / 旋转 / 缩放有关键帧时，框里显示**当前播放头处的插值值**
+       （2026-12-18）。这样播放时那几个框会跟着系统的移动而变，
+       和画布上看到的一致（不然会以为关键帧没生效）。
+       四个值先算一次，循环里按路径取 —— 不要在循环里反复插值。 */
+    var kfPos = keyValueNow(s, 'position');
+    var kfRot = keyValueNow(s, 'rotation');
+    var kfScl = keyValueNow(s, 'scale');
     Array.prototype.forEach.call(nodes, function (el) {
-      var v = pathGet(s, el.getAttribute('data-path'));
+      var elPath = el.getAttribute('data-path');
+      var v = pathGet(s, elPath);
+      if (elPath === 'position.x') v = kfPos[0];
+      else if (elPath === 'position.y') v = kfPos[1];
+      else if (elPath === 'rotation') v = kfRot[0];
+      else if (elPath === 'scaleX') v = kfScl[0];
+      else if (elPath === 'scaleY') v = kfScl[1];
       if (el.getAttribute('data-kind') === 'check') {
         el.checked = !!v;
         return;
@@ -28073,6 +28507,18 @@ window.addEventListener('unhandledrejection', function (event) {
      避免整体 syncControls 把用户正在输入的数字框重写掉。 */
   function syncPath(path) {
     var v = pathGet(sys(), path);
+    /* ⚠️ 位置 / 旋转 / 缩放有关键帧时，框里显示的是**当前播放头处的插值值**
+       （2026-12-18）。不然画布上系统已经跟着关键帧动到别处去了，
+       右下角参数还写着静态的 0 / 1 —— 用户会以为关键帧没生效。 */
+    if (path === 'position.x' || path === 'position.y') {
+      var kvP = keyValueNow(sys(), 'position');
+      v = kvP[path === 'position.x' ? 0 : 1];
+    } else if (path === 'rotation') {
+      v = keyValueNow(sys(), 'rotation')[0];
+    } else if (path === 'scaleX' || path === 'scaleY') {
+      var kvS = keyValueNow(sys(), 'scale');
+      v = kvS[path === 'scaleX' ? 0 : 1];
+    }
     Array.prototype.forEach.call(
       document.querySelectorAll('#particle-view [data-path="' + path + '"]'),
       function (el) {
@@ -28536,6 +28982,60 @@ window.addEventListener('unhandledrejection', function (event) {
       if (rc) oldBox = lifeBounds(rc);
     }
 
+    /* ⚠️ 有关键帧时，前面这三个通道的**数值改动写进当前时间的关键帧**
+       （2026-12-18）。不然会出现「画布上系统在别处（关键帧管着），
+       用户在参数行改数字却没反应」—— 因为关键帧覆盖了静态值。
+       没有关键帧时照旧写静态字段（老行为、老工程、回归基线全都不变）。 */
+    var kfWrite = sysHasKeys(sys()) && (path === 'position.x' || path === 'position.y' ||
+      path === 'rotation' || path === 'scaleX' || path === 'scaleY');
+    if (kfWrite) {
+      var kCh = (path === 'rotation') ? 'rotation' : (path.indexOf('position') === 0 ? 'position' : 'scale');
+      if (kCh !== 'rotation') {
+        /* XY 是两个框：先把另一个轴**当前时刻**的值读出来，合成一对再写 ——
+           不然写一个点会把另一个轴归零。 */
+        var pair = keyValueNow(sys(), kCh);
+        if (path === 'position.x') pair[0] = val; else if (path === 'position.y') pair[1] = val;
+        else if (path === 'scaleX') pair[0] = val; else if (path === 'scaleY') pair[1] = val;
+        keyAddAt(sys(), kCh, keyNowTime());
+        var arrW = keyArrOf(sys(), kCh, true);
+        for (var wi = 0; wi < arrW.length; wi++) {
+          if (Math.abs((Number(arrW[wi][0]) || 0) - Math.round(keyNowTime() * SPINE_FPS) / SPINE_FPS) <= 1e-6) {
+            arrW[wi] = [arrW[wi][0]].concat(pair);
+            break;
+          }
+        }
+        sysKeysSort(arrW);
+      } else {
+        keyAddAt(sys(), 'rotation', keyNowTime());
+        var arrR = keyArrOf(sys(), 'rotation', true);
+        for (var ri = 0; ri < arrR.length; ri++) {
+          if (Math.abs((Number(arrR[ri][0]) || 0) - Math.round(keyNowTime() * SPINE_FPS) / SPINE_FPS) <= 1e-6) {
+            arrR[ri] = [arrR[ri][0], val];
+            break;
+          }
+        }
+        sysKeysSort(arrR);
+      }
+      /* 等比锁：锁着时另一个轴跟着走（和静态那条一样的语义） */
+      if ((path === 'scaleX' || path === 'scaleY') && sys().scaleLocked) {
+        var pairL = keyValueNow(sys(), 'scale');
+        pairL[path === 'scaleX' ? 1 : 0] = val;
+        var arrL = keyArrOf(sys(), 'scale', true);
+        for (var li = 0; li < arrL.length; li++) {
+          if (Math.abs((Number(arrL[li][0]) || 0) - Math.round(keyNowTime() * SPINE_FPS) / SPINE_FPS) <= 1e-6) {
+            arrL[li] = [arrL[li][0]].concat(pairL);
+            break;
+          }
+        }
+        sysKeysSort(arrL);
+      }
+      dopeSig = '';
+      syncDope();
+      scheduleResim();
+      draw();
+      if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+      return;
+    }
     pathSet(sys(), path, val);
     /* 贴图颜色框带 `data-cp-alpha="1"` 时，取色器里的 Alpha 也要落到 `im.colorAlpha`
        （2026-12-18 按用户要求）。和颜色一起写、一起刷新 —— 界面下面那个
@@ -31619,6 +32119,31 @@ window.addEventListener('unhandledrejection', function (event) {
     el.style.setProperty('--fill', Math.max(0, Math.min(100, pct)) + '%');
   }
 
+  /* 只刷「位置 / 旋转 / 缩放」那几行框（2026-12-18）：播放时每帧调一次，
+     所以**不能**走 syncControls（那是全量同步，几十个框 + 面板扫描，每帧一次太贵）。
+     ⚠️ 正在输入的那个框不写回 —— 和 syncControls 同一条规矩。 */
+  function syncKeyRowInputs() {
+    var s = sys();
+    if (!s) return;
+    var p = keyValueNow(s, 'position');
+    var r = keyValueNow(s, 'rotation');
+    var sc = keyValueNow(s, 'scale');
+    var vals = {
+      'position.x': p[0], 'position.y': p[1], 'rotation': r[0],
+      'scaleX': sc[0], 'scaleY': sc[1]
+    };
+    Object.keys(vals).forEach(function (path) {
+      Array.prototype.forEach.call(
+        document.querySelectorAll('#particle-view [data-path="' + path + '"]'),
+        function (el) {
+          if (el === document.activeElement) return;
+          var v = Number(vals[path]);
+          if (!isFinite(v)) return;
+          el.value = String(+v.toFixed(4));
+        });
+    });
+  }
+
   function refreshTransport() {
     var d = duration();
     var ms = Math.round(d * 1000);
@@ -31631,6 +32156,9 @@ window.addEventListener('unhandledrejection', function (event) {
     if (dom.time) dom.time.textContent = time.toFixed(2) + ' / ' + d.toFixed(2) + 's';
     if (dom.play) dom.play.textContent = playing ? '❚❚' : '▶';
     syncDope();
+    /* 有关键帧时，播放 / 拖动时间轴的同时把「位置 / 旋转 / 缩放」那几行框刷成
+       当前时刻的插值值（2026-12-18）—— 不然播放头在走、框却一直是定死的数。 */
+    if (sysHasKeys(sys())) syncKeyRowInputs();
     /* 循环开关的状态（2026-11-03 第二十八轮）：亮紫 = 开。 */
     if (dom.dopeLoop) {
       dom.dopeLoop.classList[dopeLoop ? 'add' : 'remove']('active');
@@ -33492,6 +34020,50 @@ window.addEventListener('unhandledrejection', function (event) {
          比反向补偿好在：粒子骨骼的 scale 保持 1、缩放轨不用乘系数，
          Spine 里看到的数值和工具里完全一致。 */
       var sizeNoScale = (s.scaleSizeFollow === false);
+      /* ===== 系统变换关键帧 → `_GEN` 的三条时间轴（2026-12-18 按用户要求）=====
+         位置 / 旋转 / 缩放打点之后，逐帧采样烘成 `_GEN` 的
+         translate / rotate / scale 关键帧 —— 整块特效（连同它下面所有粒子骨骼）
+         在 Spine 里就按关键帧动。
+         ⚠️ 必须在这里（**genBone 之前**）算：静止姿态用的就是这几个数，
+            放在 genBone 之后改 genX 对 setup pose 就没作用了（我第一版就栽在这）。
+         ⚠️ 与「轨道跟随」的关系：两者都在写 `_GEN` 的位移。有关键帧时
+            **关键帧优先**（用户打点就是想要那条轨迹），跟随那套不再生成 ——
+            否则两条位移互相覆盖，后写的赢，行为不可预期。
+         ⚠️ 采样用**整段动画的绝对时间轴**（mainBaked.total）：systemPosAt 的 t
+            是全局时间（和播放头同一套），从 an.from 起算会整体错位。 */
+      var genKFData = null;
+      if (sysHasKeys(s)) {
+        var kfTotal = Number(mainBaked.total) || 0;
+        var kfCount = Math.max(1, Math.round(kfTotal * SPINE_FPS));
+        var kfTr = [], kfRot = [], kfSc = [];
+        var kfPr = sysKeysOf(s, 'position').length;
+        var kfRr = sysKeysOf(s, 'rotation').length;
+        var kfSr = sysKeysOf(s, 'scale').length;
+        for (var kq = 0; kq <= kfCount; kq++) {
+          var kqt = spineR4(Math.min(kfTotal, kq / SPINE_FPS));
+          if (kfPr) {
+            var kqp = sysKeyValueAt(s, 'position', kqt) || [0, 0];
+            kfTr.push({ time: kqt, x: spineR4(kqp[0]), y: spineR4(kqp[1]) });
+          }
+          if (kfRr) {
+            var kqr = sysKeyValueAt(s, 'rotation', kqt) || [0];
+            kfRot.push({ time: kqt, angle: spineR4(kqr[0]) });
+          }
+          if (kfSr) {
+            var kqs = sysKeyValueAt(s, 'scale', kqt) || [1, 1];
+            kfSc.push({ time: kqt, x: spineR4(kqs[0]), y: spineR4(kqs[1]) });
+          }
+        }
+        /* 静止姿态取**第 0 帧**的关键帧值（Spine 的 setup pose 要和第一帧一致，
+           否则切到 Animate 的瞬间会「跳」一下） */
+        var k0p = kfPr ? (sysKeyValueAt(s, 'position', 0) || [0, 0]) : null;
+        var k0r = kfRr ? (sysKeyValueAt(s, 'rotation', 0) || [0]) : null;
+        var k0s = kfSr ? (sysKeyValueAt(s, 'scale', 0) || [1, 1]) : null;
+        if (k0p) { genX = Number(k0p[0]) || 0; genY = Number(k0p[1]) || 0; }
+        if (k0r) genRot = Number(k0r[0]) || 0;
+        if (k0s) { genSX = Number(k0s[0]); genSY = Number(k0s[1]); }
+        genKFData = { tr: kfTr, rot: kfRot, sc: kfSc };
+      }
       var genBone = { name: genName, parent: 'root' };
       if (Math.abs(genX) > 1e-6) genBone.x = spineR4(genX);
       if (Math.abs(genY) > 1e-6) genBone.y = spineR4(genY);
@@ -33504,7 +34076,7 @@ window.addEventListener('unhandledrejection', function (event) {
          世界空间 / 没开跟随时 systemPosAt 返回静态 position、各帧都一样，
          这里直接跳过、不写关键帧（老工程导出的 json 逐字节不变）。 */
       var genKeys = null;
-      if (genCarrierMoving(s)) {
+      if (!genKFData && genCarrierMoving(s)) {
         /* ⚠️ `_GEN` 的位移轨也**必须走 spineFit 压缩**（2026-12-10 修）。
            以前这里是逐帧 push（`gk <= gcount`，每 1/30 秒一帧）——
            实测「发射器跟随 + 局部空间」在 2 秒动画里生成 **121 帧**、
@@ -34423,6 +34995,16 @@ window.addEventListener('unhandledrejection', function (event) {
           };
           keyCount.tracks += 1;
           keyCount.frames += genKeys.length;
+        }
+        /* 系统变换关键帧（2026-12-18）：`_GEN` 的 translate / rotate / scale 三条 ——
+           只写**打了点的那个通道**（没打点的通道连轨都不建，别白白多一堆关键帧）。
+           和上面「轨道跟随」那条互斥（跟随已让位，见 genKFData 那里的说明）。 */
+        if (genKFData && an === anims[0]) {
+          var gb = animBones[genName] || {};
+          if (genKFData.tr.length) { gb.translate = genKFData.tr; keyCount.tracks += 1; keyCount.frames += genKFData.tr.length; }
+          if (genKFData.rot.length) { gb.rotate = genKFData.rot; keyCount.tracks += 1; keyCount.frames += genKFData.rot.length; }
+          if (genKFData.sc.length) { gb.scale = genKFData.sc; keyCount.tracks += 1; keyCount.frames += genKFData.sc.length; }
+          animBones[genName] = gb;
         }
         order.forEach(function (gid) {
           var it = an.items[gid];
@@ -36853,6 +37435,23 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       if (event.target.closest('#pt-bg-clear2')) {
         clearBackground();
+        return;
+      }
+      /* 关键帧插值方式切换（2026-12-18）：linear / bezier 二选一，全通道共用 */
+      var kfBtn = event.target.closest('[data-kf-interp]');
+      if (kfBtn) {
+        var kfWant = kfBtn.getAttribute('data-kf-interp') === 'bezier' ? 'bezier' : 'linear';
+        var kfS = sys();
+        if (kfS && sysHasKeys(kfS)) {
+          kfS.keys.interp = kfWant;
+          buildProps();          /* 按钮高亮要跟着换 */
+          dopeSig = '';
+          syncDope();
+          scheduleResim();
+          draw();
+          if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+          status('关键帧插值：' + (kfWant === 'bezier' ? '贝塞尔' : '线性'), 1400);
+        }
         return;
       }
       if (event.target.closest('[data-bg-scale-lock]')) {
