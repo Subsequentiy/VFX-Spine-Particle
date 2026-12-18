@@ -4226,54 +4226,6 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           </div>
         </details>
       </div>
-      <!-- 背景（2026-12-18 按用户要求：「背景能不能像这样加入」——
-           做成**卡片 / 参数行**，大小、位置、透明度都能调）。
-           背景是**场景级**的（整个场景一张底图，不属于任何粒子系统），
-           所以不放在「对象属性」里，单独一张卡片；默认展开（用户就是来调参数的）。
-           参数不进模型 / 不进导出 / 不进工程文件（背景图本身也不存）。 -->
-      <div class="pt-card" id="pt-bg-card">
-        <details class="pt-group" id="pt-bg-group" open>
-          <summary class="pt-group-head">
-            <span class="pt-group-title">背景</span>
-          </summary>
-          <div class="pt-fold-body">
-            <div class="pt-fields">
-              <div class="pt-field full"><span class="pt-hint" id="pt-bg-hint">还没有载入背景图层</span></div>
-              <div class="pt-field pt-val-field pt-half-field">
-                <span class="pt-label">大小</span>
-                <span class="pt-inline"><input class="pt-num" type="number" step="0.01" min="0.01"
-                  data-bg-param="scale" aria-label="背景大小倍率"></span>
-                <button class="pt-pos-reset" type="button" data-bg-reset="scale"
-                  aria-label="背景大小重置为 1"><span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>
-              </div>
-              <div class="pt-field pt-val-field pt-half-field">
-                <span class="pt-label">位置 X</span>
-                <span class="pt-inline"><input class="pt-num" type="number" step="1"
-                  data-bg-param="offsetX" aria-label="背景位置 X"></span>
-                <button class="pt-pos-reset" type="button" data-bg-reset="offsetX"
-                  aria-label="背景位置 X 重置为 0"><span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>
-              </div>
-              <div class="pt-field pt-val-field pt-half-field">
-                <span class="pt-label">位置 Y</span>
-                <span class="pt-inline"><input class="pt-num" type="number" step="1"
-                  data-bg-param="offsetY" aria-label="背景位置 Y"></span>
-                <button class="pt-pos-reset" type="button" data-bg-reset="offsetY"
-                  aria-label="背景位置 Y 重置为 0"><span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>
-              </div>
-              <div class="pt-field pt-val-field pt-half-field">
-                <span class="pt-label">透明度</span>
-                <span class="pt-inline"><input class="pt-num" type="number" step="1" min="0" max="100"
-                  data-bg-param="alpha" aria-label="背景透明度（%）"></span>
-                <button class="pt-pos-reset" type="button" data-bg-reset="alpha"
-                  aria-label="背景透明度重置为 100%"><span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>
-              </div>
-              <div class="pt-field full">
-                <button class="pt-btn" id="pt-bg-fit" type="button">适配画面</button>
-              </div>
-            </div>
-          </div>
-        </details>
-      </div>
       <!-- 碰撞体（2026-12-11 按用户要求**移进影响器**里，见 buildPanels 的
            「碰撞」那一块）。这里原来有一张独立的 #pt-collider-card，已删除。 -->
       <!-- 「对象属性」固定在右栏最上面，和下面的折叠组一起滚动。
@@ -16372,6 +16324,10 @@ window.addEventListener('unhandledrejection', function (event) {
      · alpha    —— 不透明度 0~1（1 = 不透明）
      这几个都**不进模型、不进导出、不进工程文件**（背景图本身也不存），
      只影响画布 / 录制时的那张底图。 */
+  /* 背景那一行被选中了吗（2026-12-18：列表里多了一行「背景」，点它就把下面
+     参数区切成背景的参数）。和 `current`（选中哪个粒子系统）互斥，见 setBgSelected。 */
+  var bgSelected = false;
+
   var bgLayer = {
     url: '', img: null, name: '', show: true,
     scale: 1, offsetX: 0, offsetY: 0, alpha: 1
@@ -26762,7 +26718,38 @@ window.addEventListener('unhandledrejection', function (event) {
   /* Panels                                                             */
   /* ------------------------------------------------------------------ */
 
+  /* 背景的参数行（2026-12-18 按用户要求「背景变成这样」）：
+     列表里点「背景」那一行时，下面「对象属性」的参数区换成这几行 ——
+     和系统参数同一套网格（`pt-field pt-val-field pt-half-field`），
+     数值框走 `data-bg-param`（背景不是模型字段，不能走 data-path）。 */
+  function bgPropsHtml() {
+    function row(label, key, aria, extra) {
+      return '<div class="pt-field pt-val-field pt-half-field">' +
+        '<span class="pt-label">' + label + '</span>' +
+        '<span class="pt-inline"><input class="pt-num" type="number" ' + extra +
+          ' data-bg-param="' + key + '" aria-label="' + aria + '"></span>' +
+        '<button class="pt-pos-reset" type="button" data-bg-reset="' + key + '" aria-label="' + aria + '重置">' +
+          '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
+        '</div>';
+    }
+    return '<div class="pt-field full"><span class="pt-hint" id="pt-bg-hint">还没有载入背景图层</span></div>' +
+      row('大小', 'scale', '背景大小倍率', 'step="0.01" min="0.01"') +
+      row('位置 X', 'offsetX', '背景位置 X', 'step="1"') +
+      row('位置 Y', 'offsetY', '背景位置 Y', 'step="1"') +
+      row('透明度', 'alpha', '背景透明度（%）', 'step="1" min="0" max="100"') +
+      '<div class="pt-field full">' +
+        '<button class="pt-btn" id="pt-bg-fit" type="button">适配画面</button>' +
+      '</div>';
+  }
+
   function buildProps() {
+    /* ⚠️ 选中「背景」那一行时，这里换成背景的参数（2026-12-18）——
+       它不挂在任何粒子系统上，所以整段替换掉，而不是混在系统参数里。 */
+    if (bgSelected) {
+      dom.props.innerHTML = bgPropsHtml();
+      syncBgControls();
+      return;
+    }
     /* 「系统名称」整行删掉了（2026-10-31 第四轮，用户圈着那一行说「把图1中的删除」）：
        上一轮刚给系统列表加了「双击行名原地改名」，这一格就变成了同一件事的第二个
        入口 —— 而且是更远的那个（名字在上面列表里，却要跑到下面来改）。改名只留
@@ -28935,6 +28922,18 @@ window.addEventListener('unhandledrejection', function (event) {
         '</div>';
       });
     });
+    /* 背景图层也占列表最后一行（2026-12-18 按用户要求：用户截图要的就是这个样式
+       —— 圆点 + 名字 + 右侧眼睛开关）。选中它时，下面「对象属性」那块的参数区
+       会换成背景的参数（大小 / 位置 / 透明度），见 buildProps。
+       `data-bg-row` 是它的标记（没有 `data-index`，所以不会被当成系统行）。 */
+    html += '<div class="pt-item pt-bg-item' + (bgSelected ? ' active' : '') + '" data-bg-row="1">' +
+      '<span class="pt-item-dot" style="opacity:' + ((bgLayer.img && bgLayer.show) ? 1 : 0.25) + '"></span>' +
+      /* 名字固定叫「背景」（和系统行一样是「这一项是谁」，不该随文件名变）；
+         具体载入的是哪个文件放进 title / 下面参数区的提示行。 */
+      '<span class="pt-item-name" title="' + escapeHtml(bgLayer.name || '') + '">背景</span>' +
+      '<label class="pt-switch"><input type="checkbox" data-bg-eye="1" aria-label="显示 / 隐藏背景图层"' +
+      ((bgLayer.img && bgLayer.show) ? ' checked' : '') + (bgLayer.img ? '' : ' disabled') + '><i></i></label>' +
+      '</div>';
     dom.list.innerHTML = html;
     /* 别的地方（切系统 / 加删系统 / 外部 API）重绘列表时会把改名输入框一起
        冲掉，此时把标志复位，否则下一次双击会被 renaming 挡掉、再也改不了名。 */
@@ -29145,6 +29144,19 @@ window.addEventListener('unhandledrejection', function (event) {
     window.addEventListener('blur', function () { if (listDrag) end(false); });
   }
 
+  /* 选中 / 取消选中「背景」那一行（2026-12-18）。
+     选中时下面参数区换成背景参数；取消（点回任意系统行）时换回系统参数。
+     ⚠️ 只重建参数区 + 列表高亮，**不重建整个右栏**（buildPanels 会换掉右栏
+        innerHTML，对「切一行」这种轻操作太重，而且会把折叠状态搅一遍）。 */
+  function setBgSelected(on) {
+    on = !!on;
+    if (bgSelected === on) { renderList(); return; }
+    bgSelected = on;
+    renderList();
+    buildProps();
+    syncBgControls();
+  }
+
   function setSystem(index) {
     /* 对外 API 会直接把它当入参（E.setSystem 不传参时是 undefined）。
        以前只做 < 0 || >= length 两个比较，undefined / '1' 这种都能穿过去，
@@ -29152,6 +29164,14 @@ window.addEventListener('unhandledrejection', function (event) {
        （2026-11-05 修复） */
     index = Math.floor(Number(index));
     if (!isFinite(index) || index < 0 || index >= systems.length) return;
+    /* 选系统就把「背景」的选中态退掉（2026-12-18）：两者互斥。
+       ⚠️ 必须**重建参数区** —— 选中背景时 `#pt-props` 里装的是背景的几行，
+          光把 bgSelected 置 false 的话，切回系统后那一块还是背景的参数
+          （buildProps 平时只在 init 里调一次，不会自己跟着变）。 */
+    if (bgSelected) {
+      bgSelected = false;
+      buildProps();
+    }
     current = index;
     sim = simOf(current);
     /* ⚠️ 换系统必须**重建面板**（2026-12-17 修用户报「粒子1无法切换粒子2作为目标系统」）。
@@ -31437,10 +31457,25 @@ window.addEventListener('unhandledrejection', function (event) {
     if (clear) {
       clear.disabled = !has;
     }
-    /* 顺便把「背景」卡片里的四个参数框也刷一遍（2026-12-18）：
+    /* 顺便把背景的参数框 + 列表里那一行也刷一遍（2026-12-18）：
        syncBgButtons 本来就有 5 个调用点（载入 / 显隐 / 清除 / 初始化…），
-       挂在这里就不用挨个再去补 syncBgControls。 */
+       挂在这里就不用挨个再去补。 */
     syncBgControls();
+    if (typeof renderList === 'function' && dom.list) {
+      /* 列表里「背景」那一行的圆点 / 眼睛状态要跟着 bgLayer 变；
+         但**只在它自己需要变的时候**才重画，避免和用户正在改名的行打架。 */
+      var bgRow = dom.list.querySelector('[data-bg-row]');
+      var wantOn = !!(bgLayer.img && bgLayer.show);
+      var cls = 'pt-item pt-bg-item' + (bgSelected ? ' active' : '');
+      var dotOp = wantOn ? '1' : '0.25';
+      var nm = '背景';
+      var eye = bgRow ? bgRow.querySelector('[data-bg-eye]') : null;
+      var dirty = !bgRow || bgRow.className !== cls ||
+        (bgRow.querySelector('.pt-item-dot') || {}).style.opacity !== dotOp ||
+        (bgRow.querySelector('.pt-item-name') || {}).textContent !== nm ||
+        (eye && (eye.checked !== wantOn || eye.disabled !== !bgLayer.img));
+      if (dirty) renderList();
+    }
   }
 
   function setBackground(file) {
@@ -36289,6 +36324,16 @@ window.addEventListener('unhandledrejection', function (event) {
        input 的 click」，用 click 计数会一次点击翻两下、等于没反应。`change`
        只在选中状态真的变了之后发一次，天然对齐。 */
     dom.list.addEventListener('change', function (event) {
+      /* 背景那一行的眼睛（2026-12-18）：切 bgLayer.show，和工具栏那颗小眼睛同一个开关 */
+      var bgEye = event.target.closest && event.target.closest('[data-bg-eye]');
+      if (bgEye) {
+        bgLayer.show = !!bgEye.checked;
+        syncBgButtons();
+        renderList();
+        draw();
+        updateHud();
+        return;
+      }
       var eye = event.target.closest && event.target.closest('[data-eye]');
       if (!eye) return;
       var i = parseInt(eye.getAttribute('data-eye'), 10);
@@ -36310,6 +36355,14 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.list.addEventListener('click', function (event) {
       /* 点开关只切显示状态、不切换当前系统，所以在这里截住，别让下面那行
          `[data-index]` 顺手把系统也选中了。 */
+      /* 点「背景」那一行（2026-12-18）：把它选中，下面参数区切成背景的参数。
+         和系统行互斥 —— 选中背景时系统那行的高亮要退掉（renderList 会按
+         bgSelected 重画）。 */
+      if (event.target.closest('[data-bg-row]')) {
+        event.preventDefault();
+        setBgSelected(true);
+        return;
+      }
       if (event.target.closest('.pt-switch')) {
         event.stopPropagation();
         return;
