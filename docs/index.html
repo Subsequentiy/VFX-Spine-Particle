@@ -23703,6 +23703,55 @@ window.addEventListener('unhandledrejection', function (event) {
     return { ch: ch, t: t, created: hit < 0 };
   }
 
+  /* 把值写进「当前时间的关键帧」（2026-12-18）——
+     **参数行改数字**和**画布上拖动系统 / 旋转手柄**共用这一个入口。
+     返回 true 表示「已经按关键帧处理了，别再写静态字段」；
+     没有关键帧 / 不是这三个通道时返回 false（调用方照旧写静态值）。
+     ⚠️ 时间只算一次：播放中 time 每帧都在变，多次取会落在不同帧上，
+        于是「刚写的点」和「去找那个点」错位，值根本写不进去。
+     ⚠️ 一律 keySnapT —— 关键帧必须落在整数帧上。 */
+  function kfWriteChannel(path, val) {
+    var s = sys();
+    if (!s || !sysHasKeys(s)) return false;
+    if (!(path === 'position.x' || path === 'position.y' ||
+          path === 'rotation' || path === 'scaleX' || path === 'scaleY')) return false;
+    var kCh = (path === 'rotation') ? 'rotation' : (path.indexOf('position') === 0 ? 'position' : 'scale');
+    var kfT = keySnapT(keyNowTime());
+    var keyPut = function (ch, vals) {
+      keyAddAt(s, ch, kfT);              /* 没有就新建（值取当前有效值） */
+      var arr = keyArrOf(s, ch, true);
+      for (var ii = 0; ii < arr.length; ii++) {
+        if (Math.abs((Number(arr[ii][0]) || 0) - kfT) <= 1e-6) {
+          arr[ii] = [kfT].concat(vals);
+          break;
+        }
+      }
+      sysKeysSort(arr);
+    };
+    if (kCh === 'rotation') {
+      keyPut('rotation', [val]);
+    } else {
+      /* XY 是两个框（/ 或者拖动其中一个轴）：把另一个轴**当前时刻**的值读出来合成一对，
+         否则写一个点会把另一个轴归零。 */
+      var pair = keyValueNow(s, kCh, kfT);
+      if (path === 'position.x' || path === 'scaleX') pair[0] = val;
+      else pair[1] = val;
+      keyPut(kCh, pair);
+      /* 等比锁：锁着时另一个轴跟着走（和静态那条一样的语义） */
+      if (kCh === 'scale' && s.scaleLocked) {
+        var pairL = keyValueNow(s, 'scale', kfT);
+        pairL[path === 'scaleX' ? 1 : 0] = val;
+        keyPut('scale', pairL);
+      }
+    }
+    dopeSig = '';
+    syncDope();
+    scheduleResim();
+    draw();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    return true;
+  }
+
   /* 当前有效值（关键帧插值优先，否则静态值）—— 「打点时取的值」和
      「参数行显示的值」都用它，两处口径必须一致。 */
   function keyValueNow(s, ch, tNow) {
@@ -29674,55 +29723,13 @@ window.addEventListener('unhandledrejection', function (event) {
       if (rc) oldBox = lifeBounds(rc);
     }
 
-    /* ⚠️ 有关键帧时，前面这三个通道的**数值改动写进当前时间的关键帧**
-       （2026-12-18）。不然会出现「画布上系统在别处（关键帧管着），
-       用户在参数行改数字却没反应」—— 因为关键帧覆盖了静态值。
-       没有关键帧时照旧写静态字段（老行为、老工程、回归基线全都不变）。 */
-    var kfWrite = sysHasKeys(sys()) && (path === 'position.x' || path === 'position.y' ||
-      path === 'rotation' || path === 'scaleX' || path === 'scaleY');
-    if (kfWrite) {
-      var kCh = (path === 'rotation') ? 'rotation' : (path.indexOf('position') === 0 ? 'position' : 'scale');
-      /* ⚠️ 时间**只算一次**（2026-12-18）：播放中 `time` 每帧都在变，多次调
-         keyNowTime() 可能落在不同帧上，于是「刚写的点」和「去找那个点」错位，
-         值根本写不进去（用户看到的就是「改了数字关键帧不变」）。
-         另外一律走 keySnapT —— 关键帧必须落在整数帧上。 */
-      var kfT = keySnapT(keyNowTime());
-      /* 写 / 更新某通道在 kfT 处的关键帧：三处（位置 / 旋转 / 缩放）同一套逻辑，
-         抽成一个内部函数，免得三份重复代码以后改一处忘两处。 */
-      var keyPut = function (ch, vals) {
-        keyAddAt(sys(), ch, kfT);          /* 没有就新建（值取当前有效值） */
-        var arr = keyArrOf(sys(), ch, true);
-        for (var ii = 0; ii < arr.length; ii++) {
-          if (Math.abs((Number(arr[ii][0]) || 0) - kfT) <= 1e-6) {
-            arr[ii] = [kfT].concat(vals);
-            break;
-          }
-        }
-        sysKeysSort(arr);
-      };
-      if (kCh === 'rotation') {
-        keyPut('rotation', [val]);
-      } else {
-        /* XY 是两个框：先把另一个轴**当前时刻**的值读出来，合成一对再写 ——
-           不然写一个点会把另一个轴归零。 */
-        var pair = keyValueNow(sys(), kCh, kfT);
-        if (path === 'position.x' || path === 'scaleX') pair[0] = val;
-        else pair[1] = val;
-        keyPut(kCh, pair);
-        /* 等比锁：锁着时另一个轴跟着走（和静态那条一样的语义） */
-        if (kCh === 'scale' && sys().scaleLocked) {
-          var pairL = keyValueNow(sys(), 'scale', kfT);
-          pairL[path === 'scaleX' ? 1 : 0] = val;
-          keyPut('scale', pairL);
-        }
-      }
-      dopeSig = '';
-      syncDope();
-      scheduleResim();
-      draw();
-      if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
-      return;
-    }
+    /* ⚠️ 有关键帧时，这三个通道的数值改动写进**当前时间的关键帧**（2026-12-18）。
+       不然会出现「画布上系统在别处（关键帧管着），用户改数字却没反应」——
+       因为关键帧覆盖了静态值。
+       没有关键帧时照旧写静态字段（老行为、老工程、回归基线全都不变）。
+       ⚠️ 画布上拖动系统 / 拖旋转手柄也走**同一个函数**（见 onCanvasPointerMove）——
+          两条路各写一套的话迟早出现「参数行写关键帧、画布上写静态值」这种不一致。 */
+    if (kfWriteChannel(path, val)) return;
     pathSet(sys(), path, val);
     /* 贴图颜色框带 `data-cp-alpha="1"` 时，取色器里的 Alpha 也要落到 `im.colorAlpha`
        （2026-12-18 按用户要求）。和颜色一起写、一起刷新 —— 界面下面那个
@@ -33702,6 +33709,69 @@ window.addEventListener('unhandledrejection', function (event) {
     return { keys: keys, curves: curves };
   }
 
+  /* 压缩「值没变」的中间关键帧（2026-12-18 按用户要求
+     「帧没有压缩优化、还有很多空帧、没有变化的关键帧」）：
+     相邻两个点的值完全相同（1e-6 容差内）就把后者丢掉 —— 线性插值下它不产生任何变化。
+     于是「尾部连续保持同一值」的那一长串常数帧会被压成一个点。
+     首点永远保留（它决定了这一段从哪个值开始）。 */
+  function slimKeyObjects(arr, getVals) {
+    if (!arr || arr.length <= 1) return arr || [];
+    var out = [arr[0]];
+    for (var i = 1; i < arr.length; i++) {
+      var a = getVals(out[out.length - 1]);
+      var b = getVals(arr[i]);
+      var same = true;
+      for (var d = 0; d < a.length; d++) {
+        if (Math.abs((Number(b[d]) || 0) - (Number(a[d]) || 0)) > 1e-6) { same = false; break; }
+      }
+      if (!same) out.push(arr[i]);
+    }
+    return out;
+  }
+
+  /* 把 cv 的曲线参数写进**对象式**关键帧（`_GEN` 那三条轨用的就是对象式：
+     {time,x,y} / {time,angle}）—— 和 spineApplyCurves 是同一套编码，
+     只是那边吃的是「拟合结果」，这边吃的是 **keys.ease**（用户选的缓动）。
+     3.8（curveShared）：curve=第一个控制点的 x、c2=它的 y、c3=第二个的 x、c4=它的 y
+       （四个都是 0..1 归一化数，Spine 内部按「段的时间/值增量」比例解释）。
+     4.x：curve 是扁平数组，每维 4 个数（控制点的**绝对**时间与**绝对**数值）。 */
+  function kfApplyEase(keysOut, ver, getVals, ease, isLinear) {
+    if (!keysOut || keysOut.length < 2) return;
+    /* 线性插值不写曲线（2026-12-18）：Spine 的默认就是直线，写了反而多一堆字节。
+       ⚠️ 只在「贝塞尔」时才把 ease 写成曲线。 */
+    if (isLinear) return;
+    var x1 = clamp(Number(ease[0]), 0, 1), y1 = Number(ease[1]);
+    var x2 = clamp(Number(ease[2]), 0, 1), y2 = Number(ease[3]);
+    if (!isFinite(y1)) y1 = 0;
+    if (!isFinite(y2)) y2 = 1;
+    for (var i = 0; i < keysOut.length - 1; i++) {
+      var a = keysOut[i], b = keysOut[i + 1];
+      var t1 = Number(a.time) || 0, t2 = Number(b.time) || 0;
+      var dt = t2 - t1;
+      if (dt <= 1e-9) continue;                 /* 同帧（不该出现）：不写曲线 */
+      if (ver.curveShared) {
+        a.curve = spineR4(x1);
+        a.c2 = spineR4(y1);
+        a.c3 = spineR4(x2);
+        a.c4 = spineR4(y2);
+        continue;
+      }
+      /* 取这一帧的各维值（translate/scale 两维、rotate 一维）——
+         用取值器而不是固定 a.x/a.y，旋转轨（只有 angle）才能共用这段代码。 */
+      var va = getVals(a), vb = getVals(b);
+      var arr = [];
+      for (var d = 0; d < va.length; d++) {
+        var v1 = Number(va[d]) || 0, v2 = Number(vb[d]) || 0;
+        var dv = v2 - v1;
+        arr.push(spineR4(t1 + dt * x1));
+        arr.push(spineR4(v1 + dv * y1));
+        arr.push(spineR4(t1 + dt * x2));
+        arr.push(spineR4(v1 + dv * y2));
+      }
+      a.curve = arr;
+    }
+  }
+
   /* 把拟合结果写成 Spine 的曲线字段。
      3.8：一帧只有一条曲线，curve / c2 / c3 / c4 是 0..1 的归一化数
           （Spine 内部按 time 0->1、value 0->1 解），同一帧所有通道共用；
@@ -33852,14 +33922,18 @@ window.addEventListener('unhandledrejection', function (event) {
     return base || 'particle';
   }
 
-  /* 骨骼 / 槽位的显示名：只清掉会破坏 JSON 或编辑器显示的字符，
-     空格和中文都保留 —— Spine 里就是 "Particle System 1_0" 这种带空格的名字。 */
+  /* 骨骼 / 槽位的显示名（2026-12-18 按用户要求「导入 spine 的骨骼不再有空格」）：
+     把**空格去掉** —— `Particle System 1` → `ParticleSystem1`，于是骨骼成了
+     `ParticleSystem1_GEN` / `ParticleSystem1_0`（Spine 里带空格的骨骼名在
+     脚本引用、选中、查找时很容易出问题）。
+     ⚠️ 只去空白，**不碰**其它字符（中文照旧保留 —— 那是用户自己起的名字，
+        只是空格这个「看不见的分隔符」在 Spine 里不该出现在骨骼名上）。 */
   function spineTreeName(name) {
     var base = String(name == null ? '' : name)
       .replace(/[\\/\r\n\t]+/g, ' ')
-      .replace(/\s+/g, ' ')
+      .replace(/\s+/g, '')
       .replace(/^ +| +$/g, '');
-    return base || 'Particle System';
+    return base || 'ParticleSystem';
   }
 
   /* 贴图名：取源文件名去掉扩展名，只留 ASCII 安全字符
@@ -34720,27 +34794,24 @@ window.addEventListener('unhandledrejection', function (event) {
             是全局时间（和播放头同一套），从 an.from 起算会整体错位。 */
       var genKFData = null;
       if (sysHasKeys(s)) {
-        var kfTotal = Number(mainBaked.total) || 0;
-        var kfCount = Math.max(1, Math.round(kfTotal * SPINE_FPS));
-        var kfTr = [], kfRot = [], kfSc = [];
-        var kfPr = sysKeysOf(s, 'position').length;
-        var kfRr = sysKeysOf(s, 'rotation').length;
-        var kfSr = sysKeysOf(s, 'scale').length;
-        for (var kq = 0; kq <= kfCount; kq++) {
-          var kqt = spineR4(Math.min(kfTotal, kq / SPINE_FPS));
-          if (kfPr) {
-            var kqp = sysKeyValueAt(s, 'position', kqt) || [0, 0];
-            kfTr.push({ time: kqt, x: spineR4(kqp[0]), y: spineR4(kqp[1]) });
-          }
-          if (kfRr) {
-            var kqr = sysKeyValueAt(s, 'rotation', kqt) || [0];
-            kfRot.push({ time: kqt, angle: spineR4(kqr[0]) });
-          }
-          if (kfSr) {
-            var kqs = sysKeyValueAt(s, 'scale', kqt) || [1, 1];
-            kfSc.push({ time: kqt, x: spineR4(kqs[0]), y: spineR4(kqs[1]) });
-          }
-        }
+        /* ⚠️ 重做（2026-12-18，用户原话「帧没有压缩优化，还有很多空帧，没有变化的关键帧」）：
+           以前这里是**逐帧采样**（31 帧、每 1/30 秒一帧）—— 用户只打了 2 个点，
+           导出却写了 31 帧，其中一大半是「值根本没变」的空帧。
+           现在：
+             · **直接用用户打的点**当关键帧（time 就是点的时间，值就是点的值）
+             · 相邻两点值相同 → 压缩掉（slimKeyObjects）
+             · 线性插值不写曲线（Spine 默认就是线性）
+             · 贝塞尔 → 把 keys.ease 写成 Spine 的关键帧曲线（见下面写轨处） */
+        var kfTr = slimKeyObjects(sysKeysOf(s, 'position').map(function (k) {
+          return { time: spineR4(k[0]), x: spineR4(Number(k[1]) || 0), y: spineR4(Number(k[2]) || 0) };
+        }), function (o) { return [o.x, o.y]; });
+        var kfRot = slimKeyObjects(sysKeysOf(s, 'rotation').map(function (k) {
+          return { time: spineR4(k[0]), angle: spineR4(Number(k[1]) || 0) };
+        }), function (o) { return [o.angle]; });
+        var kfSc = slimKeyObjects(sysKeysOf(s, 'scale').map(function (k) {
+          return { time: spineR4(k[0]), x: spineR4(Number(k[1]) || 0), y: spineR4(Number(k[2]) || 0) };
+        }), function (o) { return [o.x, o.y]; });
+        var kfPr = kfTr.length, kfRr = kfRot.length, kfSr = kfSc.length;
         /* 静止姿态取**第 0 帧**的关键帧值（Spine 的 setup pose 要和第一帧一致，
            否则切到 Animate 的瞬间会「跳」一下） */
         var k0p = kfPr ? (sysKeyValueAt(s, 'position', 0) || [0, 0]) : null;
@@ -35688,9 +35759,34 @@ window.addEventListener('unhandledrejection', function (event) {
            和上面「轨道跟随」那条互斥（跟随已让位，见 genKFData 那里的说明）。 */
         if (genKFData && an === anims[0]) {
           var gb = animBones[genName] || {};
-          if (genKFData.tr.length) { gb.translate = genKFData.tr; keyCount.tracks += 1; keyCount.frames += genKFData.tr.length; }
-          if (genKFData.rot.length) { gb.rotate = genKFData.rot; keyCount.tracks += 1; keyCount.frames += genKFData.rot.length; }
-          if (genKFData.sc.length) { gb.scale = genKFData.sc; keyCount.tracks += 1; keyCount.frames += genKFData.sc.length; }
+          /* 缓动曲线（2026-12-18）：只有「贝塞尔」才写（线性交给 Spine 的默认直线）；
+             `isLinear` 为真时 kfApplyEase 直接返回。 */
+          var kfEaseV = (Array.isArray(s.keys.ease) && s.keys.ease.length >= 4)
+            ? s.keys.ease : KE_EASE_DEFAULT;
+          var kfLin = (String(s.keys.interp) !== 'bezier');
+          if (genKFData.tr.length) {
+            kfApplyEase(genKFData.tr, ver, function (o) { return [o.x, o.y]; }, kfEaseV, kfLin);
+            gb.translate = genKFData.tr;
+            keyCount.tracks += 1; keyCount.frames += genKFData.tr.length;
+          }
+          if (genKFData.rot.length) {
+            kfApplyEase(genKFData.rot, ver, function (o) { return [o.angle]; }, kfEaseV, kfLin);
+            /* ⚠️ 旋转的键名**按版本**：3.8 是 `angle`、4.x 是 `value`（见 SPINE_VERSIONS）。
+               直接写 `angle` 的话 4.x 的工程里那条轨会整个失效。 */
+            gb.rotate = genKFData.rot.map(function (o) {
+              var r = { time: o.time };
+              r[ver.rotKey] = o.angle;
+              if (o.curve !== undefined) r.curve = o.curve;
+              if (o.c2 !== undefined) { r.c2 = o.c2; r.c3 = o.c3; r.c4 = o.c4; }
+              return r;
+            });
+            keyCount.tracks += 1; keyCount.frames += gb.rotate.length;
+          }
+          if (genKFData.sc.length) {
+            kfApplyEase(genKFData.sc, ver, function (o) { return [o.x, o.y]; }, kfEaseV, kfLin);
+            gb.scale = genKFData.sc;
+            keyCount.tracks += 1; keyCount.frames += genKFData.sc.length;
+          }
           animBones[genName] = gb;
         }
         order.forEach(function (gid) {
@@ -36973,12 +37069,16 @@ window.addEventListener('unhandledrejection', function (event) {
         return;
       }
       if (event.button === 0 && handleAt(event) === 'pos' && !carrierLocksPosition(sys())) {
+        /* ⚠️ 起点用 systemPosAt（2026-12-18）：有关键帧时系统真正在的位置是
+           **插值后的值**，不是静态 `position.x/y` —— 取静态值当起点的话，
+           一按下去系统就会「跳」回静态位置（用户报的「移动的位置不一致」）。 */
+        var posNow = systemPosAt(sys());
         posHandle.drag = {
           pointerId: event.pointerId,
           x: event.clientX,
           y: event.clientY,
-          wx: Number(sys().position.x) || 0,
-          wy: Number(sys().position.y) || 0
+          wx: Number(posNow.x) || 0,
+          wy: Number(posNow.y) || 0
         };
         stage.setPointerCapture(event.pointerId);
         stage.classList.remove('panning');
@@ -37141,8 +37241,17 @@ window.addEventListener('unhandledrejection', function (event) {
         var nx = d.wx + (event.clientX - d.x) * m.dpr / m.zoom;
         var ny = d.wy - (event.clientY - d.y) * m.dpr / m.zoom;
         /* 位置是整屏对齐的东西，取一位小数就够，界面上不会出现 123.45678 */
-        sys().position.x = Math.round(nx * 10) / 10;
-        sys().position.y = Math.round(ny * 10) / 10;
+        var nx1 = Math.round(nx * 10) / 10, ny1 = Math.round(ny * 10) / 10;
+        /* ⚠️ 有关键帧时**写进当前时间的关键帧**（2026-12-18）：
+           原来这里直接写静态 position.x/y —— 有关键帧时静态值被插值覆盖，
+           于是「画布上拖不动系统」（用户报的「移动的位置不一致」里就有这一半）。
+           两个轴照旧一起写（拖的是整个系统）。 */
+        if (kfWriteChannel('position.x', nx1)) {
+          kfWriteChannel('position.y', ny1);
+        } else {
+          sys().position.x = nx1;
+          sys().position.y = ny1;
+        }
         syncPath('position.x');
         syncPath('position.y');
         draw();
@@ -37162,7 +37271,9 @@ window.addEventListener('unhandledrejection', function (event) {
         rd.last = ang;
         var nr = (Number(sys().rotation) || 0) + step;
         /* 和位置一样取一位小数：界面上不会出现 43.2134876 这种数 */
-        sys().rotation = Math.round(nr * 10) / 10;
+        var nr1 = Math.round(nr * 10) / 10;
+        /* 同上：有关键帧时写进当前时间的关键帧（不然旋转手柄拖不动） */
+        if (!kfWriteChannel('rotation', nr1)) sys().rotation = nr1;
         syncPath('rotation');
         draw();
         return;
