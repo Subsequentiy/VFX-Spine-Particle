@@ -25924,15 +25924,17 @@ window.addEventListener('unhandledrejection', function (event) {
       applyLifePreset(key, 'spinMax');
       return;
     }
-    if (key === 'color') {
-      /* 颜色的「重置」= 回到纯白两端（模型默认值）。它没有曲线，别走下面那行。
-         预设下拉在第二十八轮删掉了，所以这里也不用再拨下拉。 */
-      cfg.stops = [[0, '#ffffff', 1], [1, '#ffffff', 1]];
-      gradStopsSig = '';        /* 让色标列表整张重建（旧的「选中色标」已不存在） */
-      drawLifeCanvases();
-      scheduleResim();
-      draw();
-      return;
+    /* ⚠️ `key === 'color'` 那个分支**删掉**了（2026-12-18）：颜色的重置入口
+       （`data-life-reset="color"`）随 `fLifeColor()` 一起并进「生命周期内透明度」，
+       已经没有按钮发这个 key，留着就是看不见的死代码。
+       颜色重置改由下面 `key === 'opacity'` 那一段顺带做（用户要求
+       「重置按钮也可以把曲线所有点颜色恢复默认」）。 */
+    if (key === 'opacity') {
+      /* 「生命周期内透明度」的 ↺ 顺带把**生命期内颜色**恢复默认（纯白两端 = 不染色）。
+         颜色和曲线已经并成一块、共用这一颗重置按钮，所以两样一起重置才符合直觉。 */
+      var colorCfg = sys().life && sys().life.color;
+      if (colorCfg) colorCfg.stops = [[0, '#ffffff', 1], [1, '#ffffff', 1]];
+      status('已重置透明度曲线与生命期内颜色', 1600);
     }
     curveFields(key).forEach(function (f) { cfg[f] = [[0, 1], [1, 1]]; });
     commitCurveCfg(key, cfg);
