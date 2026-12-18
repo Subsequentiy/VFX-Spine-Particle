@@ -16015,10 +16015,24 @@ window.addEventListener('unhandledrejection', function (event) {
      粒子那边任何 `s.base.xxx` / `s.emission.xxx` 的读取都不会踩空，
      不用在上百处访问点逐个加类型判断（这是最省事也最不容易踩坑的方式）。
      名字前缀用「Frame Sequence」，和「Particle System」一眼能分开。 */
+  /* 新系统的默认名字按**同类型已有数量**编号（2026-12-18 修用户报的
+     「添加序列帧时名字叫 Frame Sequence 2，应该是 1」）。
+     原来用的是 `systems` 的**全局下标** + 1 —— 而数组里先站着 Particle System 1，
+     于是第一个序列帧的下标是 1、名字就成了 2。类型分开计数才是直觉上的编号。
+     ⚠️ 必须在**push 之前**调用（本函数只数当前数组里已有的，不含正在造的这个）。 */
+  function nextSystemName(kind) {
+    var n = 0;
+    for (var i = 0; i < systems.length; i++) {
+      var s0 = systems[i];
+      if (s0 && sysKind(s0) === kind) n++;
+    }
+    return (kind === 'frames' ? 'Frame Sequence ' : 'Particle System ') + (n + 1);
+  }
+
   function newFramesSystem(index) {
     var s = newSystem(index);
     s.kind = 'frames';
-    s.name = 'Frame Sequence ' + (index + 1);
+    s.name = nextSystemName('frames');
     /* 序列帧不跑模拟，但时间轴上仍要有一条自己的轨道（时长按帧数算，见 naturalDuration）。
        把发射相关的默认值收干净，避免万一有代码路径读了它而给出怪值。 */
     s.emission.mode = 'burst';
@@ -29095,8 +29109,12 @@ window.addEventListener('unhandledrejection', function (event) {
   }
 
   function addSystem() {
+    /* 名字按「已有粒子系统数量 + 1」取（见 nextSystemName），
+       **必须在 push 之前**算 —— 之后算会把刚加的自己也数进去。 */
+    var newName = nextSystemName('particle');
     systems.push(newSystem(systems.length));
     current = systems.length - 1;
+    sys().name = newName;
     syncSims();
     /* 同上（2026-12-17）：新增系统会让**别的系统**的目标下拉多出一个候选，
        所以面板要重建 */
