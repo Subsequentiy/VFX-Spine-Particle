@@ -4103,23 +4103,10 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
            样式和它同款（`.pt-btn`），用来显示 / 隐藏那张预设库浮层。 -->
       <button class="pt-btn" id="pt-preset-toggle" type="button"
         aria-pressed="false" aria-controls="pt-preset" aria-label="显示 / 隐藏预设库">预设库</button>
-      <button class="pt-btn" id="pt-bg-pick" type="button">背景</button>
-      <button class="pt-btn pt-iconbtn pt-bg-toggle pt-bg-eye" id="pt-bg-toggle" type="button" disabled aria-pressed="false" aria-label="显示 / 隐藏背景图层">
-        <svg class="pt-eye-open" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-          <path d="M1 8c2.3-3.6 4.6-5.2 7-5.2S12.7 4.4 15 8c-2.3 3.6-4.6 5.2-7 5.2S3.3 11.6 1 8Z" fill="none" stroke="currentColor" stroke-width="1.3"/>
-          <circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/>
-        </svg>
-        <svg class="pt-eye-shut" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-          <path d="M2 5.4c1.7 1.7 3.7 2.5 6 2.5s4.3-.8 6-2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-          <path d="M4.3 9.6 3.1 11.3M8 10.5v2M11.7 9.6l1.2 1.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-        </svg>
-      </button>
-      <button class="pt-btn pt-iconbtn" id="pt-bg-clear" type="button" disabled aria-label="清除当前背景图层">
-        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
-          <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-        </svg>
-      </button>
-      <!-- 2026-11-03 第二十四轮：Spine 版本 / 导出 Spine 按钮搬进右栏底部的
+      <!-- 背景的三颗按钮（背景 / 眼睛 / ✕）2026-12-18 按用户要求**整块删掉**：
+           导入背景图 / 清除背景图 挪到「对象属性」里背景那一行的参数区
+           （`bgPropsHtml` 里的「导入背景图」「清除背景图」），
+           显示 / 隐藏 靠列表里背景行右边那颗胶囊开关。 -->      <!-- 2026-11-03 第二十四轮：Spine 版本 / 导出 Spine 按钮搬进右栏底部的
            「导出设置」组（见下面 #pt-export-group），标题栏只留背景那三颗按钮。 -->
     </div>
   </div>
@@ -16328,10 +16315,18 @@ window.addEventListener('unhandledrejection', function (event) {
      参数区切成背景的参数）。和 `current`（选中哪个粒子系统）互斥，见 setBgSelected。 */
   var bgSelected = false;
 
-  var bgLayer = {
-    url: '', img: null, name: '', show: true,
-    scale: 1, offsetX: 0, offsetY: 0, alpha: 1
-  };
+  /* 背景状态的工厂（2026-12-18）：`clearBackground` / 历史恢复都用它重建 ——
+     集中一处就不会出现「加了新字段、某条路径忘了带上」那种漏洞。
+     缩放 X / Y（原来的单值「大小」改成「缩放」）、等比锁、旋转（度）、
+     位置偏移（世界单位）、不透明度。 */
+  function newBgLayerState() {
+    return {
+      url: '', img: null, name: '', show: true,
+      scaleX: 1, scaleY: 1, scaleLocked: true, rotation: 0,
+      offsetX: 0, offsetY: 0, alpha: 1
+    };
+  }
+  var bgLayer = newBgLayerState();
   /* 背景图解码令牌：只有最后一次 setBackground 的解码结果才允许落到 bgLayer 上 */
   var bgLoadToken = 0;
   /* 下限放到 0.05：背景图按 1 图素 = 1 世界单位铺开，一张 2K/4K 的参考图
@@ -20410,11 +20405,13 @@ window.addEventListener('unhandledrejection', function (event) {
     if (iw <= 0 || ih <= 0) return;
     /* 1 个图素 = 1 个世界单位；不做 contain / cover 那套重新定框，
        否则非正方形的图会被缩成一个反直觉的尺寸。
-       大小倍率 `scale` 再乘上去（2026-12-18 按用户要求加的参数）。 */
-    var sc = Number(bgLayer.scale);
-    if (!isFinite(sc) || sc <= 0) sc = 1;
-    var dw = iw * zoom * sc;
-    var dh = ih * zoom * sc;
+       再乘上背景自己的缩放 X / Y（2026-12-18 按用户要求：单值「大小」→「缩放」XY）。 */
+    var scx = Number(bgLayer.scaleX);
+    var scy = Number(bgLayer.scaleY);
+    if (!isFinite(scx) || scx <= 0) scx = 1;
+    if (!isFinite(scy) || scy <= 0) scy = 1;
+    var dw = iw * zoom * scx;
+    var dh = ih * zoom * scy;
     /* 位置偏移是世界单位，换算成屏幕像素时乘 zoom；
        Y 方向要取负 —— 屏幕 y 向下为正，而世界 y 向上为正（和粒子一致）。 */
     var ox = (Number(bgLayer.offsetX) || 0) * zoom;
@@ -20423,11 +20420,16 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!isFinite(al)) al = 1;
     al = Math.max(0, Math.min(1, al));
     if (al <= 0.002) return;                 /* 完全透明就别画了 */
+    /* 旋转（度）：绕背景中心转。取负号让它和粒子那边「正数 = 逆时针」一致
+       （屏幕 y 向下为正，数学上的正向旋转在画布上是负角度）。 */
+    var rot = (Number(bgLayer.rotation) || 0) * Math.PI / 180;
     ctx.save();
     ctx.globalAlpha = al;
     ctx.globalCompositeOperation = 'source-over';
+    ctx.translate(cx + ox, cy - oy);
+    if (rot) ctx.rotate(-rot);
     /* 图片按屏幕坐标画，不做世界坐标的 y 翻转，免得背景上下颠倒 */
-    ctx.drawImage(img, cx - dw / 2 + ox, cy - dh / 2 - oy, dw, dh);
+    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
     ctx.restore();
   }
 
@@ -26732,14 +26734,11 @@ window.addEventListener('unhandledrejection', function (event) {
           '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
         '</div>';
     }
-    /* 布局照「对象属性」里粒子那几行（用户图 2）：
-         位置  [X] [Y]  ↺
-         大小  [值]     ↺
-         透明度[值]     ↺
-       位置用 `.pt-xy-field`（标签 / 两个框并排 / 18px 复位）——
-       和粒子的「位置」「缩放」那一行**逐像素同款**。 */
-    return '<div class="pt-field full"><span class="pt-hint" id="pt-bg-hint">还没有载入背景图层</span></div>' +
-      '<div class="pt-field pt-xy-field">' +
+    /* 布局照「对象属性」里粒子那几行 —— 位置 / 缩放（带等比锁）/ 旋转 / 透明度，
+       位置和缩放都是「一行两个框 + 一颗 ↺」。
+       ⚠️ 这里不再有「还没有载入背景图层」提示（2026-12-18 按用户要求删除），
+          也不再有「适配画面」（同轮按用户要求删除功能）。 */
+    return '<div class="pt-field pt-xy-field">' +
         '<span class="pt-label">位置</span>' +
         '<span class="pt-inline">' +
           '<input class="pt-num" type="number" step="1" data-bg-param="offsetX" aria-label="背景位置 X">' +
@@ -26748,10 +26747,31 @@ window.addEventListener('unhandledrejection', function (event) {
         '<button class="pt-pos-reset" type="button" data-bg-reset="offset" aria-label="背景位置复位（X / Y 都回到 0）">' +
           '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
       '</div>' +
-      row('大小', 'scale', '背景大小倍率', 'step="0.01" min="0.01"') +
+      /* 缩放：和粒子的「缩放」同一结构 —— 标签后面紧跟一把等比锁，
+         再是两个框 + 一颗 ↺（X / Y 一起归 1）。 */
+      '<div class="pt-field pt-xy-field">' +
+        '<span class="pt-label pt-scale-label">缩放' +
+        '<button class="pt-scale-lock' + (bgLayer.scaleLocked ? ' is-locked' : '') + '" type="button" id="pt-bg-scale-lock" data-bg-scale-lock aria-label="锁定背景 XY 等比缩放">' +
+        '<svg class="pt-scale-lock-icon" viewBox="0 0 16 16" aria-hidden="true">' +
+        '<rect x="3.5" y="7" width="9" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.2"></rect>' +
+        '<path class="pt-scale-lock-shackle" d="M5.6 7V4.8a2.4 2.4 0 0 1 4.8 0V7" fill="none" stroke="currentColor" stroke-width="1.2"></path>' +
+        '</svg>' +
+        '</button>' +
+        '</span>' +
+        '<span class="pt-inline">' +
+          '<input class="pt-num" type="number" step="0.01" min="0.01" data-bg-param="scaleX" aria-label="背景缩放 X">' +
+          '<input class="pt-num" type="number" step="0.01" min="0.01" data-bg-param="scaleY" aria-label="背景缩放 Y">' +
+        '</span>' +
+        '<button class="pt-pos-reset" type="button" data-bg-reset="scale" aria-label="背景缩放复位（X / Y 都回到 1）">' +
+          '<span class="pt-pos-reset-icon" aria-hidden="true">&#8634;</span></button>' +
+      '</div>' +
+      row('旋转', 'rotation', '背景旋转（度）', 'step="1"') +
       row('透明度', 'alpha', '背景透明度（%）', 'step="1" min="0" max="100"') +
-      '<div class="pt-field full">' +
-        '<button class="pt-btn" id="pt-bg-fit" type="button">适配画面</button>' +
+      /* 导入 / 清除背景图（2026-12-18 按用户要求：工具栏那三颗删掉之后，
+         这两件事挪到这里）。并排一行，各占一半。 */
+      '<div class="pt-project-row">' +
+        '<button class="pt-btn" id="pt-bg-pick2" type="button">导入背景图</button>' +
+        '<button class="pt-btn" id="pt-bg-clear2" type="button">清除背景图</button>' +
       '</div>';
   }
 
@@ -28920,7 +28940,9 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!dom.list) return;
     var html = '';
     systems.forEach(function (s, i) {
-      html += '<div class="pt-item' + (i === current ? ' active' : '') + '" data-index="' + i + '">' +
+      /* ⚠️ 选中「背景」那一行时，系统行**不能**同时高亮（2026-12-18 按用户要求修
+         「粒子层和背景层为啥会同时出现选中」）—— 两者互斥，bgSelected 时系统行一律不高亮。 */
+      html += '<div class="pt-item' + ((i === current && !bgSelected) ? ' active' : '') + '" data-index="' + i + '">' +
         '<span class="pt-item-dot" style="opacity:' + (s.visible ? 1 : 0.25) + '"></span>' +
         '<span class="pt-item-name">' + escapeHtml(s.name) + '</span>' +
         '<label class="pt-switch"><input type="checkbox" data-eye="' + i + '" aria-label="显示 / 隐藏"' + (s.visible ? ' checked' : '') + '><i></i></label>' +
@@ -31401,7 +31423,9 @@ window.addEventListener('unhandledrejection', function (event) {
      所以不走 `data-path` 那套协议 —— 用 `data-bg-param` 专用属性，
      由 `onBgParamChanged` 一处收口，再配 `syncBgControls()` 回填。 */
   var BG_PARAM_DEF = {
-    scale:   { def: 1, min: 0.01, pct: false },
+    scaleX:  { def: 1, min: 0.01, pct: false },
+    scaleY:  { def: 1, min: 0.01, pct: false },
+    rotation:{ def: 0, min: -1e9, pct: false },
     offsetX: { def: 0, min: -1e9, pct: false },
     offsetY: { def: 0, min: -1e9, pct: false },
     alpha:   { def: 1, pct: true }
@@ -31423,14 +31447,7 @@ window.addEventListener('unhandledrejection', function (event) {
     Array.prototype.forEach.call(document.querySelectorAll('#particle-view [data-bg-reset]'), function (btn) {
       btn.disabled = !has;
     });
-    var fit = document.getElementById('pt-bg-fit');
-    if (fit) fit.disabled = !has;
-    var hint = document.getElementById('pt-bg-hint');
-    if (hint) {
-      hint.textContent = has
-        ? ('当前：' + (bgLayer.name || '背景') + '（' + (bgLayer.show ? '显示中' : '已隐藏') + '）')
-        : '还没有载入背景图层';
-    }
+
   }
 
   function onBgParamChanged(event) {
@@ -31443,54 +31460,26 @@ window.addEventListener('unhandledrejection', function (event) {
     var v = parseFloat(el.value);
     if (!isFinite(v)) return true;
     if (d.pct) v = Math.max(0, Math.min(1, v / 100));
-    else if (key === 'scale') v = Math.max(0.01, v);
+    else if (key === 'scaleX' || key === 'scaleY') v = Math.max(0.01, v);
     bgLayer[key] = v;
+    /* 等比锁（2026-12-18）：锁着时改一个轴，另一个跟着变 —— 和粒子那边同一套语义。
+       ⚠️ 直接写模型、不派发事件（否则两边互相触发）。 */
+    if (bgLayer.scaleLocked && (key === 'scaleX' || key === 'scaleY')) {
+      bgLayer[key === 'scaleX' ? 'scaleY' : 'scaleX'] = v;
+    }
     draw();
     syncBgControls();
     return true;
   }
 
+  /* 背景状态变了之后要刷的东西（2026-12-18 改造后）：
+     · 参数区那几行（`syncBgControls`）
+     · 列表里背景那一行的圆点 / 眼睛状态（`renderPoint`…见 renderList）
+     工具栏那三颗「背景 / 眼睛 / ✕」按钮已经按用户要求删掉了，
+     所以这里不再操作它们。 */
   function syncBgButtons() {
-    var pick = dom.bgPick;
-    var toggle = dom.bgToggle;
-    var clear = dom.bgClear;
-    var has = !!bgLayer.img;
-    if (pick) {
-    }
-    if (toggle) {
-      toggle.disabled = !has;
-      toggle.classList.toggle('on', has && bgLayer.show);
-      /* 闭眼 = 背景被藏起来了。没载入时也按「藏起来」画，和禁用态一致。 */
-      toggle.classList.toggle('is-hidden', !(has && bgLayer.show));
-      toggle.setAttribute('aria-pressed', has && bgLayer.show ? 'true' : 'false');
-      toggle.setAttribute('aria-label', has
-        ? (bgLayer.show ? '隐藏背景图层' : '显示背景图层')
-        : '显示 / 隐藏背景图层');
-    }
-    if (clear) {
-      clear.disabled = !has;
-    }
-    /* 顺便把背景的参数框 + 列表里那一行也刷一遍（2026-12-18）：
-       syncBgButtons 本来就有 5 个调用点（载入 / 显隐 / 清除 / 初始化…），
-       挂在这里就不用挨个再去补。 */
     syncBgControls();
-    if (typeof renderList === 'function' && dom.list) {
-      /* 列表里「背景」那一行的圆点 / 眼睛状态要跟着 bgLayer 变；
-         但**只在它自己需要变的时候**才重画，避免和用户正在改名的行打架。 */
-      var bgRow = dom.list.querySelector('[data-bg-row]');
-      var wantOn = !!(bgLayer.img && bgLayer.show);
-      var cls = 'pt-item pt-bg-item' + (bgSelected ? ' active' : '');
-      var dotOp = wantOn ? '1' : '0.25';
-      var nm = '背景';
-      var eye = bgRow ? bgRow.querySelector('[data-bg-eye]') : null;
-      var dirty = !bgRow || bgRow.className !== cls ||
-        (bgRow.querySelector('.pt-item-dot') || {}).style.opacity !== dotOp ||
-        (bgRow.querySelector('.pt-item-name') || {}).textContent !== nm ||
-        (eye && (eye.checked !== wantOn || eye.disabled !== !bgLayer.img));
-      if (dirty) renderList();
-    }
   }
-
   function setBackground(file) {
     if (!file || !/^image\//.test(file.type || '')) return;
     var url = URL.createObjectURL(file);
@@ -31510,7 +31499,8 @@ window.addEventListener('unhandledrejection', function (event) {
       bgLayer.name = file.name || 'background';
       bgLayer.show = true;
       /* 新图载入：参数回到默认（大小 1 / 位置 0 / 透明度 100），卡片里的框也一起刷 */
-      bgLayer.scale = 1; bgLayer.offsetX = 0; bgLayer.offsetY = 0; bgLayer.alpha = 1;
+      bgLayer.scaleX = 1; bgLayer.scaleY = 1; bgLayer.scaleLocked = true;
+      bgLayer.rotation = 0; bgLayer.offsetX = 0; bgLayer.offsetY = 0; bgLayer.alpha = 1;
       syncBgButtons();
       syncBgControls();
       /* 背景一挂上，录制分辨率就钉成背景尺寸（见 syncRecControls） */
@@ -31548,7 +31538,7 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!bgLayer.img) return;
     var name = bgLayer.name;
     if (bgLayer.url) { try { URL.revokeObjectURL(bgLayer.url); } catch (e) { /* ignore */ } }
-    bgLayer = { url: '', img: null, name: '', show: true };
+    bgLayer = newBgLayerState();
     syncBgButtons();
     /* 背景没了，录制分辨率回到下拉选的那一档 */
     syncRecControls();
@@ -36796,11 +36786,20 @@ window.addEventListener('unhandledrejection', function (event) {
         }
         return;
       }
-      if (event.target.closest('#pt-bg-fit')) {
-        fitBackgroundView();
+      /* 背景参数区里的两颗按钮 + 缩放锁（2026-12-18）：
+         导入 / 清除 从工具栏挪过来了；缩放锁 = bgLayer.scaleLocked。 */
+      if (event.target.closest('#pt-bg-pick2')) {
+        if (dom.bgInput) dom.bgInput.click();
+        return;
+      }
+      if (event.target.closest('#pt-bg-clear2')) {
+        clearBackground();
+        return;
+      }
+      if (event.target.closest('[data-bg-scale-lock]')) {
+        bgLayer.scaleLocked = !bgLayer.scaleLocked;
+        buildProps();            /* 锁的样式要跟着换（is-locked） */
         syncBgControls();
-        draw();
-        status('背景已适配画面', 1400);
         return;
       }
       var icr = event.target.closest('[data-img-color-reset]');
@@ -37221,9 +37220,9 @@ window.addEventListener('unhandledrejection', function (event) {
 
     /* 背景图层：单独的 file input，绝不能和粒子贴图那个混用，
        否则底图会被当成一张粒子贴图参与抽取。 */
-    if (dom.bgPick) dom.bgPick.addEventListener('click', function () { dom.bgInput.click(); });
-    if (dom.bgToggle) dom.bgToggle.addEventListener('click', toggleBackground);
-    if (dom.bgClear) dom.bgClear.addEventListener('click', clearBackground);
+    /* 背景：导入 / 清除 在「对象属性 → 背景」那几行里（2026-12-18 按用户要求，
+       工具栏那三颗已删）。这两颗是**参数区动态生成**的，所以挂在右栏委托上
+       （见 click 委托里的 `#pt-bg-pick2` / `#pt-bg-clear2`），这里只留文件框。 */
     if (dom.bgInput) {
       dom.bgInput.addEventListener('change', function () {
         if (dom.bgInput.files && dom.bgInput.files.length) setBackground(dom.bgInput.files[0]);
@@ -37288,9 +37287,7 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.del = $('pt-del');
     dom.imgInput = $('pt-img-input');
     dom.framesInput = $('pt-frames-input');
-    dom.bgPick = $('pt-bg-pick');
-    dom.bgToggle = $('pt-bg-toggle');
-    dom.bgClear = $('pt-bg-clear');
+
     dom.bgInput = $('pt-bg-input');
     dom.fieldInput = $('pt-field-input');
     dom.trailInput = $('pt-trail-input');
@@ -37337,7 +37334,12 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 动画名（2026-11-12 起可双击改）也进撤销栈：改名不动粒子，
          但它是用户能看见的编辑动作，Ctrl+Z 该把它退回去。 */
       animNames: { born: animNames.born, idle: animNames.idle, die: animNames.die },
-      bg: { url: bgLayer.url, img: bgLayer.img, name: bgLayer.name, show: bgLayer.show },
+      bg: {
+      url: bgLayer.url, img: bgLayer.img, name: bgLayer.name, show: bgLayer.show,
+      scaleX: bgLayer.scaleX, scaleY: bgLayer.scaleY, scaleLocked: bgLayer.scaleLocked,
+      rotation: bgLayer.rotation, offsetX: bgLayer.offsetX, offsetY: bgLayer.offsetY,
+      alpha: bgLayer.alpha
+    },
       /* 轨道（2026-12-05）：拖节点 / 加点 / 删点都要能撤销 */
       tracks: clone(tracks),
       /* 碰撞体（2026-12-16 补）：**原来快照里没有它** —— 改碰撞体的数值
@@ -37403,12 +37405,22 @@ window.addEventListener('unhandledrejection', function (event) {
     current = Math.max(0, Math.min(systems.length - 1, snap.current | 0));
     /* 循环预热缓存按系统 id 存，系统整体换过之后旧的一律作废 */
     loopCache = Object.create(null);
-    bgLayer = {
-      url: snap.bg ? snap.bg.url : '',
-      img: snap.bg ? snap.bg.img : null,
-      name: snap.bg ? snap.bg.name : '',
-      show: snap.bg ? snap.bg.show : true
-    };
+    /* 背景的全部参数（2026-12-18 加了 XY 缩放 / 锁 / 旋转 / 位置 / 透明度）——
+       用工厂打底，再按快照覆盖，漏带字段也不会变成 undefined。 */
+    bgLayer = newBgLayerState();
+    if (snap.bg) {
+      bgLayer.url = snap.bg.url || '';
+      bgLayer.img = snap.bg.img || null;
+      bgLayer.name = snap.bg.name || '';
+      bgLayer.show = snap.bg.show !== false;
+      if (snap.bg.scaleX != null) bgLayer.scaleX = snap.bg.scaleX;
+      if (snap.bg.scaleY != null) bgLayer.scaleY = snap.bg.scaleY;
+      if (snap.bg.scaleLocked != null) bgLayer.scaleLocked = !!snap.bg.scaleLocked;
+      if (snap.bg.rotation != null) bgLayer.rotation = snap.bg.rotation;
+      if (snap.bg.offsetX != null) bgLayer.offsetX = snap.bg.offsetX;
+      if (snap.bg.offsetY != null) bgLayer.offsetY = snap.bg.offsetY;
+      if (snap.bg.alpha != null) bgLayer.alpha = snap.bg.alpha;
+    }
     imagesSig = null;
     spriteCacheReset();
     /* 轨道跟着快照一起回来（2026-12-05）。允许恢复成空表 —— 用户可能是
@@ -37664,6 +37676,9 @@ window.addEventListener('unhandledrejection', function (event) {
          用户也可以手动改成别的（第五十一轮用户要求）。
        - 背景：只要导入了就录（第五十一轮用户要求删掉勾选，「默认就是录上」）。 */
     var size = recTargetSize();
+    /* 录不录背景 = **背景那一行的开关是否打开**（2026-12-18 按用户要求：
+       「录制视频的时候会检测背景层的开关状态，打开的情况下会录制背景，关闭的情况不会录制背景」）。
+       没载入图 → 开关本身就是禁用态，这里自然 false。 */
     var withBg = !!(bgLayer.img && bgLayer.show);
 
     /* 上一次拖动可能还压着一次没落的 seek：先落定再记时间，录完才回到用户看到的那一帧
@@ -38006,7 +38021,9 @@ window.addEventListener('unhandledrejection', function (event) {
   _bg: function () {
     return {
       name: bgLayer.name, show: bgLayer.show, loaded: !!bgLayer.img,
-      scale: bgLayer.scale, offsetX: bgLayer.offsetX, offsetY: bgLayer.offsetY, alpha: bgLayer.alpha
+      scaleX: bgLayer.scaleX, scaleY: bgLayer.scaleY, scaleLocked: bgLayer.scaleLocked,
+    rotation: bgLayer.rotation,
+    offsetX: bgLayer.offsetX, offsetY: bgLayer.offsetY, alpha: bgLayer.alpha
     };
   },
   setBgParam: function (key, value) {
@@ -38014,8 +38031,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var v = Number(value);
     if (!isFinite(v)) return false;
     if (BG_PARAM_DEF[key].pct) v = Math.max(0, Math.min(1, v));
-    else if (key === 'scale') v = Math.max(0.01, v);
+    else if (key === 'scaleX' || key === 'scaleY') v = Math.max(0.01, v);
     bgLayer[key] = v;
+    if (bgLayer.scaleLocked && (key === 'scaleX' || key === 'scaleY')) {
+      bgLayer[key === 'scaleX' ? 'scaleY' : 'scaleX'] = v;
+    }
     syncBgControls();
     draw();
     return true;
