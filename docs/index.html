@@ -18956,6 +18956,46 @@ window.addEventListener('unhandledrejection', function (event) {
     'ease-out': [0, 0, 0.58, 1],
     'ease-in-out': [0.42, 0, 0.58, 1]
   };
+  /* ===== 插值方式与缓动**按通道独立**（2026-12-18 按用户要求）=====
+     用户原话：「当我把位置的关键帧曲线改成直线后，旋转关键帧曲线原本是贝塞尔也会变成直线」
+     —— 根因是 `keys.interp` / `keys.ease` 原来是**全局一份**，改一个通道影响所有通道。
+     模型改成 per-channel，同时**兼容旧数据**（旧的字符串 / 数组自动按「所有通道都用它」解释）。 */
+  function keyInterpOf(s, ch) {
+    var v = s && s.keys && s.keys.interp;
+    if (v && typeof v === 'object') return (v[ch] === 'bezier') ? 'bezier' : 'linear';
+    return (v === 'bezier') ? 'bezier' : 'linear';
+  }
+  function keyEaseOf(s, ch) {
+    var v = s && s.keys && s.keys.ease;
+    if (Array.isArray(v) && v.length >= 4) return v;
+    if (v && typeof v === 'object' && Array.isArray(v[ch]) && v[ch].length >= 4) return v[ch];
+    return KE_EASE_DEFAULT;
+  }
+  function keyInterpExpand(s) {
+    var o = {};
+    var old = (s.keys && typeof s.keys.interp === 'string') ? s.keys.interp : 'linear';
+    for (var i = 0; i < SYS_KEY_CH.length; i++) o[SYS_KEY_CH[i]] = (old === 'bezier') ? 'bezier' : 'linear';
+    return o;
+  }
+  function keyEaseExpand(s) {
+    var o = {};
+    var old = (s.keys && Array.isArray(s.keys.ease)) ? s.keys.ease : null;
+    for (var i = 0; i < SYS_KEY_CH.length; i++) o[SYS_KEY_CH[i]] = (old ? old.slice() : KE_EASE_DEFAULT.slice());
+    return o;
+  }
+  function keySetInterp(s, ch, mode) {
+    if (!s.keys) s.keys = {};
+    var v = s.keys.interp;
+    if (!v || typeof v !== 'object') { var ex = keyInterpExpand(s); s.keys.interp = ex; }
+    s.keys.interp[ch] = (mode === 'bezier') ? 'bezier' : 'linear';
+  }
+  function keySetEase(s, ch, ease) {
+    if (!s.keys) s.keys = {};
+    var v = s.keys.ease;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) { var ex2 = keyEaseExpand(s); s.keys.ease = ex2; }
+    s.keys.ease[ch] = [Number(ease[0]), Number(ease[1]), Number(ease[2]), Number(ease[3])];
+  }
+
   /* 当前缓动 → 预设名（对不上就自定义） */
   function kePresetName(ease) {
     if (!Array.isArray(ease)) return 'custom';
@@ -19024,7 +19064,8 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 两端外推：直接用最近的那一端（关键帧不做外插，和 Spine 的 hold 行为一致） */
     if (tt <= Number(arr[0][0])) return arr[0].slice(1);
     if (tt >= Number(arr[n - 1][0])) return arr[n - 1].slice(1);
-    var bez = (s.keys && s.keys.interp === 'bezier');
+    /* 按通道取插值方式与缓动（2026-12-18，per-channel；旧数据自动兼容） */
+    var bez = (keyInterpOf(s, ch) === 'bezier');
     if (bez) {
       /* 贝塞尔 = 标准 cubic-bezier **缓动**（2026-12-18 改成和 Spine 一致的语义）：
          每段内部把进度 p 先过一遍 ease(x1,y1,x2,y2)，再按这个进度线性插值各维度。
@@ -19033,8 +19074,7 @@ window.addEventListener('unhandledrejection', function (event) {
            · 这一版是一条独立可编辑的缓动曲线（就是 Spine 关键帧曲线面板那条），
              在「关键帧曲线」画布上拖两个控制点即可 —— 用户要的正是这个。
          `ease` 缺省用 ease-in-out 的常用值；越界值一律夹回 0..1（否则曲线会自交）。 */
-      var ease = (Array.isArray(s.keys.ease) && s.keys.ease.length >= 4)
-        ? s.keys.ease : KE_EASE_DEFAULT;
+      var ease = keyEaseOf(s, ch);
       for (var i2 = 1; i2 < n; i2++) {
         if (tt <= Number(arr[i2][0])) {
           var a2 = arr[i2 - 1], b2 = arr[i2];
@@ -23456,13 +23496,24 @@ window.addEventListener('unhandledrejection', function (event) {
   function kfCurveVisible() {
     var s = sys();
     if (!s || !sysHasKeys(s)) return false;
-    /* ⚠️ 必须是**当前系统**的关键帧被选中（2026-12-18 修）：
-       切换系统后 keySel 里还留着上一个系统的选中项 —— 只判 length 的话
-       新系统上也会冒出这块曲线（用户会以为「没框选也显示」）。 */
+    /* ⚠️ 需要**选中至少 2 个当前系统的关键帧**（2026-12-18 按用户要求
+       「只选 1 个关键帧时，不显示曲线」）：
+       曲线描述的是「两点之间怎么走」—— 只选一个点时没有段可看。
+       同时必须是**当前系统**的关键帧（切换系统后 keySel 里还留着上一个系统的
+       选中项，只判 length 会让新系统上凭空冒出这块曲线）。 */
+    /* ⚠️ 只数**确实还存在**的选中项（2026-12-18 修）：keySel 里可能留着
+       已经被删掉 / 被新数据顶掉的旧点（导入工程、删点之后都发生过），
+       只判「通道里有数据」的话，一个点的工程也会被算成「选中了 2 个」。 */
+    var n = 0;
     for (var i = 0; i < keySel.length; i++) {
-      if (keySel[i].sys === current && sysKeysOf(s, keySel[i].ch).length) return true;
+      var selV = keySel[i];
+      if (selV.sys !== current) continue;
+      var arrV = sysKeysOf(s, selV.ch);
+      for (var j = 0; j < arrV.length; j++) {
+        if (Math.abs((Number(arrV[j][0]) || 0) - selV.t) <= 1e-6) { n++; break; }
+      }
     }
-    return false;
+    return n >= 2;
   }
 
   /* 选择集一变就要刷新「关键帧曲线」这一块（2026-12-18）：
@@ -23531,15 +23582,19 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!s || !chInfo) return '';
     var ch = chInfo.ch;
     var rng = kfCurveRange(s, ch);
-    var interp = (String(s.keys && s.keys.interp) === 'bezier') ? 'bezier' : 'linear';
-    var preset = kePresetName(s.keys && s.keys.ease);
+    /* 按**当前显示的那个通道**取插值与缓动（2026-12-18 per-channel）——
+       原来读的是全局的 keys.interp / keys.ease，于是「位置改直线、旋转跟着变直线」。 */
+    var interp = keyInterpOf(s, ch);
+    var preset = kePresetName(keyEaseOf(s, ch));
     function pk(id, label) {
       return '<option value="' + id + '"' + (preset === id ? ' selected' : '') + '>' + label + '</option>';
     }
     return '<div class="pt-kf-life" data-kf-life="1">' +
-      /* 标题后面**不再显示通道名**（2026-12-18 按用户要求「如图 1 后面不再显示位置」）——
-         曲线画的是哪个通道由「选中哪个通道的关键帧」决定，标题后面再挂一个灰字只是噪音。 */
-      '<div class="pt-kf-head"><span class="pt-kf-title">关键帧曲线</span></div>' +
+      /* 标题后面**显示当前通道名**（2026-12-18 按用户要求「把这个再加回来」）——
+         插值方式与缓动现在是**按通道独立**的（改位置不会影响旋转），
+         所以标题后面必须写清楚「现在编辑的是哪个通道」，否则用户不知道自己在改谁。 */
+      '<div class="pt-kf-head"><span class="pt-kf-title">关键帧曲线</span>' +
+        '<span class="pt-kf-sub">' + keyChLabel(ch) + '</span></div>' +
       /* 范围行（纵轴刻度，只影响显示）—— 和「生命周期内」的范围行同款 */
       '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
         '<input class="pt-num" type="number" step="1" data-kf-range="min" value="' + rng[0] + '" aria-label="曲线纵轴下限">' +
@@ -23632,6 +23687,43 @@ window.addEventListener('unhandledrejection', function (event) {
     return best;
   }
 
+  /* 缓动控制点（2026-12-18 按用户要求「开启贝塞尔以后没有小手柄，不能调节」）：
+     对**每一段**给出两个控制点 P1 / P2 的屏幕坐标 ——
+       P1 = (t1 + dt·x1, v1 + dv·y1)
+       P2 = (t1 + dt·x2, v1 + dv·y2)
+     和 Spine 的关键帧曲线一样：两个手柄夹着这一段，拖它们就能调出缓入缓出。
+     线性时返回空（线性没有手柄可调）。 */
+  function kfEaseHandles(g) {
+    if (!g || !g.s) return [];
+    if (keyInterpOf(g.s, g.ch) !== 'bezier') return [];
+    var ease = keyEaseOf(g.s, g.ch);
+    var out = [];
+    for (var i = 0; i < g.arr.length - 1; i++) {
+      var a = g.arr[i], b = g.arr[i + 1];
+      var t1 = Number(a[0]) || 0, t2 = Number(b[0]) || 0;
+      var v1 = Number(a[1]) || 0, v2 = Number(b[1]) || 0;
+      var dt = t2 - t1, dv = v2 - v1;
+      if (dt <= 1e-9) continue;
+      /* ⚠️ `g.cx` 吃的是**帧号**（它的内部是 (f - f0)/spanF），
+         所以控制点的时间要先 keyFrameOf 换成帧号再传 —— 直接传秒的话
+         手柄会画到画布最左边（我第一版就踩了这个）。 */
+      out.push({ seg: i, cp: 1, x: g.cx(keyFrameOf(t1 + dt * clamp(ease[0], 0, 1))), y: g.cy(v1 + dv * Number(ease[1])) });
+      out.push({ seg: i, cp: 2, x: g.cx(keyFrameOf(t1 + dt * clamp(ease[2], 0, 1))), y: g.cy(v1 + dv * Number(ease[3])) });
+    }
+    return out;
+  }
+  /* 命中缓动控制点（半径 9，比关键帧方块略大 —— 手柄更小，得给够容差） */
+  function kfEaseHit(g, x, y) {
+    var hs = kfEaseHandles(g);
+    var best = null, bestD = 9;
+    for (var i = 0; i < hs.length; i++) {
+      var ddx = x - hs[i].x, ddy = y - hs[i].y;
+      var dd = Math.sqrt(ddx * ddx + ddy * ddy);
+      if (dd < bestD) { bestD = dd; best = hs[i]; }
+    }
+    return best;
+  }
+
   /* 画关键帧曲线（2026-12-18 按用户要求把「线性 / 贝塞尔」那颗按钮那一行改成
      一条真的曲线）。
      ⚠️ 用户对比 Spine 后要求「一条曲线就行（现在有两条）」→ **只画一条**，
@@ -23704,21 +23796,31 @@ window.addEventListener('unhandledrejection', function (event) {
         ctx.stroke();
       }
     }
-    /* 只有**一个**关键帧时（2026-12-18 按用户要求「框选一个关键帧时关键帧曲线
-       也要出现」）：画一条穿过它的水平虚线。
-       一个点时没有「段」可连、画布上只剩一颗方块，看着像是「没画出来」——
-       虚线提示「轨迹就是这一条，再打一个点就成形」。 */
-    if (arr.length === 1) {
-      var oneY = cy(Number(arr[0][1]) || 0);
+    /* 缓动控制点（贝塞尔时才有，2026-12-18 按用户要求「开启贝塞尔以后没有小手柄，
+       不能调节」）：每段两个空心圆 + 从锚点引出的虚线 —— 拖它们即可调缓入缓出。 */
+    var ehs = kfEaseHandles(g);
+    for (var ehi = 0; ehi < ehs.length; ehi++) {
+      var eh = ehs[ehi];
+      var anchor = (eh.cp === 1) ? arr[eh.seg] : arr[eh.seg + 1];
+      if (!anchor) continue;
+      var axp = cx(keyFrameOf(anchor[0])), ayp = cy(Number(anchor[1]) || 0);
       ctx.save();
-      if (ctx.setLineDash) ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = 'rgba(255,255,255,.3)';
-      ctx.lineWidth = 1.2;
+      if (ctx.setLineDash) ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(244,114,182,.5)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(PADX, oneY);
-      ctx.lineTo(W - PADX, oneY);
+      ctx.moveTo(axp, ayp);
+      ctx.lineTo(eh.x, eh.y);
       ctx.stroke();
       if (ctx.setLineDash) ctx.setLineDash([]);
+      /* 手柄本体：空心圆（内部填画布底色，压在曲线上也看得清） */
+      ctx.beginPath();
+      ctx.arc(eh.x, eh.y, 3.6, 0, Math.PI * 2);
+      ctx.fillStyle = '#0a0c11';
+      ctx.fill();
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
       ctx.restore();
     }
     /* 关键帧手柄：**方块**（照 Spine 的关键帧曲线，图 2 / 图 3）；
@@ -27891,6 +27993,24 @@ window.addEventListener('unhandledrejection', function (event) {
     dom.right.addEventListener('pointerdown', function (event) {
       var cv = event.target.closest ? event.target.closest('canvas[data-kf-curve]') : null;
       if (!cv) return;
+      /* ⚠️ **先判缓动控制点**（2026-12-18 按用户要求「开启贝塞尔以后没有小手柄，
+         不能调节」）：手柄画在曲线上、比关键帧方块更小，命中半径也小，
+         但它在「同一段」里离锚点可能很近 —— 先判它才不会被锚点抢走。 */
+      var gcp = kfCurveGeom(cv);
+      if (gcp) {
+        var rcp = cv.getBoundingClientRect();
+        var cpHit = kfEaseHit(gcp, event.clientX - rcp.left, event.clientY - rcp.top);
+        if (cpHit) {
+          event.preventDefault();
+          event.stopPropagation();
+          kfCurveDrag = {
+            cv: cv, kind: 'cp', s: gcp.s, ch: gcp.ch, seg: cpHit.seg, cp: cpHit.cp, geom: gcp
+          };
+          try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
+          drawKfCurve();
+          return;
+        }
+      }
       var hit = kfCurveHit(cv, event.clientX, event.clientY);
       if (!hit) return;
       event.preventDefault();
@@ -27901,7 +28021,7 @@ window.addEventListener('unhandledrejection', function (event) {
          被拖的那一维才是「当前焦点」，选中集里用通道 + 时间即可表示。 */
       keySel = [{ sys: current, ch: g0.ch, t: keySnapT(k0[0]) }];
       kfCurveDrag = {
-        cv: cv, arr: g0.arr, idx: hit.idx, dim: hit.dim, ch: g0.ch,
+        cv: cv, kind: 'key', arr: g0.arr, idx: hit.idx, dim: hit.dim, ch: g0.ch,
         origT: Number(k0[0]) || 0, geom: g0
       };
       try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (e) { /* ignore */ }
@@ -27919,6 +28039,36 @@ window.addEventListener('unhandledrejection', function (event) {
       var g = kfCurveGeom(d.cv) || d.geom;
       var rect = d.cv.getBoundingClientRect();
       var x = event.clientX - rect.left, y = event.clientY - rect.top;
+      /* ===== 拖**缓动控制点**（2026-12-18）=====
+         控制点落回「这一段」的归一化坐标就能反算出 x1/y1 或 x2/y2：
+           x = (t - t1) / (t2 - t1)          （时间比例，夹 0..1）
+           y = (v - v1) / (v2 - v1)          （值比例；这一段值没变化时 y 无从反算，保持原值）
+         于是拖手柄 = 直接改这一段的缓入缓出，改完立刻重画曲线。 */
+      if (d.kind === 'cp') {
+        var aSeg = g.arr[d.seg], bSeg = g.arr[d.seg + 1];
+        if (!aSeg || !bSeg) return;
+        var sT1 = Number(aSeg[0]) || 0, sT2 = Number(bSeg[0]) || 0;
+        var sV1 = Number(aSeg[1]) || 0, sV2 = Number(bSeg[1]) || 0;
+        var sDt = sT2 - sT1;
+        if (sDt <= 1e-9) return;
+        var pxT = g.frameAt(x) / SPINE_FPS;
+        var pxV = g.valAt(y);
+        var nx = clamp((pxT - sT1) / sDt, 0, 1);
+        var sDv = sV2 - sV1;
+        var curEase = keyEaseOf(d.s, d.ch).slice();
+        if (d.cp === 1) {
+          curEase[0] = nx;
+          if (Math.abs(sDv) > 1e-6) curEase[1] = (pxV - sV1) / sDv;
+        } else {
+          curEase[2] = nx;
+          if (Math.abs(sDv) > 1e-6) curEase[3] = (pxV - sV1) / sDv;
+        }
+        keySetEase(d.s, d.ch, curEase);
+        drawKfCurve();
+        scheduleResim();
+        draw();
+        return;
+      }
       var wantT = keySnapT(g.frameAt(x) / SPINE_FPS);   /* 时间：吸整数帧 */
       var wantV = g.valAt(y);                           /* 数值：跟着鼠标走，不夹 */
       /* 目标帧已被**别的**关键帧占着 → 时间保持不动，只改数值
@@ -35904,16 +36054,21 @@ window.addEventListener('unhandledrejection', function (event) {
           var gb = animBones[genName] || {};
           /* 缓动曲线（2026-12-18）：只有「贝塞尔」才写（线性交给 Spine 的默认直线）；
              `isLinear` 为真时 kfApplyEase 直接返回。 */
-          var kfEaseV = (Array.isArray(s.keys.ease) && s.keys.ease.length >= 4)
-            ? s.keys.ease : KE_EASE_DEFAULT;
-          var kfLin = (String(s.keys.interp) !== 'bezier');
+          /* 缓动 / 插值**按通道**取（2026-12-18）——
+             用户报「选了贝塞尔，导出还是直线」：那正是全局一份被别的通道改掉了。 */
+          var kfEasePS = keyEaseOf(s, 'position');
+          var kfEaseRS = keyEaseOf(s, 'rotation');
+          var kfEaseSS = keyEaseOf(s, 'scale');
+          var kfLinP = (keyInterpOf(s, 'position') !== 'bezier');
+          var kfLinR = (keyInterpOf(s, 'rotation') !== 'bezier');
+          var kfLinS = (keyInterpOf(s, 'scale') !== 'bezier');
           if (genKFData.tr.length) {
-            kfApplyEase(genKFData.tr, ver, function (o) { return [o.x, o.y]; }, kfEaseV, kfLin);
+            kfApplyEase(genKFData.tr, ver, function (o) { return [o.x, o.y]; }, kfEasePS, kfLinP);
             gb.translate = genKFData.tr;
             keyCount.tracks += 1; keyCount.frames += genKFData.tr.length;
           }
           if (genKFData.rot.length) {
-            kfApplyEase(genKFData.rot, ver, function (o) { return [o.angle]; }, kfEaseV, kfLin);
+            kfApplyEase(genKFData.rot, ver, function (o) { return [o.angle]; }, kfEaseRS, kfLinR);
             /* ⚠️ 旋转的键名**按版本**：3.8 是 `angle`、4.x 是 `value`（见 SPINE_VERSIONS）。
                直接写 `angle` 的话 4.x 的工程里那条轨会整个失效。 */
             gb.rotate = genKFData.rot.map(function (o) {
@@ -35926,7 +36081,7 @@ window.addEventListener('unhandledrejection', function (event) {
             keyCount.tracks += 1; keyCount.frames += gb.rotate.length;
           }
           if (genKFData.sc.length) {
-            kfApplyEase(genKFData.sc, ver, function (o) { return [o.x, o.y]; }, kfEaseV, kfLin);
+            kfApplyEase(genKFData.sc, ver, function (o) { return [o.x, o.y]; }, kfEaseSS, kfLinS);
             gb.scale = genKFData.sc;
             keyCount.tracks += 1; keyCount.frames += genKFData.sc.length;
           }
@@ -38002,8 +38157,10 @@ window.addEventListener('unhandledrejection', function (event) {
         if (kfPS && sysHasKeys(kfPS)) {
           var pv = String(kfPre.value || 'custom');
           if (pv !== 'custom' && KE_PRESETS[pv]) {
-            kfPS.keys.ease = KE_PRESETS[pv].slice();
-            kfPS.keys.interp = (pv === 'linear') ? 'linear' : 'bezier';
+            var kfCh3 = kfCurveChannel();
+            var kfChKey = kfCh3 ? kfCh3.ch : 'position';
+            keySetEase(kfPS, kfChKey, KE_PRESETS[pv]);
+            keySetInterp(kfPS, kfChKey, (pv === 'linear') ? 'linear' : 'bezier');
             buildProps();
             dopeSig = ''; syncDope();
             scheduleResim(); draw();
@@ -38422,7 +38579,10 @@ window.addEventListener('unhandledrejection', function (event) {
         var kfWant = kfBtn.getAttribute('data-kf-interp') === 'bezier' ? 'bezier' : 'linear';
         var kfS = sys();
         if (kfS && sysHasKeys(kfS)) {
-          kfS.keys.interp = kfWant;
+          /* ⚠️ 只改**当前曲线显示的那个通道**（2026-12-18 per-channel）：
+             以前写的是全局 `keys.interp`，改一个通道会把别的通道也变掉。 */
+          var kfCh2 = kfCurveChannel();
+          keySetInterp(kfS, kfCh2 ? kfCh2.ch : 'position', kfWant);
           buildProps();          /* 按钮高亮要跟着换 */
           dopeSig = '';
           syncDope();
@@ -38440,7 +38600,9 @@ window.addEventListener('unhandledrejection', function (event) {
       if (kfCopy) {
         var kfS2 = sys();
         if (kfS2 && sysHasKeys(kfS2)) {
-          kfClip = { ease: (kfS2.keys.ease || KE_EASE_DEFAULT).slice(), interp: kfS2.keys.interp || 'linear' };
+          var kfCh4 = kfCurveChannel();
+          var kfChKey4 = kfCh4 ? kfCh4.ch : 'position';
+          kfClip = { ease: keyEaseOf(kfS2, kfChKey4).slice(), interp: keyInterpOf(kfS2, kfChKey4) };
           status('已复制关键帧曲线', 1200);
         }
         return;
@@ -38449,8 +38611,10 @@ window.addEventListener('unhandledrejection', function (event) {
       if (kfPaste) {
         var kfS3 = sys();
         if (kfS3 && sysHasKeys(kfS3) && kfClip) {
-          kfS3.keys.ease = kfClip.ease.slice();
-          kfS3.keys.interp = kfClip.interp;
+          var kfCh5 = kfCurveChannel();
+          var kfChKey5 = kfCh5 ? kfCh5.ch : 'position';
+          keySetEase(kfS3, kfChKey5, kfClip.ease);
+          keySetInterp(kfS3, kfChKey5, kfClip.interp);
           buildProps();
           dopeSig = '';
           syncDope();
