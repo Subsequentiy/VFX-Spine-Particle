@@ -3648,6 +3648,87 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   .pt-body { grid-template-columns: minmax(0, 1fr) 276px; }
 }
 
+/* ===== 自建 HSVA 取色器（2026-12-18 按用户要求做成**通用组件**）=====
+   为什么自建：浏览器原生 `input[type=color]` 只有 RGB、**没有 Alpha**，
+   而且各平台长相完全不同（和工具的深色 UI 不搭）。自建的这套：
+     · 色相环 + 中心 SV 方块 + 色相条 + Alpha 条（棋盘格底）
+     · HEX / H / S / V / A 五个输入框双向同步
+     · 吸色：屏幕吸管（EyeDropper，Chromium 系）+ **画布吸色**（所有浏览器，可吸贴图/参考图）
+   接法（零侵入）：全局拦截 `input[type=color]` 的点击 → 打开本面板 →
+   用户改完把值写回那个 input 并派发 input/change 事件 —— 现有的
+   `onFieldInput` / `pathSet` 那套数据流**一行都不用改**。
+   面板本身是**单例**（DOM 只建一次，复用），`.cp-*` 前缀避免和别处撞名。 */
+.cp-panel {
+  position: fixed; z-index: 220; width: 268px; padding: 12px 12px 10px;
+  background: #10131a; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .55);
+  display: none;
+}
+.cp-panel.is-open { display: block; }
+.cp-wheel-wrap { position: relative; width: 244px; height: 244px; margin: 0 auto 10px; }
+.cp-wheel { display: block; width: 244px; height: 244px; cursor: crosshair; touch-action: none; }
+.cp-sv-wrap {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 108px; height: 108px; border-radius: 8px; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .18), 0 4px 14px rgba(0, 0, 0, .5);
+}
+.cp-sv { display: block; width: 108px; height: 108px; cursor: crosshair; touch-action: none; }
+.cp-bar-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.cp-bar-lab { flex: none; width: 34px; font-size: 11px; color: var(--muted); }
+.cp-bar-wrap {
+  position: relative; flex: 1 1 auto; height: 16px; border-radius: 5px; overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12);
+}
+.cp-bar { display: block; width: 100%; height: 16px; cursor: pointer; touch-action: none; }
+.cp-checker {
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(45deg, #2b303b 25%, transparent 25%),
+    linear-gradient(-45deg, #2b303b 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2b303b 75%),
+    linear-gradient(-45deg, transparent 75%, #2b303b 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+  background-color: #191d24;
+}
+.cp-bar-wrap.is-alpha { display: none; }
+.cp-bar-wrap.is-alpha.show { display: block; }
+.cp-foot { display: flex; align-items: center; gap: 6px; margin-top: 12px; }
+.cp-preview {
+  flex: none; width: 40px; height: 25px; border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22);
+}
+.cp-hex {
+  flex: 1 1 auto; min-width: 0; height: 25px; padding: 0 6px; text-align: right;
+  background: #0c0e13; color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+  font: 11px/23px var(--mono); font-family: var(--mono);
+}
+.cp-drop {
+  flex: none; width: 26px; height: 25px; padding: 0; display: grid; place-items: center;
+  background: #0c0e13; color: var(--muted); border: 1px solid var(--line);
+  border-radius: 6px; cursor: pointer;
+}
+.cp-drop:hover { color: var(--text); background: #161a21; }
+.cp-drop.on { color: #0b0c0f; background: var(--warn, #f0b862); border-color: var(--warn, #f0b862); }
+.cp-nums { display: flex; gap: 6px; margin-top: 8px; }
+.cp-nums label { flex: 1 1 0; display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: var(--dim); }
+.cp-nums input {
+  width: 100%; height: 22px; padding: 0 5px; text-align: right;
+  background: #0c0e13; color: var(--text); border: 1px solid var(--line);
+  border-radius: 5px; font-size: 11px; font-family: var(--mono);
+}
+/* 画布吸色模式：面板半透明 + 不挡事，鼠标变成十字 */
+.cp-picking .cp-panel { opacity: .35; pointer-events: none; }
+.cp-picking body, body.cp-picking { cursor: crosshair !important; }
+/* 吸色时跟在鼠标后面的那个小色块 + 放大镜提示 */
+.cp-probe {
+  position: fixed; z-index: 230; display: none; pointer-events: none;
+  padding: 3px 6px; border-radius: 6px; font-size: 10.5px; font-family: var(--mono);
+  background: #0b0c0f; color: var(--text); border: 1px solid var(--line);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .5);
+}
+.cp-probe.is-on { display: flex; align-items: center; gap: 6px; }
+.cp-probe i { display: block; width: 14px; height: 14px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
 </style>
 </head>
 <body>
@@ -4453,6 +4534,497 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
+<script>
+/* ===================================================================
+   自建 HSVA 取色器（2026-12-18 按用户要求做成**通用组件**）
+   -------------------------------------------------------------------
+   为什么要有这个：
+     · 浏览器原生 `input[type=color]` **没有 Alpha**，而且各平台长相不同；
+     · 工具里有 8 处颜色都用的是原生控件（网格 / 序列帧 / UV / 轨道 / 拖尾 /
+       拖尾色标 / 生命期内颜色块 / 贴图染色）—— 一套组件可以全部覆盖。
+
+   接法（**零侵入**，这是关键）：
+     全局在捕获阶段拦下 `input[type=color]` 的 pointerdown / click / keydown，
+     阻止浏览器弹原生取色器，改成弹这个面板；用户改完把值写回那个 input，
+     再派发 `input` + `change` 事件 —— 于是现有的 `onFieldInput` / `pathSet`
+     那套数据流**一行都不用改**。带 `data-cp-native="1"` 的 input 保持原生行为。
+
+   Alpha：
+     · 默认**不显示** Alpha 条（绝大多数位置的颜色模型就是 `#rrggbb`，没有 alpha）；
+     · input 上带 `data-cp-alpha="1"` 时显示 Alpha 条，并把 alpha 写进
+       `input.dataset.cpAlphaVal`（读取方自己决定怎么用，比如颜色键的 stops[i][2]）。
+       ⚠️ 两个名字**必须分开**：`data-cp-alpha` 是「这个框支持 alpha」的标记，
+          `cpAlphaVal` 才是**值** —— 早先图省事用了同一个名字，值一写就把标记覆盖掉，
+          于是 Alpha 条再也不会出现（实测踩到）。
+
+   吸色（两种）：
+     ① 屏幕吸管：`EyeDropper` API（只有 Chromium 系有，其它浏览器点它给提示）；
+     ② 画布吸色：进入「取色模式」，面板变半透明、鼠标变十字，点页面上任何
+        canvas（主画布 / 贴图 / 参考图）就吸那个像素 —— 所有浏览器都能用。
+        我们工具的贴图都是本地文件 / dataURL / blob，canvas 不会被跨域污染，
+        所以 getImageData 可用；万一失败会走 catch 并提示。
+   =================================================================== */
+(function () {
+  'use strict';
+
+  var PANEL_W = 268;
+  var root = null, wheel = null, sv = null, hue = null, alphaCv = null;
+  var preview = null, hexEl = null, probe = null;
+  var numH = null, numS = null, numV = null, numA = null;
+  var alphaWrap = null, dropScreen = null, dropCanvas = null;
+  var ctxW = null, ctxSV = null, ctxHue = null, ctxA = null;
+  var W = 244, SVW = 108, CXW = W / 2, CYW = W / 2, R_OUT = 118, R_IN = 96;
+  var dpr = 1;
+
+  var st = { h: 0, s: 1, v: 1, a: 1 };
+  var target = null;          /* 当前正在编辑的那个 input */
+  var open = false;
+  var picking = false;        /* 画布吸色模式 */
+  var pickMove = null, pickDown = null;
+
+  /* ---------- 颜色换算 ---------- */
+  function hsvToRgb(h, s, v) {
+    h = ((h % 360) + 360) % 360;
+    var c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+    var r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+  }
+  function rgbToHsv(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    var h = 0;
+    if (d > 1e-6) {
+      if (mx === r) h = ((g - b) / d) % 6;
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60; if (h < 0) h += 360;
+    }
+    return { h: h, s: mx <= 1e-6 ? 0 : d / mx, v: mx };
+  }
+  function toHex(rgb) {
+    return '#' + rgb.map(function (n) {
+      var s = Math.max(0, Math.min(255, Math.round(n))).toString(16);
+      return s.length < 2 ? '0' + s : s;
+    }).join('');
+  }
+  function parseHex(hex) {
+    var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!m) return null;
+    var s = m[1];
+    if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+    return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
+  }
+
+  /* ---------- 建 DOM（单例，只在第一次 open 时创建） ---------- */
+  function ensureDom() {
+    if (root) return;
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+
+    root = document.createElement('div');
+    root.className = 'cp-panel';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', '取色器');
+    root.innerHTML =
+      '<div class="cp-wheel-wrap">' +
+        '<canvas class="cp-wheel" width="' + (W * dpr) + '" height="' + (W * dpr) + '"></canvas>' +
+        '<div class="cp-sv-wrap"><canvas class="cp-sv" width="' + (SVW * dpr) + '" height="' + (SVW * dpr) + '"></canvas></div>' +
+      '</div>' +
+      '<div class="cp-bar-row"><span class="cp-bar-lab">色相</span>' +
+        '<div class="cp-bar-wrap"><canvas class="cp-bar" data-cp-hue width="400" height="32"></canvas></div></div>' +
+      '<div class="cp-bar-row"><span class="cp-bar-lab">Alpha</span>' +
+        '<div class="cp-bar-wrap is-alpha"><div class="cp-checker"></div>' +
+        '<canvas class="cp-bar" data-cp-alpha width="400" height="32" style="position:relative"></canvas></div></div>' +
+      '<div class="cp-foot">' +
+        '<div class="cp-preview"></div>' +
+        '<input class="cp-hex" spellcheck="false" aria-label="十六进制颜色">' +
+        '<button class="cp-drop" type="button" data-cp-drop title="吸屏幕上的颜色（需要浏览器支持 EyeDropper）">' +
+          '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M10.6 1.9a1.8 1.8 0 0 1 2.6 2.5l-1 1 .7.7-1.1 1.1-.7-.7-4.8 4.8-2.2.6.6-2.2L9.5 5l-.7-.7L9.9 3.2l.7.7 1-1Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>' +
+        '</button>' +
+        '<button class="cp-drop" type="button" data-cp-canvas title="从画布上吸色（点一下画布取像素）">' +
+          '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 14 6 3l2 .6L4.6 14.6 2 14Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="11.5" cy="6.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>' +
+        '</button>' +
+      '</div>' +
+      '<div class="cp-nums">' +
+        '<label>H<input data-cp-nh value="0" inputmode="numeric"></label>' +
+        '<label>S<input data-cp-ns value="100" inputmode="numeric"></label>' +
+        '<label>V<input data-cp-nv value="100" inputmode="numeric"></label>' +
+        '<label>A<input data-cp-na value="100" inputmode="numeric"></label>' +
+      '</div>';
+    document.body.appendChild(root);
+
+    probe = document.createElement('div');
+    probe.className = 'cp-probe';
+    probe.innerHTML = '<i></i><span></span>';
+    document.body.appendChild(probe);
+
+    wheel = root.querySelector('.cp-wheel');
+    sv = root.querySelector('.cp-sv');
+    hue = root.querySelector('[data-cp-hue]');
+    alphaCv = root.querySelector('[data-cp-alpha]');
+    preview = root.querySelector('.cp-preview');
+    hexEl = root.querySelector('.cp-hex');
+    numH = root.querySelector('[data-cp-nh]');
+    numS = root.querySelector('[data-cp-ns]');
+    numV = root.querySelector('[data-cp-nv]');
+    numA = root.querySelector('[data-cp-na]');
+    alphaWrap = root.querySelector('.is-alpha');
+    dropScreen = root.querySelector('[data-cp-drop]');
+    dropCanvas = root.querySelector('[data-cp-canvas]');
+
+    function setup(cv, w, h) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+      cv.style.width = w + 'px'; cv.style.height = h + 'px';
+      var c = cv.getContext('2d');
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return c;
+    }
+    ctxW = setup(wheel, W, W);
+    ctxSV = setup(sv, SVW, SVW);
+    ctxHue = setup(hue, 200, 16);
+    ctxA = setup(alphaCv, 200, 16);
+
+    /* ----- 交互 ----- */
+    drag(wheel, function (x, y) {
+      var ang = Math.atan2(y - CYW, x - CXW) * 180 / Math.PI + 90;
+      st.h = ((ang % 360) + 360) % 360;
+      paint();
+    });
+    drag(sv, function (x, y) {
+      st.s = Math.max(0, Math.min(1, x / SVW));
+      st.v = Math.max(0, Math.min(1, 1 - y / SVW));
+      paint();
+    });
+    drag(hue, function (x, y, r) { st.h = Math.max(0, Math.min(1, x / r.width)) * 360; paint(); });
+    drag(alphaCv, function (x, y, r) { st.a = Math.max(0, Math.min(1, x / r.width)); paint(); });
+
+    hexEl.addEventListener('input', function () {
+      var rgb = parseHex(hexEl.value);
+      if (!rgb) return;
+      var hsv = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+      st.h = hsv.h; st.s = hsv.s; st.v = hsv.v;
+      paint();
+    });
+    function editNum(el, apply) {
+      el.addEventListener('input', function () {
+        var v = parseFloat(el.value);
+        if (!isFinite(v)) return;
+        apply(v);
+        paint();
+      });
+    }
+    editNum(numH, function (v) { st.h = ((v % 360) + 360) % 360; });
+    editNum(numS, function (v) { st.s = Math.max(0, Math.min(1, v / 100)); });
+    editNum(numV, function (v) { st.v = Math.max(0, Math.min(1, v / 100)); });
+    editNum(numA, function (v) { st.a = Math.max(0, Math.min(1, v / 100)); });
+
+    dropScreen.addEventListener('click', function () {
+      if (typeof window.EyeDropper !== 'function') {
+        alert('这个浏览器不支持屏幕吸管（EyeDropper 只有 Chromium 内核的 Chrome / Edge / Opera 有）。\n\n' +
+          '可以改用它右边那颗「从画布吸色」—— 那个所有浏览器都能用。');
+        return;
+      }
+      try {
+        new window.EyeDropper().open().then(function (res) {
+          applyHex(res.sRGBHex);
+        }).catch(function () { /* 用户取消 */ });
+      } catch (e) { /* 忽略 */ }
+    });
+    dropCanvas.addEventListener('click', function () { startCanvasPick(); });
+
+    /* 阻止面板内的 pointerdown 传到 document（否则会被判成"点外面"而关掉） */
+    root.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    root.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    });
+  }
+
+  function drag(cv, handler) {
+    var on = false;
+    function at(e) {
+      var r = cv.getBoundingClientRect();
+      handler(e.clientX - r.left, e.clientY - r.top, r);
+    }
+    cv.addEventListener('pointerdown', function (e) {
+      if (!open) return;
+      e.preventDefault(); e.stopPropagation(); on = true;
+      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      at(e);
+    });
+    cv.addEventListener('pointermove', function (e) { if (!on) return; e.preventDefault(); at(e); });
+    cv.addEventListener('pointerup', function () { on = false; });
+    cv.addEventListener('pointercancel', function () { on = false; });
+  }
+
+  /* ---------- 绘制 ---------- */
+  function drawWheel() {
+    var c = ctxW;
+    if (!c) return;
+    c.clearRect(0, 0, W, W);
+    for (var i = 0; i < 360; i++) {
+      var a0 = (i - 0.7) * Math.PI / 180, a1 = (i + 0.7) * Math.PI / 180;
+      c.beginPath();
+      c.arc(CXW, CYW, R_OUT, a0, a1);
+      c.arc(CXW, CYW, R_IN, a1, a0, true);
+      c.closePath();
+      c.fillStyle = 'hsl(' + i + ',100%,50%)';
+      c.fill();
+    }
+    var ang = st.h * Math.PI / 180 - Math.PI / 2;
+    var rr = (R_OUT + R_IN) / 2;
+    var px = CXW + Math.cos(ang) * rr, py = CYW + Math.sin(ang) * rr;
+    c.beginPath(); c.arc(px, py, 7, 0, Math.PI * 2);
+    c.strokeStyle = '#fff'; c.lineWidth = 2.5; c.stroke();
+    c.beginPath(); c.arc(px, py, 7, 0, Math.PI * 2);
+    c.strokeStyle = 'rgba(0,0,0,.55)'; c.lineWidth = 1; c.stroke();
+  }
+  function drawSV() {
+    var c = ctxSV;
+    if (!c) return;
+    c.clearRect(0, 0, SVW, SVW);
+    c.fillStyle = 'hsl(' + st.h + ',100%,50%)';
+    c.fillRect(0, 0, SVW, SVW);
+    var gw = c.createLinearGradient(0, 0, SVW, 0);
+    gw.addColorStop(0, 'rgba(255,255,255,1)');
+    gw.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = gw; c.fillRect(0, 0, SVW, SVW);
+    var gb = c.createLinearGradient(0, 0, 0, SVW);
+    gb.addColorStop(0, 'rgba(0,0,0,0)');
+    gb.addColorStop(1, 'rgba(0,0,0,1)');
+    c.fillStyle = gb; c.fillRect(0, 0, SVW, SVW);
+    var px = st.s * SVW, py = (1 - st.v) * SVW;
+    c.beginPath(); c.arc(px, py, 6, 0, Math.PI * 2);
+    c.strokeStyle = '#fff'; c.lineWidth = 2.2; c.stroke();
+    c.beginPath(); c.arc(px, py, 6, 0, Math.PI * 2);
+    c.strokeStyle = 'rgba(0,0,0,.5)'; c.lineWidth = 1; c.stroke();
+  }
+  function drawHue() {
+    var c = ctxHue;
+    if (!c) return;
+    var g = c.createLinearGradient(0, 0, 200, 0);
+    for (var i = 0; i <= 6; i++) g.addColorStop(i / 6, 'hsl(' + (i * 60) + ',100%,50%)');
+    c.fillStyle = g; c.fillRect(0, 0, 200, 16);
+    var x = st.h / 360 * 200;
+    c.beginPath(); c.arc(x, 8, 7, 0, Math.PI * 2);
+    c.strokeStyle = '#fff'; c.lineWidth = 2.2; c.stroke();
+  }
+  function drawAlpha() {
+    var c = ctxA;
+    if (!c) return;
+    c.clearRect(0, 0, 200, 16);
+    var rgb = hsvToRgb(st.h, st.s, st.v);
+    var g = c.createLinearGradient(0, 0, 200, 0);
+    g.addColorStop(0, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0)');
+    g.addColorStop(1, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',1)');
+    c.fillStyle = g; c.fillRect(0, 0, 200, 16);
+    var x = st.a * 200;
+    c.beginPath(); c.arc(x, 8, 7, 0, Math.PI * 2);
+    c.strokeStyle = '#fff'; c.lineWidth = 2.2; c.stroke();
+    c.beginPath(); c.arc(x, 8, 7, 0, Math.PI * 2);
+    c.strokeStyle = 'rgba(0,0,0,.5)'; c.lineWidth = 1; c.stroke();
+  }
+
+  /* 重画 + 把值写回目标 input。
+     ⚠️ 不管是从面板里的输入框（HEX / H / S / V / A）改的，还是直接拖色相环 / SV /
+        滑条改的，**都要写回目标 input** —— 早先这里用 `silent` 把输入框那一路的写回
+        也一起跳过了，结果「在 HEX 框里打颜色」不会同步到外面（实测踩到）。 */
+  function paint() {
+    var rgb = hsvToRgb(st.h, st.s, st.v);
+    var hex = toHex(rgb);
+    if (preview) preview.style.background = 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + st.a + ')';
+    if (hexEl && hexEl !== document.activeElement) hexEl.value = hex;
+    if (numH && numH !== document.activeElement) numH.value = Math.round(st.h);
+    if (numS && numS !== document.activeElement) numS.value = Math.round(st.s * 100);
+    if (numV && numV !== document.activeElement) numV.value = Math.round(st.v * 100);
+    if (numA && numA !== document.activeElement) numA.value = Math.round(st.a * 100);
+    drawWheel(); drawSV(); drawHue(); if (alphaWrap && alphaWrap.classList.contains('show')) drawAlpha();
+    commit(hex);
+  }
+
+  function commit(hex) {
+    if (!target) return;
+    var showA = target.getAttribute('data-cp-alpha') === '1';
+    if (target.value !== hex) target.value = hex;
+    if (showA) target.dataset.cpAlphaVal = String(+st.a.toFixed(3));
+    try { target.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+    try { target.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+  }
+
+  /* ---------- 打开 / 关闭 / 定位 ---------- */
+  function readFrom(input) {
+    var rgb = parseHex(input.value) || [255, 255, 255];
+    var hsv = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+    st.h = hsv.h; st.s = hsv.s; st.v = hsv.v;
+    var a = parseFloat(input.dataset.cpAlphaVal);
+    st.a = isFinite(a) ? Math.max(0, Math.min(1, a)) : 1;
+  }
+
+  function place(anchor) {
+    var r = anchor.getBoundingClientRect();
+    var w = PANEL_W;
+    var h = root.offsetHeight || 400;
+    var gap = 10;
+    var left = r.right + gap;
+    if (left + w > window.innerWidth - 8) left = r.left - w - gap;
+    if (left < 8) left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left));
+    var top = r.top;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+    root.style.left = Math.round(left) + 'px';
+    root.style.top = Math.round(top) + 'px';
+  }
+
+  function openFor(input) {
+    ensureDom();
+    target = input;
+    readFrom(input);
+    var showA = input.getAttribute('data-cp-alpha') === '1';
+    alphaWrap.classList[showA ? 'add' : 'remove']('show');
+    root.classList.add('is-open');
+    open = true;
+    place(input);
+    paint();
+    /* 定位要在显示之后再量一次高度（首帧 offsetHeight 才是真值） */
+    place(input);
+  }
+
+  function close() {
+    if (!root) return;
+    root.classList.remove('is-open');
+    open = false;
+    target = null;
+    stopCanvasPick();
+  }
+
+  /* ---------- 吸色 ①：屏幕吸管已在上面的 bind 里 ---------- */
+
+  /* ---------- 吸色 ②：画布吸色（所有浏览器可用） ---------- */
+  function startCanvasPick() {
+    if (picking) { stopCanvasPick(); return; }
+    picking = true;
+    document.body.classList.add('cp-picking');
+    if (dropCanvas) dropCanvas.classList.add('on');
+    pickMove = function (e) {
+      var hex = readPixelAt(e.clientX, e.clientY);
+      if (!hex) { probe.classList.remove('is-on'); return; }
+      probe.classList.add('is-on');
+      probe.querySelector('i').style.background = hex;
+      probe.querySelector('span').textContent = hex.toUpperCase();
+      probe.style.left = Math.round(e.clientX + 14) + 'px';
+      probe.style.top = Math.round(e.clientY + 14) + 'px';
+    };
+    pickDown = function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var hex = readPixelAt(e.clientX, e.clientY);
+      stopCanvasPick();
+      if (hex) applyHex(hex);
+      return false;
+    };
+    window.addEventListener('pointermove', pickMove, true);
+    window.addEventListener('pointerdown', pickDown, true);
+  }
+
+  function stopCanvasPick() {
+    picking = false;
+    document.body.classList.remove('cp-picking');
+    if (dropCanvas) dropCanvas.classList.remove('on');
+    if (probe) probe.classList.remove('is-on');
+    if (pickMove) { window.removeEventListener('pointermove', pickMove, true); pickMove = null; }
+    if (pickDown) { window.removeEventListener('pointerdown', pickDown, true); pickDown = null; }
+  }
+
+  /* 读屏幕坐标下那个元素的像素颜色（找最近的 canvas） */
+  function readPixelAt(cx, cy) {
+    var el = document.elementFromPoint(cx, cy);
+    var cv = null, node = el;
+    while (node && node !== document.body) {
+      if (node.tagName === 'CANVAS') { cv = node; break; }
+      node = node.parentElement;
+    }
+    if (!cv) return null;
+    var r = cv.getBoundingClientRect();
+    var sx = Math.round((cx - r.left) / r.width * cv.width);
+    var sy = Math.round((cy - r.top) / r.height * cv.height);
+    try {
+      var d = cv.getContext('2d').getImageData(sx, sy, 1, 1).data;
+      if (!d || d[3] === 0) return null;
+      return toHex([d[0], d[1], d[2]]);
+    } catch (e) {
+      /* 跨域图会污染 canvas，这里静默失败（我们工具的贴图都是本地/ dataURL，一般不会） */
+      return null;
+    }
+  }
+
+  function applyHex(hex) {
+    var rgb = parseHex(hex);
+    if (!rgb) return;
+    var hsv = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+    st.h = hsv.h; st.s = hsv.s; st.v = hsv.v;
+    paint();
+  }
+
+  /* ---------- 全局拦截：原生取色器 → 自建面板 ---------- */
+  function isColorInput(el) {
+    return !!(el && el.tagName === 'INPUT' && String(el.type).toLowerCase() === 'color' &&
+      el.getAttribute('data-cp-native') !== '1');
+  }
+
+  /* 用**捕获阶段 + pointerdown** 拦：原生取色器是在按下时就准备弹的，
+     等到 click 再拦已经晚了（实测 click 拦不住）。 */
+  document.addEventListener('pointerdown', function (e) {
+    var el = e.target;
+    if (!isColorInput(el)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (open && target === el) { close(); return; }
+    openFor(el);
+  }, true);
+
+  /* 键盘打开（聚焦后按 Enter / 空格）也要拦下来 */
+  document.addEventListener('keydown', function (e) {
+    var el = e.target;
+    if (!isColorInput(el)) return;
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    e.preventDefault();
+    e.stopPropagation();
+    openFor(el);
+  }, true);
+
+  /* 点面板外面就关（面板内部已经 stopPropagation 了） */
+  document.addEventListener('pointerdown', function (e) {
+    if (!open) return;
+    if (root && root.contains(e.target)) return;
+    if (isColorInput(e.target)) return;    /* 换一个颜色框时由上面那支接管 */
+    close();
+  }, true);
+
+  document.addEventListener('keydown', function (e) {
+    if (!open) return;
+    if (e.key === 'Escape') { close(); }
+  }, true);
+
+  /* 窗口尺寸变化 / 右栏滚动：跟着目标重新定位 */
+  function reposition() {
+    if (!open || !target) return;
+    var r = target.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > window.innerHeight) { close(); return; }
+    place(target);
+  }
+  window.addEventListener('resize', reposition);
+  window.addEventListener('scroll', reposition, true);
+
+  /* 对外接口（其它地方想主动打开某个颜色框时用得上） */
+  window.VFXColorPicker = {
+    open: openFor,
+    close: close,
+    isOpen: function () { return open; }
+  };
+})();
+</script>
 <script>
 window.__pageErrors = [];
 window.addEventListener('error', function (event) {
@@ -23872,7 +24444,7 @@ window.addEventListener('unhandledrejection', function (event) {
     return '<div class="pt-field pt-mode-field" data-life-color>' +
       '<span class="pt-label">颜色</span>' +
       '<div class="pt-mode-inputs">' +
-        '<input class="pt-color" type="color" id="pt-color-swatch" ' +
+        '<input class="pt-color" type="color" id="pt-color-swatch" data-cp-alpha="1" ' +
           'aria-label="选中曲线点的颜色">' +
       '</div>' +
       /* 行尾的 ↺（2026-12-18 按用户要求「框后增加重置按钮」）：把这个点的颜色恢复成白色。
@@ -25430,8 +26002,15 @@ window.addEventListener('unhandledrejection', function (event) {
     if (el === document.activeElement) return;
     var cfg = sys().life && sys().life.color;
     var i = colorStopNear(cfg, sel.u);
-    if (i >= 0) el.value = String(colorStops(cfg)[i][1]).toLowerCase();
-    else el.value = colorSample(cfg || {}, sel.u).c;
+    if (i >= 0) {
+      var s2 = colorStops(cfg)[i];
+      el.value = String(s2[1]).toLowerCase();
+      /* 颜色的不透明度也带给取色器（它靠 `data-cp-alpha` 读回来） */
+      el.dataset.cpAlphaVal = String(+Number(s2[2]).toFixed(3));
+    } else {
+      el.value = colorSample(cfg || {}, sel.u).c;
+      el.dataset.cpAlphaVal = String(+sel.v.toFixed(3));
+    }
   }
 
   function onColorSwatchEdit(event) {
@@ -25444,11 +26023,18 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!cfg) return;
     var stops = colorStops(cfg);
     var i = colorStopNear(cfg, sel.u);
+    /* 取色器给的 Alpha（`data-cp-alpha`）；没有就退回「曲线点自己的值」。
+       ⚠️ 注意：绘制时最终不透明度 = 透明度曲线 × 色标 alpha，所以这里给的是
+          **色标自己的 alpha**，不要和曲线的 v 混为一谈。 */
+    var aRaw = parseFloat(el.dataset.cpAlphaVal);
+    var aVal = isFinite(aRaw) ? clamp(aRaw, 0, 1) : null;
     if (i >= 0) {
       stops[i][1] = String(el.value).toLowerCase();
+      if (aVal != null) stops[i][2] = +aVal.toFixed(3);
     } else {
-      /* 该位置还没有颜色键 → 新建一个（位置取点的 u、不透明度取点的值） */
-      var np = [+sel.u.toFixed(3), String(el.value).toLowerCase(), +sel.v.toFixed(2)];
+      /* 该位置还没有颜色键 → 新建一个（位置取点的 u、不透明度取取色器给的） */
+      var np = [+sel.u.toFixed(3), String(el.value).toLowerCase(),
+        +Number(aVal != null ? aVal : sel.v).toFixed(2)];
       stops.push(np);
       stops.sort(function (a, b) { return a[0] - b[0]; });
     }
