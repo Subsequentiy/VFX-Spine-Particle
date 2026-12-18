@@ -22679,17 +22679,9 @@ window.addEventListener('unhandledrejection', function (event) {
       ctx.fillRect(ex, y + 3, 1, DOPE_ROW - 8);
       ctx.restore();
 
-      /* 2) 播放进度：从窗口起点填到播放头。这就是「会动的那条」。 */
-      var headF = clamp(time, 0, duration()) * SPINE_FPS;
-      var headX = Math.min(fx(headF), spanEnd);
-      if (headX > bx + .5) {
-        ctx.save();
-        dopeRoundRect(ctx, bx, by, spanEnd - bx, bh2, 3);
-        ctx.clip();
-        ctx.fillStyle = col;
-        ctx.fillRect(bx, by, headX - bx, bh2);
-        ctx.restore();
-      }
+      /* 2) 「播放进度填充」2026-12-18 按用户要求**去掉**（用户原话「轨道条不再有填充的过程」）：
+         原来条会从左往右填到播放头，看着像进度条；现在只保留下面那段「当前系统」的描边，
+         条本身始终是一个静态的实心块。 */
       /* 3) 当前系统：给整段窗口描一圈淡边，选中态看得出来但不抢进度条 */
       if (i === current) {
         ctx.save();
@@ -22836,18 +22828,30 @@ window.addEventListener('unhandledrejection', function (event) {
     if (playing) setPlaying(false);
     var rowSys = dopeRowSystem(event.clientY);
     var s = (rowSys >= 0) ? systems[rowSys] : null;
+    /* ⚠️ 播放头**优先**（2026-12-18 按用户要求：用户图 2 红框里那根播放头拖不动）：
+       播放头竖着穿过所有轨道行，按在它附近时原来会被当成「拖这一行的轨道条」，
+       于是拖着拖着改的是那个系统的发射时间、播放头一动不动。
+       这里先看「按下点离播放头有多近」：≤7px 就算抓播放头。 */
+    var headF0 = clamp(time, 0, duration()) * SPINE_FPS;
+    var headPx = cv.getBoundingClientRect().left + 5 + headF0 * dopePpf(dopeViewWidth());
+    var nearHead = Math.abs(event.clientX - headPx) <= 7;
+    var mode = nearHead ? 'head' : (s ? 'clip' : 'seek');
     dopeDrag = {
       cv: cv,
+      mode: mode,
       moved: false,
       startX: event.clientX,
       startScroll: dom.dopeScroll ? dom.dopeScroll.scrollLeft : 0,
-      /* clip 模式 = 拖轨道条（移动这个系统的时间）；null = 平移视图 */
+      /* clip 模式 = 拖轨道条（移动这个系统的时间）；head / seek = 拖播放头 */
       /* 序列帧系统的轨道条**也能拖**（2026-12-17 按用户要求修）：
          它改的是 `frames.delay`（见 dopeClipTimeOf / dopeSetClipTime 的序列帧分支）。 */
-      clipSys: s ? rowSys : null,
-      startClip: s ? dopeClipTimeOf(s) : 0
+      clipSys: (mode === 'clip' && s) ? rowSys : null,
+      startClip: (mode === 'clip' && s) ? dopeClipTimeOf(s) : 0
     };
     try { if (cv.setPointerCapture) cv.setPointerCapture(event.pointerId); } catch (err) { }
+    /* 抓播放头 / 按在标尺上：按下就先定位一次（手感跟手）。
+       按在轨道条上不 seek —— 等抬起时看是「单击（定位）」还是「拖动（移系统时间）」。 */
+    if (mode === 'head' || mode === 'seek') dopeSeekAt(event.clientX);
   }
 
   function onDopePointerMove(event) {
@@ -22856,6 +22860,12 @@ window.addEventListener('unhandledrejection', function (event) {
     if (!dopeDrag.moved && Math.abs(dx) >= DOPE_PAN_SLOP) {
       dopeDrag.moved = true;
       dopeDrag.cv.classList.add('is-panning');
+    }
+    /* 拖播放头：不用等位移阈值，按下就已经在拖了（连续定位，seekCoalesced 自带节流） */
+    if (dopeDrag.mode === 'head' || dopeDrag.mode === 'seek') {
+      event.preventDefault();
+      dopeSeekAt(event.clientX);
+      return;
     }
     if (!dopeDrag.moved) return;
     event.preventDefault();
@@ -22885,10 +22895,12 @@ window.addEventListener('unhandledrejection', function (event) {
     var wasClick = !dopeDrag.moved;      /* 一次都没移动过 = 单击 */
     var clipDropped = dopeDrag.moved && dopeDrag.clipSys != null;   /* 拖过轨道条 */
     var clipIdx = dopeDrag.clipSys;      /* 收尾提示语要用它的名字（置 null 之前先存） */
+    var wasHead = (dopeDrag.mode === 'head');
     dopeDrag = null;
     cv.classList.remove('is-panning');
-    /* 单击才算定位（拖动过就不改播放头，免得「拖完播放头又跳一下」） */
-    if (wasClick) dopeSeekAt(event.clientX);
+    /* 单击才算定位（拖动过就不改播放头，免得「拖完播放头又跳一下」）。
+       抓播放头时按下就已经 seek 过、move 里也一直跟手，这里不用再补。 */
+    if (wasClick && !wasHead) dopeSeekAt(event.clientX);
     /* 松手时把最后一帧压着的那次 seek 立刻落下去，别等 rAF（拖完停在哪儿就是哪儿） */
     flushSeek();
     /* 拖过轨道条：收尾时做一次完整同步（把界面其它跟着发射时间走的提示、
@@ -23847,16 +23859,6 @@ window.addEventListener('unhandledrejection', function (event) {
       '</div>';
   }
 
-  /* 选点行**下方**那一个「颜色块」（用户图 2 红框）：选中曲线上的点时，
-     这里显示并可以改**那个点的颜色**（渐变里那个色标的颜色）。 */
-  function fLifeColorKeyRow() {
-    return '<div class="pt-color-key-row" data-life-color>' +
-      '<input class="pt-color pt-color-key" type="color" id="pt-color-key-c" ' +
-        'aria-label="选中曲线点的颜色">' +
-      '<button class="pt-btn pt-color-key-add" id="pt-color-key" type="button" ' +
-        'aria-label="把这个点作为颜色键加入生命期内颜色">＋ 颜色键</button>' +
-      '</div>';
-  }
 
 
   function lifeCfg(key) {
@@ -24686,8 +24688,7 @@ window.addEventListener('unhandledrejection', function (event) {
     lifeSel = null;
     syncLifeAxisBtns();
     syncLifePresetAndInterp();
-    syncColorKeyBtn();
-    syncColorSwatch();
+
     syncAllLifePoints();
     drawLifeCanvases();
     status(want === 'y' ? '生命周期内缩放：正在编辑 Y 轴曲线' : '生命周期内缩放：正在编辑 X 轴曲线', 1400);
@@ -24750,7 +24751,7 @@ window.addEventListener('unhandledrejection', function (event) {
     /* 分离 XY 时选中的点可能在 Y 那条线上 —— cfg 要跟着 lifeSel.axis 换 */
     var cfg = lifeCfg(lifeSelCfgKey(key, lifeSel && lifeSel.axis));
     /* 选点一变就刷「选点行颜色块」与「＋ 颜色键」的可用状态 + 色块里显示的颜色 */
-    if (key === 'opacity') { syncColorKeyBtn(); syncColorSwatch(); }
+
     var pts = cfg && lifeSel && lifeSel.key === key ? cfg[lifeSel.which] : null;
     var pt = pts && pts[lifeSel.index];
     var tag = row.querySelector('[data-pt-tag]');
@@ -25364,120 +25365,10 @@ window.addEventListener('unhandledrejection', function (event) {
     ctx.lineWidth = 1;
     ctx.strokeStyle = 'rgba(255,255,255,.12)';
     ctx.strokeRect(box.x0 - .5, y0 - .5, box.pw + 1, box.band + 1);
-    /* 色标：实心圆 + 深色描边。条是**只读**的（2026-12-17 按用户要求），
-       不再有「选中的色标」这个概念，所以也不再画那圈黄色高亮。 */
-    var my = y0 + box.band / 2;
-    stops.forEach(function (s) {
-      var x = box.x0 + clamp(s[0], 0, 1) * box.pw;
-      ctx.beginPath();
-      ctx.arc(x, my, 6.5, 0, TAU);
-      ctx.fillStyle = s[1];
-      ctx.fill();
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = '#0a0c11';
-      ctx.stroke();
-    });
+    /* 色标圆圈**不再画**（2026-12-18 按用户要求：图 3 红框里那两颗圆点去掉）——
+       渐变条只留纯粹的渐变本体。 */
   }
 
-  /* ===== 色标列表的渲染与同步（2026-12-17 按用户要求改成列表编辑）=====
-     原来只有「一行」控件、编辑的是**当前选中**的那个色标，而选中要靠点渐变条 ——
-     现在渐变条按用户要求彻底只读，所以改成**每个颜色一行**，不再有「选中」这个概念。
-     重建的判据是「结构签名」（位置 + 颜色 + 不透明度）或行数对不上：
-     纯数值刷新走 syncColorStopInputs，不动 DOM。 */
-  /* 「＋ 颜色键」按钮的可用状态：只有**曲线上选中了某个点**时才亮
-     （没有选中点的时候按下去不知道该用哪个 u）。面板重建 / 选点变化都要刷。 */
-  function syncColorKeyBtn() {
-    var btn = document.getElementById('pt-color-key');
-    if (btn) btn.disabled = !(lifeSel && lifeSel.key === 'opacity');
-  }
-  /* ===== 选中点的颜色块（2026-12-18 按用户要求，用户图 2 红框）=====
-     选中曲线上的某个点后：
-       · 颜色块显示**这个点对应的颜色**（= 渐变里位置最接近该点 u 的那个色标；
-         没有对应的色标时显示该处插值色 —— 表示「还没定色」）
-       · 直接改颜色块 = 把那个色标改成新颜色；如果该 u 处本来没有色标，
-         就**新建**一个（位置 = 该点的 u，不透明度 = 该点的值）
-     没有选中点时颜色块置灰。 */
-  function colorStopNear(cfg, u, tol) {
-    var stops = cfg ? colorStops(cfg) : [];
-    var best = -1, bd = Infinity;
-    stops.forEach(function (s, i) {
-      var d = Math.abs(Number(s[0]) - u);
-      if (d < bd) { bd = d; best = i; }
-    });
-    return (best >= 0 && bd <= (tol == null ? 0.02 : tol)) ? best : -1;
-  }
-
-  function selectedCurveU() {
-    if (!lifeSel || lifeSel.key !== 'opacity') return null;
-    var curve = sys().life && sys().life.opacity;
-    var pts = curve && curve.curve;
-    var pt = pts && pts[lifeSel.index];
-    if (!pt) return null;
-    return { u: clamp(Number(pt[0]) || 0, 0, 1), v: clamp(Number(pt[1]) || 0, 0, 1) };
-  }
-
-  function syncColorSwatch() {
-    var el = document.getElementById('pt-color-key-c');
-    if (!el) return;
-    var sel = selectedCurveU();
-    if (!sel) { el.disabled = true; return; }
-    el.disabled = false;
-    if (el === document.activeElement) return;
-    var cfg = sys().life && sys().life.color;
-    var i = colorStopNear(cfg, sel.u);
-    if (i >= 0) el.value = String(colorStops(cfg)[i][1]).toLowerCase();
-    else el.value = colorSample(cfg || {}, sel.u).c;
-  }
-
-  function onColorSwatchEdit(event) {
-    var el = event.target;
-    if (!el || !el.id || el.id !== 'pt-color-key-c') return;
-    var sel = selectedCurveU();
-    if (!sel) return;
-    if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(el.value))) return;
-    var cfg = sys().life && sys().life.color;
-    if (!cfg) return;
-    var stops = colorStops(cfg);
-    var i = colorStopNear(cfg, sel.u);
-    if (i >= 0) {
-      stops[i][1] = String(el.value).toLowerCase();
-    } else {
-      /* 该位置还没有颜色键 → 新建一个（位置取点的 u、不透明度取点的值） */
-      var np = [+sel.u.toFixed(3), String(el.value).toLowerCase(), +sel.v.toFixed(2)];
-      stops.push(np);
-      stops.sort(function (a, b) { return a[0] - b[0]; });
-    }
-    drawGradCanvas();
-    scheduleResim();
-    draw();
-  }
-
-  /* 「＋ 颜色键」按钮：把**当前选中的曲线点**变成渐变里的一个颜色键（2026-12-17）。
-     位置 = 该点的 u；颜色 = 当前渐变在 u 处插值出来的颜色；不透明度 = 该点的值（0~1）。
-     没有选中点时给一句提示，不动模型。 */
-  function onColorKeyAdd() {
-    var cfg = sys().life && sys().life.color;
-    if (!cfg) return;
-    if (!lifeSel || lifeSel.key !== 'opacity') {
-      status('先在曲线上选一个点', 2200, true);
-      return;
-    }
-    var curve = sys().life && sys().life.opacity;
-    var pts = curve && curve.curve;
-    var pt = pts && pts[lifeSel.index];
-    if (!pt) { status('先在曲线上选一个点', 2200, true); return; }
-    var u = clamp(Number(pt[0]) || 0, 0.004, 0.996);
-    var v = clamp(Number(pt[1]) || 0, 0, 1);
-    var stops = colorStops(cfg);
-    var sample = colorSample(cfg, u);
-    var np = [+u.toFixed(3), sample.c, +v.toFixed(2)];
-    stops.push(np);
-    stops.sort(function (a, b) { return a[0] - b[0]; });
-    drawGradCanvas();
-    scheduleResim();
-    draw();
-    status('已把第 ' + (lifeSel.index + 1) + ' 个点作为颜色键加入', 1800);
-  }
 
   /* 渐变的复制 / 粘贴（onColorCopy / onColorPaste）第二十九轮整段删了：
      用户把颜色块上那两颗按钮去掉了（见 fLifeColor），没有了入口，
@@ -26642,8 +26533,7 @@ window.addEventListener('unhandledrejection', function (event) {
            · afterPoint = 选点行**下方**那一段：颜色块（改选中点的颜色）+ 颜色键按钮
                           + 色标列表（精确增删改，图 1 里那些 UI 都收在这里） */
       fLifeCurve('opacity', '生命周期内透明度', 0.05, {
-        gradBar: fLifeColorBar(),
-        afterPoint: fLifeColorKeyRow()
+        gradBar: fLifeColorBar()
       });
 
     /* 「影响器」折叠组（2026-11-03 第二十六轮）：重力 / 风 / 阻力 / 噪波从这里
@@ -27163,8 +27053,7 @@ window.addEventListener('unhandledrejection', function (event) {
        显示的到底是哪条轴，都跟着 `lifeAxis` 走（2026-12-17）。 */
     syncLifeAxisBtns();
     syncLifePresetAndInterp();
-    syncColorKeyBtn();
-    syncColorSwatch();
+
     drawLifeCanvases();
     /* 拖尾「长度」的临界值提示（2026-12-09）：改速度 / 寿命 / 长度都要重算，
        所以放在 syncControls 里（参数一动的统一刷新点）。 */
@@ -36101,11 +35990,7 @@ window.addEventListener('unhandledrejection', function (event) {
         return;
       }
 
-      /* 「＋ 颜色键」（2026-12-17）：把选中的曲线点变成渐变里的一个颜色 */
-      if (event.target.closest('#pt-color-key')) {
-        onColorKeyAdd();
-        return;
-      }
+
 
       if (event.target.closest('[data-interp-val]')) {
         onInterpClick(event);
@@ -36187,8 +36072,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if (!t || !t.closest) return;
       if (t.closest('[data-life-pt]')) { onLifePointEdit(event); return; }
 
-      /* 选点行下面那个颜色块（用户图 2 红框）：改色 = 改/建该点的颜色键 */
-      if (t.id === 'pt-color-key-c') { onColorSwatchEdit(event); return; }
+
     }
     dom.right.addEventListener('input', onRightFieldEvent);
     /* 失焦时的 change 只用来「把输入框回显成模型里的值」，绝不能再写一次模型。
