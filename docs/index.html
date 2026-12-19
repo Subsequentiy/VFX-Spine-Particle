@@ -3192,17 +3192,26 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
    底下那行还是原来的播放按钮 / 进度条 / 时间文本 —— 三个 id 一个没动，
    所以绑定和每帧刷新都不用改，只是多了一颗「回第 0 帧」、帧计数和横向缩放。
    左右两边都是「标尺 20px + 每行 22px」，行高一致，所以两边永远对齐。 */
-/* 自动关键帧开关条（2026-12-18 按用户要求，就在画布与时间轴之间）：
-   高度压在 26px —— 它只是一个开关 + 一句说明，不该占掉画布的高度。 */
+/* 自动关键帧开关条（2026-12-19 按用户要求「自动关键帧放到红框位置」）：
+   位置固定在**画布正下方**（时间轴最上面一条），**不再移动**。
+   同时它自己就是「上下拖动调高度」的把手（见 #pt-autokey-bar 的 title）——
+   原来上面还单独有一条 5px 的 .pt-dope-grip，把它往下挤了 6px，
+   现在合并成一条：拖这里 = 调高度，开关照旧可点。 */
 .pt-autokey-bar {
-  grid-column: 1 / -1;      /* 跨左右两列（2026-12-18）：它是时间轴顶部的一条，
-                               不占画布高度（原来放在画布下方会把画布压矮 26px） */
+  flex: none;
   display: flex; align-items: center; gap: 8px;
   height: 26px; padding: 0 10px;
+  /* 整条可上下拖（开关那截是 pointer，见 .pt-autokey） */
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
   border-top: 1px solid var(--line-soft);
   background: #0e1015;
   font-size: 10px; color: var(--muted);
+  transition: background .12s;
 }
+.pt-autokey-bar:hover, .pt-autokey-bar.is-dragging { background: #141926; }
+.pt-autokey-bar.is-dragging { cursor: ns-resize; }
 .pt-autokey { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .pt-autokey input { position: absolute; opacity: 0; width: 0; height: 0; }
 .pt-autokey i {
@@ -3229,16 +3238,6 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   border-top: 1px solid var(--line-soft);
   background: #101218;
 }
-/* 上下拖拽条（2026-12-19 按用户要求「拖动图 1 红框中的」）：
-   就在**画布与时间轴之间**（自动关键帧条的上方）。5px，平时几乎看不见，
-   悬停 / 拖动时亮起来。它横跨整宽，所以放在 flex 列的最前面。 */
-.pt-dope-grip {
-  flex: none;
-  height: 5px; cursor: ns-resize;
-  background: transparent;
-  transition: background .12s;
-}
-.pt-dope-grip:hover, .pt-dope-grip.is-dragging { background: rgba(167, 139, 250, .45); }
 /* 轨道区整体（左列表 + 右侧轨道 / 播放条）—— **高度的唯一落点**。
    `--dope-h` 由拖拽条写进 .pt-dope 的 style 上（变量会继承到这里）；
    没设过时是 auto（按内容自适应 = 老行为）。
@@ -4283,11 +4282,13 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
                    （用户原话「我不要这样，这是自动关键帧的功能」）。
              打开 = 改属性一律在**当前时间**写 / 更新关键帧（传统的自动打点）。
            状态存 localStorage（跨会话记住，和「预设库」一样的做法）。 -->
-      <!-- 上下拖拽调高度（2026-12-19 按用户要求「改成拖动图1红框中的调高度」）：
-           位置就在**画布与时间轴之间**（用户图 1 红框那一条 = 自动关键帧条**上方**）。
-           ⚠️ 它必须是 `.pt-dope` 的第一个子元素，否则会被自动关键帧条顶到下面去。 -->
-      <div class="pt-dope-grip" id="pt-dope-grip" role="separator" aria-label="上下拖动调整时间轴高度" title="上下拖动调整时间轴高度（双击复位）"></div>
-      <div class="pt-autokey-bar" id="pt-autokey-bar">
+      <!-- 自动关键帧条（2026-12-19 按用户要求「自动关键帧放到红框位置，不要给我改位置」）：
+           位置 = **画布正下方 / 时间轴最上面一条**，固定不动。
+           它同时是「上下拖动调高度」的把手（拖动条本身 = 调高度；点开关 = 开关）。
+           双击这条可把高度复位成「按内容自适应」。 -->
+      <!-- ⚠️ 不给它 role="separator"：里面装着一个 checkbox，标成 separator
+           会让辅助技术把这块当成分隔条、读不到那个开关。 -->
+      <div class="pt-autokey-bar" id="pt-autokey-bar" title="点左侧开关切换自动关键帧；上下拖动可调整时间轴高度（双击复位）">
         <label class="pt-autokey" for="pt-autokey">
           <input type="checkbox" id="pt-autokey">
           <i></i>
@@ -25243,13 +25244,15 @@ window.addEventListener('unhandledrejection', function (event) {
       });
     }
     syncAutoKeyUI();
-    /* ===== 时间轴上下拖拽调高度（2026-12-19 按用户要求）=====
-       抓取条在时间轴最上方。拖动时把「往上拖多少」换算成高度增量
-       （往上拖 = 变高，所以是 startH - dy）。
-       双击复位成 auto（按内容自适应）。上下都给了下限 / 上限，
-       免得拖到 0 高度把时间轴拖没了、或者把画布挤没。 */
+    /* ===== 时间轴上下拖拽调高度（2026-12-19，第二次按用户要求）=====
+       把手 = **自动关键帧那一条本身**（用户要求「自动关键帧放到红框位置」，
+       它现在就贴在画布正下方，不再另开一条 5px 的细条把它挤下去）。
+       拖动时把「往上拖多少」换算成高度增量（往上拖 = 变高，所以是 startH - dy）。
+       双击复位成 auto（按内容自适应）。上下都有下限 / 上限，
+       免得拖到 0 高度把时间轴拖没了、或者把画布挤没。
+       ⚠️ 按在**开关**上时不当拖动（那是切换自动关键帧），见 pointerdown 里的判断。 */
     (function bindDopeGrip() {
-      var grip = document.getElementById('pt-dope-grip');
+      var grip = document.getElementById('pt-autokey-bar');
       var body = document.getElementById('pt-dope-body');
       if (!grip || !body) return;
       var g = null;
@@ -25265,6 +25268,10 @@ window.addEventListener('unhandledrejection', function (event) {
       };
       grip.addEventListener('pointerdown', function (ev) {
         if (ev.button !== 0) return;
+        /* 点在开关 / 它的文字上 → 让浏览器照常切换，不抢成拖动。
+           `closest` 在极老的实现里没有，兜一道 null 检查。 */
+        var lb = ev.target && ev.target.closest ? ev.target.closest('.pt-autokey') : null;
+        if (lb) return;
         ev.preventDefault();
         g = { id: ev.pointerId, y: ev.clientY, h: body.getBoundingClientRect().height };
         grip.classList.add('is-dragging');
