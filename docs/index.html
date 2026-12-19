@@ -3045,6 +3045,13 @@ body.particle-active .sidebar { display: none !important; }
 .pt-seg.is-wrap button:nth-child(3n) { border-right: 0; }
 .pt-seg.is-wrap button:nth-last-child(-n + 3) { border-bottom: 0; }
 .pt-seg.is-wrap button.active { border-radius: 0; }
+/* 聚焦框画在**格子内部**（2026-12-19 用户报「这块有个紫色的歪框」）：
+   全站统一的那条 `*:focus-visible` 是 `outline-offset: 2px`（画在元素**外面 2px**），
+   而折行网格为了内部线不越出圆角用了 `overflow: hidden` ——
+   于是**左上两格**（也就是贴着容器左边/上边的那些）的聚焦框会被容器切掉一半，
+   看着就像「一个紫色框歪着套在两格上」。
+   改成负偏移，框落在格子里面 → 完整可见，也不会被裁。 */
+.pt-seg.is-wrap button:focus-visible { outline-offset: -2px; }
 .pt-seg button {
   flex: 1; min-width: 0; height: 21px;
   border: 0; border-radius: 5px; background: transparent;
