@@ -3019,22 +3019,32 @@ body.particle-active .sidebar { display: none !important; }
    每行 3 个（lex-basis: calc(33.33% - 2px) 减去 gap），换行由 flex-wrap 负责；
    容器高度自动从 25px 长到 48px，其它行不受影响。 */
 .pt-seg.is-wrap { flex-wrap: wrap; }
-.pt-seg.is-wrap button { flex: 1 1 calc(33.33% - 3px); }
-/* 折行段控件的分隔线（2026-12-19 按用户要求「这几个中间加上线区分一下，现在感觉
-   连在一起了」）：
-   两行三列的 6 个按钮原来是靠 2px 的 gap 隔开的，底色一样、间距又小 →
-   看着就是一片连在一起的字。
-   现在给**每个**按钮加 1px 的细边框（用 box-shadow 画的，不吃 flex 尺寸）：
-     · inset 0 0 0 1px → 每个按钮一圈 1px 细线
-     · 选中的那颗（.active）把线换成强一点的，仍然看得清是「一格」
-   只作用于折行版（.is-wrap）—— 单行的小段控件保持原样。 */
+/* 折行段控件 = **连成一体的网格**（2026-12-19 按用户要求「改成这样」，
+   红框画的是按钮之间的**网格线**）：
+   两行三列的 6 格连成一个整框，**每格之间只有一条 1px 线**。
+   做法：容器去掉内边距、gap 归零，按钮自己画右/下两条 1px 边 →
+   相邻两格共用同一条线（不会出现「双线 + 缝隙」那种松散感）。
+   外圈仍是容器的 1px 边框 + 7px 圆角，所以整体还是一个圆角块。
+   ⚠️ 序号规则按「3 列」写死（第 3n 格去掉右边线、最后 3 格去掉下边线）——
+      发射器类型正好 6 个 / 3 列；将来列数变了这两条要跟着改。 */
+.pt-seg.is-wrap {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;         /* 内部分隔线不越出圆角 */
+}
 .pt-seg.is-wrap button {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07);
+  flex: 1 1 33.3333%;
+  height: 24px;             /* 原 21 + 容器上下各 2px padding + 2px gap；现在 padding/gap 归零 */
+  border-radius: 0;
+  /* 线的亮度取 .18：底色 #0c0e13 + 白 18% ≈ rgb(45,46,50)，
+     和底色的亮度差约 33 —— 看得清是「一条线」，又不会抢过文字。 */
+  border-right: 1px solid rgba(255, 255, 255, .18);
+  border-bottom: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: none;
 }
-.pt-seg.is-wrap button:hover { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18); }
-.pt-seg.is-wrap button.active {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, rgba(167, 139, 250, .55) calc(var(--ui-accent-inv) * 100%), rgba(255, 255, 255, .12));
-}
+.pt-seg.is-wrap button:nth-child(3n) { border-right: 0; }
+.pt-seg.is-wrap button:nth-last-child(-n + 3) { border-bottom: 0; }
+.pt-seg.is-wrap button.active { border-radius: 0; }
 .pt-seg button {
   flex: 1; min-width: 0; height: 21px;
   border: 0; border-radius: 5px; background: transparent;
