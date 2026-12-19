@@ -3217,7 +3217,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 .pt-autokey input:checked + i::after { transform: translateX(12px); background: #fff; }
 .pt-autokey input:focus-visible + i { box-shadow: 0 0 0 2px color-mix(in srgb, rgba(167, 139, 250, .35) calc(var(--ui-accent-inv) * 100%), rgba(0,0,0,.2)); }
 .pt-autokey span { color: #cdd3e6; }
-.pt-autokey-hint { color: var(--dim); font-size: 9px; }
+/* 旁边那句状态说明已按用户要求删除（2026-12-19）—— 开关本身留着。 */
 .pt-dope {
   flex: none;
   display: grid; grid-template-columns: 148px minmax(0, 1fr);
@@ -3227,11 +3227,27 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   grid-auto-rows: auto;
   border-top: 1px solid var(--line-soft);
   background: #101218;
+  /* 高度可上下拉动（2026-12-19 按用户要求）。
+     `--dope-h` 由拖拽条写进 style；没设过时是 auto（按内容自适应 = 老行为）。
+     ⚠️ 设了固定高度后，左列表和右侧轨道区都要能各自滚动（否则内容会被裁掉）。 */
+  height: var(--dope-h, auto);
+  overflow: hidden;
 }
+/* 时间轴顶部的上下拖拽条：5px，平时几乎看不见，悬停 / 拖动时亮起来。
+   横跨两列（grid-column: 1 / -1），因为它是整个时间轴区的把手。 */
+.pt-dope-grip {
+  grid-column: 1 / -1;
+  height: 5px; cursor: ns-resize;
+  background: transparent;
+  transition: background .12s;
+}
+.pt-dope-grip:hover, .pt-dope-grip.is-dragging { background: rgba(167, 139, 250, .45); }
 .pt-dope-list {
   border-right: 1px solid var(--line-soft);
   background: #0e1015;
-  overflow: hidden;
+  /* 时间轴被拉高时，行数不足就留白；行数超出就纵向滚动 */
+  overflow-x: hidden; overflow-y: auto;
+  min-height: 0;
 }
 .pt-dope-lhead {
   display: flex; align-items: center; height: 20px; padding: 0 8px;
@@ -3293,14 +3309,18 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
   font-size: 10px; color: var(--muted); margin-bottom: 5px;
 }
 .pt-kf-title { color: #cdd3e6; }
-.pt-kf-sub { color: var(--dim); font-size: 9px; }
+/* 「位置」这种通道名和标题**同一个颜色**（2026-12-19 按用户要求）——
+   原来用暗灰 var(--dim)，看着像两截不相干的信息。 */
+.pt-kf-sub { color: #cdd3e6; font-size: 9px; }
 .pt-kf-curve {
   display: block; width: 100%; height: 96px;
   background: #0a0c11; border: 1px solid rgba(255,255,255,.12);
   border-radius: 4px; box-sizing: border-box;
 }
-.pt-dope-main { min-width: 0; display: flex; flex-direction: column; }
-.pt-dope-scroll { overflow-x: auto; overflow-y: hidden; }
+.pt-dope-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* 时间轴被拉高时，轨道区占满剩余高度（画布本身仍按行布局算高，
+   多出来的空间由这块的背景填上）；行数超出就纵向滚动。 */
+.pt-dope-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 /* 时间轴光标（2026-12-17 按用户要求）：**手形**。
    原来是 `ew-resize`（左右双向箭头）—— 那个图标在暗示「可左右平移」，
    可实际拖动是定位播放头，语义不符。现在：
@@ -3848,7 +3868,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
         </svg>
       </div>
       <div class="brand-copy">
-        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v3.7.1</span></h1>
+        <h1>VFX Spine Particle<span class="brand-ver" id="app-version">v3.7.3</span></h1>
       </div>
     </div>
     <div class="topbar-actions">
@@ -3976,7 +3996,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
       <div class="sidebar-foot" id="sidebar-foot">
         <div class="foot-row" id="foot-row">
           <button class="text-btn" id="btn-reset" type="button">恢复默认参数</button>
-          <span class="version">v3.7.1</span>
+          <span class="version">v3.7.3</span>
         </div>
       </div>
     </aside>
@@ -4261,8 +4281,11 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           <i></i>
           <span>自动关键帧</span>
         </label>
-        <span class="pt-autokey-hint" id="pt-autokey-hint"></span>
       </div>
+        <!-- 上下拖拽调高度（2026-12-19 按用户要求「这块支持上下拉动调整大小」）：
+             一条 5px 的抓取条，横跨两列；拖动改 --dope-h（时间轴区高度）。
+             时间轴变高 → 画布被压矮；双击复位成「按内容自适应」。 -->
+        <div class="pt-dope-grip" id="pt-dope-grip" role="separator" aria-label="上下拖动调整时间轴高度" title="上下拖动调整时间轴高度（双击复位）"></div>
         <div class="pt-dope-list" id="pt-dope-list"></div>
         <div class="pt-dope-main">
           <div class="pt-dope-scroll" id="pt-dope-scroll">
@@ -23707,7 +23730,8 @@ window.addEventListener('unhandledrejection', function (event) {
       /* 标题后面**显示当前通道名**（2026-12-18 按用户要求「把这个再加回来」）——
          插值方式与缓动现在是**按通道独立**的（改位置不会影响旋转），
          所以标题后面必须写清楚「现在编辑的是哪个通道」，否则用户不知道自己在改谁。 */
-      '<div class="pt-kf-head"><span class="pt-kf-title">关键帧曲线</span>' +
+      /* 标题和通道名用下划线连起来（2026-12-19 按用户要求「位置改为关键帧曲线_位置」） */
+      '<div class="pt-kf-head"><span class="pt-kf-title">关键帧曲线_</span>' +
         '<span class="pt-kf-sub">' + keyChLabel(ch) + '</span></div>' +
       /* 范围行（纵轴刻度，只影响显示）—— 和「生命周期内」的范围行同款 */
       '<div class="pt-life-range"><span class="pt-life-range-label">范围</span>' +
@@ -24050,6 +24074,12 @@ window.addEventListener('unhandledrejection', function (event) {
         var pairL = keyValueNow(s, 'scale', kfT);
         pairL[path === 'scaleX' ? 1 : 0] = val;
         keyPut('scale', pairL);
+        /* ⚠️ 模型写完了，但**界面上另一个框的数字不会自己变**（2026-12-19 按用户
+           报的「增加关键帧后拉动缩放数值，锁着的前提下另一个不会一起改变」）。
+           关键帧路径之前只刷了时间轴和画布，没有回写参数行 ——
+           所以「锁」在数据上生效了、在界面上看不出来，用户当然认为没生效。
+           这里显式把另一个轴的框同步一次。 */
+        syncPath(path === 'scaleX' ? 'scaleY' : 'scaleX');
       }
     }
     dopeSig = '';
@@ -24066,12 +24096,8 @@ window.addEventListener('unhandledrejection', function (event) {
   function syncAutoKeyUI() {
     var cb = document.getElementById('pt-autokey');
     if (cb) cb.checked = !!autoKeyframe;
-    var hint = document.getElementById('pt-autokey-hint');
-    if (hint) {
-      hint.textContent = autoKeyframe
-        ? '打开：改属性会在当前时间自动写 / 更新关键帧'
-        : '关闭：只在「当前时间已有关键帧」时更新它，不会新建';
-    }
+    /* 旁边那句状态说明已按用户要求删除（2026-12-19）——
+       「关闭：只在…」那行字占位又啰嗦，开关本身 + 悬停提示就够了。 */
   }
 
   /* 当前有效值（关键帧插值优先，否则静态值）—— 「打点时取的值」和
@@ -24205,6 +24231,36 @@ window.addEventListener('unhandledrejection', function (event) {
     scheduleResim();
     draw();
     syncControls();
+    if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
+    return n;
+  }
+  /* 删除选中的关键帧（2026-12-19 按用户要求「关键帧支持 Delete 键删除」）。
+     和复制一样按通道分组，逐个删；删完**清空选中集**并刷新时间轴 / 曲线块。
+     返回删掉的个数（0 = 没选中、或选中的都已经不在了 → 调用方不 status）。 */
+  function keyDeleteSel() {
+    var s = sys();
+    if (!s || !sysHasKeys(s) || !keySel.length) return 0;
+    var byCh = {};
+    for (var i = 0; i < keySel.length; i++) {
+      var sel = keySel[i];
+      if (sel.sys !== current) continue;
+      if (!sysKeysOf(s, sel.ch).length) continue;
+      (byCh[sel.ch] = byCh[sel.ch] || []).push(keySnapT(sel.t));
+    }
+    var n = 0;
+    Object.keys(byCh).forEach(function (ch) {
+      for (var j = 0; j < byCh[ch].length; j++) {
+        if (keyRemoveNear(s, ch, byCh[ch][j]) != null) n++;
+      }
+    });
+    if (!n) return 0;
+    keySel = [];
+    dopeSig = '';
+    syncDope();
+    kfCurveSyncUI();
+    syncControls();
+    scheduleResim();
+    draw();
     if (window.__vfxHistory && window.__vfxHistory.touch) window.__vfxHistory.touch();
     return n;
   }
@@ -25155,6 +25211,52 @@ window.addEventListener('unhandledrejection', function (event) {
       });
     }
     syncAutoKeyUI();
+    /* ===== 时间轴上下拖拽调高度（2026-12-19 按用户要求）=====
+       抓取条在时间轴最上方。拖动时把「往上拖多少」换算成高度增量
+       （往上拖 = 变高，所以是 startH - dy）。
+       双击复位成 auto（按内容自适应）。上下都给了下限 / 上限，
+       免得拖到 0 高度把时间轴拖没了、或者把画布挤没。 */
+    (function bindDopeGrip() {
+      var grip = document.getElementById('pt-dope-grip');
+      var dope = document.getElementById('pt-dope');
+      if (!grip || !dope) return;
+      var g = null;
+      var applyH = function (px) {
+        dope.style.setProperty('--dope-h', Math.round(px) + 'px');
+        /* 高度变了 → 画布的可视宽度/高度也变了，重画一次时间轴 */
+        dopeSig = '';
+        syncDope();
+        draw();
+      };
+      grip.addEventListener('pointerdown', function (ev) {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        g = { id: ev.pointerId, y: ev.clientY, h: dope.getBoundingClientRect().height };
+        grip.classList.add('is-dragging');
+        try { grip.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      });
+      grip.addEventListener('pointermove', function (ev) {
+        if (!g || ev.pointerId !== g.id) return;
+        var maxH = Math.max(90, (dom.view ? dom.view.getBoundingClientRect().height : 400) - 120);
+        applyH(clamp(g.h - (ev.clientY - g.y), 56, maxH));
+      });
+      var endGrip = function (ev) {
+        if (!g || (ev && ev.pointerId !== g.id)) return;
+        g = null;
+        grip.classList.remove('is-dragging');
+        try { grip.releasePointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      };
+      grip.addEventListener('pointerup', endGrip);
+      grip.addEventListener('pointercancel', endGrip);
+      /* 双击：回到「按内容自适应」 */
+      grip.addEventListener('dblclick', function () {
+        dope.style.removeProperty('--dope-h');
+        dopeSig = '';
+        syncDope();
+        draw();
+        status('时间轴高度：按内容自适应', 1400);
+      });
+    })();
     /* 重播：回开头 + 立刻播（2026-11-03 第二十八轮）。原来那颗「跳到第 0 帧」
        （图 2）被删了，它只回开头不播，功能被这颗覆盖。 */
     if (dom.dopeReplay) dom.dopeReplay.addEventListener('click', function () {
@@ -30690,7 +30792,11 @@ window.addEventListener('unhandledrejection', function (event) {
     var path = btn.getAttribute('data-seed-roll') || 'base.seed';
     pathSet(sys(), path, Math.floor(Math.random() * 1000000));
     syncControls();
-    seek(time);
+    /* 换种子后**从头重播**（2026-12-19 按用户要求「当我切换随机种子时，它会立马重新播放」）。
+       ⚠️ 换种子等于换了一整条随机序列 —— 留在当前时刻只能看到「跳一下」，
+          从头播一遍才看得出这个种子整体长什么样。 */
+    seek(0);
+    setPlaying(true);
     draw();
   }
 
@@ -37724,7 +37830,15 @@ window.addEventListener('unhandledrejection', function (event) {
           pointerId: event.pointerId,
           cx: rotHandle.sx,
           cy: rotHandle.sy,
-          last: deg(Math.atan2(-(py - rotHandle.sy), px - rotHandle.sx))
+          last: deg(Math.atan2(-(py - rotHandle.sy), px - rotHandle.sx)),
+          /* ⚠️ 起点取**当前时刻的有效旋转**、并记一个累积量（2026-12-19 修
+             「增加关键帧后旋转手柄转不了了，只能转一点点」）：
+             以前每次 move 都是「静态 rotation + 这一次的 step」——
+             而有关键帧时静态 rotation 根本不变（画面由插值决定），
+             于是每一下都从同一个值出发 + 一个小 step，转不动。
+             现在改成「按下那一刻的角度 + 累积的所有 step」。 */
+          startRot: systemRotation(sys()),
+          total: 0
         };
         /* 圆心跟着系统位置走，拖动期间位置不变，但缩放 / 平移会让圆心动 ——
            每次 move 都按最新圆心重算角度，所以只需记下按下去那一刻的指针角。 */
@@ -37895,6 +38009,11 @@ window.addEventListener('unhandledrejection', function (event) {
         while (step < -180) step += 360;
         rd.last = ang;
         var nr = (Number(sys().rotation) || 0) + step;
+        /* 累积到「按下那一刻的角度」上（2026-12-19 修，见 pointerdown 的说明）：
+           有关键帧时静态 rotation 不变，必须靠这个累积量才转得动。 */
+        rd.total = (Number(rd.total) || 0) + step;
+        if (rd.startRot == null) rd.startRot = Number(sys().rotation) || 0;
+        nr = rd.startRot + rd.total;
         /* 和位置一样取一位小数：界面上不会出现 43.2134876 这种数 */
         var nr1 = Math.round(nr * 10) / 10;
         /* 同上：有关键帧时写进当前时间的关键帧（不然旋转手柄拖不动） */
@@ -38305,6 +38424,22 @@ window.addEventListener('unhandledrejection', function (event) {
         status('已粘贴 ' + m + ' 个关键帧', 1800);
       } else if (!keyClipboard) {
         status('还没有复制过关键帧（先用 Ctrl+C 复制）', 2200, true);
+      }
+    });
+    /* Delete / Backspace：删掉选中的关键帧（2026-12-19 按用户要求）。
+       和 Ctrl+C/V 一样：**在输入框里不拦截**（退格键要能正常删字）。 */
+    document.addEventListener('keydown', function (event) {
+      var k = String(event.key || '');
+      if (k !== 'Delete' && k !== 'Backspace') return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      var t = event.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' ||
+          (t.isContentEditable === true))) return;
+      if (!keySel.length) return;
+      var n = keyDeleteSel();
+      if (n) {
+        event.preventDefault();
+        status('已删除 ' + n + ' 个关键帧', 1800);
       }
     });
     /* 工程存取（2026-11-13）。导入是破坏性的：先确认，再让用户选文件。
