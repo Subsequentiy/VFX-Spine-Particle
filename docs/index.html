@@ -7415,7 +7415,6 @@ window.addEventListener('unhandledrejection', function (event) {
     showLabels: true,
     uiBrightness: 150,
     outputDir: null,
-    serverOutputPath: '',
     effectsKey: '',
     /* 图片超过 MAX_EFFECT_PIXELS 时特效被跳过。以前这里会 disableAllEffects()
        把用户调好的参数直接重置，现在只置这个标记：参数保留，导出前后都提示。 */
@@ -7474,10 +7473,6 @@ window.addEventListener('unhandledrejection', function (event) {
     loadToken: 0
   };
 
-  var serverBridge = {
-    available: false,
-    ready: null
-  };
   /* 贴图 / Mask 的载入代次（见 loadUvFile / loadMaskFile） */
   var uvLoadToken = 0;
   var uvMaskLoadToken = 0;
@@ -7565,7 +7560,6 @@ window.addEventListener('unhandledrejection', function (event) {
        setView 走到 enter 那一步会跳过，正好不重复进。 */
     if (state.view === 'particle') setView('particle');
     updateFolderLabel();
-    detectServerBridge();
     exposeDebugApi();
   }
 
@@ -10376,15 +10370,12 @@ window.addEventListener('unhandledrejection', function (event) {
     function markEmpty(empty) {
       if (topFolder) topFolder.classList.toggle('is-empty', !!empty);
     }
-    if (state.serverOutputPath) {
-      el.uvFolderName.textContent = folderBaseName(state.serverOutputPath);
-      markEmpty(false);
-    } else if (state.outputDir) {
+    if (state.outputDir) {
       el.uvFolderName.textContent = state.outputDir.name;
       markEmpty(false);
     } else if (location.protocol === 'file:' && typeof window.showDirectoryPicker !== 'function') {
       el.uvFolderName.textContent = '需 localhost';
-      el.uvFolderName.title = '请双击「启动.cmd」，用 http://127.0.0.1:8765 打开后再选文件夹';
+      el.uvFolderName.title = '当前是 file:// 打开，浏览器禁用了文件夹选择；改用 localhost 打开即可';
       markEmpty(true);
     } else {
       el.uvFolderName.textContent = '未选择';
@@ -10401,7 +10392,7 @@ window.addEventListener('unhandledrejection', function (event) {
     if (typeof window.showDirectoryPicker !== 'function') {
       showToast(
         location.protocol === 'file:'
-          ? 'file:// 下浏览器禁用了文件夹选择，请双击同目录的「启动.cmd」用 localhost 打开'
+          ? 'file:// 下浏览器禁用了文件夹选择：改用 localhost 打开（例如 npx serve docs）即可'
           : '当前浏览器不支持直接写入文件夹，请用 Chrome / Edge 打开',
         'error'
       );
@@ -10427,7 +10418,7 @@ window.addEventListener('unhandledrejection', function (event) {
       if (err && err.name === 'AbortError') return null;
       console.error(err);
       var hint = location.protocol === 'file:'
-        ? '；file:// 下请双击「启动.cmd」用 localhost 打开'
+        ? '；file:// 下浏览器限制了文件夹选择：改用 localhost 打开即可'
         : '';
       showToast('无法选择文件夹：' + (err.message || err.name || '未知错误') + hint, 'error');
       return null;
@@ -10446,100 +10437,22 @@ window.addEventListener('unhandledrejection', function (event) {
     return false;
   }
 
-  function folderBaseName(path) {
-    var parts = String(path || '').split(/[\\/]/).filter(Boolean);
-    return parts.length ? parts[parts.length - 1] : String(path || 'output');
-  }
-
-  function detectServerBridge() {
-    if (serverBridge.ready) return serverBridge.ready;
-    var protocol = location && location.protocol;
-    if ((protocol !== 'http:' && protocol !== 'https:') || typeof fetch !== 'function') {
-      serverBridge.ready = Promise.resolve(false);
-      return serverBridge.ready;
-    }
-    serverBridge.ready = fetch('/__api/ping', { cache: 'no-store' }).then(function (response) {
-      if (!response.ok) return false;
-      return response.json();
-    }).then(function (data) {
-      if (!data || !data.ok) return false;
-      serverBridge.available = true;
-      if (data.output) {
-        state.serverOutputPath = data.output;
-        updateFolderLabel();
-      }
-      return true;
-    }).catch(function () {
-      return false;
-    });
-    return serverBridge.ready;
-  }
-
-  async function pickServerFolder() {
-    try {
-      var response = await fetch('/__api/pick-folder', { cache: 'no-store' });
-      var data = await response.json();
-      if (data && data.path) {
-        state.serverOutputPath = data.path;
-        state.outputDir = null;
-        updateFolderLabel();
-        showToast('本地输出文件夹已设为「' + folderBaseName(data.path) + '」', 'ok');
-        return data.path;
-      }
-      if (data && data.cancelled) return null;
-      throw new Error((data && data.error) || '选择文件夹失败');
-    } catch (err) {
-      console.error(err);
-      showToast('无法选择本地输出文件夹：' + (err.message || '未知错误'), 'error');
-      return null;
-    }
-  }
-
+  /* 「可选本地桥接」（serverBridge / `/__api/*`）已按用户要求**删除**（2026-12-19）：
+     它是给「file:// 下浏览器不让选文件夹」兜底用的，需要额外一个 `启动.cmd`
+     （http://127.0.0.1:8765 + /__api/ping /pick-folder /write）—— 那个脚本从来没配过，
+     所以这几个函数一直只走「探测失败 → 降级」这一条路，属于死代码。
+     现在选文件夹统一走浏览器原生的 File System Access（chooseOutputFolder）。 */
   async function chooseOutputFolderUI() {
-    await detectServerBridge();
-    if (serverBridge.available) {
-      await pickServerFolder();
-      return;
-    }
     await chooseOutputFolder();
   }
 
   async function getOutputTarget() {
-    await detectServerBridge();
-    if (serverBridge.available || state.serverOutputPath) {
-      if (!state.serverOutputPath) {
-        var picked = await pickServerFolder();
-        if (!picked) return null;
-      }
-      return {
-        mode: 'server',
-        name: folderBaseName(state.serverOutputPath),
-        path: state.serverOutputPath
-      };
-    }
     var handle = await getOutputDirectory();
     if (!handle) return null;
     return { mode: 'handle', handle: handle, name: handle.name };
   }
 
   async function writeOutputFile(target, name, blob) {
-    if (target.mode === 'server') {
-      var response = await fetch('/__api/write?name=' + encodeURIComponent(name), {
-        method: 'POST',
-        body: blob
-      });
-      var text = await response.text();
-      var data;
-      try {
-        data = JSON.parse(text);
-      } catch (err) {
-        data = null;
-      }
-      if (!response.ok || !data || !data.ok) {
-        throw new Error((data && data.error) || '写入本地文件夹失败');
-      }
-      return;
-    }
     var parts = String(name).replace(/\\/g, '/').split('/').filter(Boolean);
     /* 名字为空 / 只有斜杠时 parts 是空数组，下面 parts[parts.length-1] 是
        undefined，getFileHandle 会抛一个语义不清的 TypeError。
