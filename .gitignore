@@ -4,5 +4,15 @@
 /VFX Spine Particle.html
 # 本地起 HTTP 服务的小脚本（用户 2026-12-19 自己加的，放在 docs 里方便双击，
 # 但**只留在本地**、不进仓库 —— 免得 GitHub Pages 上多一个 .bat 供人下载）。
+# HTTS 部署辅助文件（2026-12-19）：都是**局域网部署用**的东西，含本机 IP，
+# 用户明确说过「只放在本地」。而且私钥绝不能进仓库。
+#   · 私钥（拿到就能冒充服务器）
+#   · 证书（绑定的是一个内网 IP，换机器就没用；serve_https.py 会自动重新生成）
+#   · 各种双击启动 / 信任证书的 .bat、中文说明
+#   · HTTPS 服务脚本本身
+vfx-spine.key
+docs/vfx-spine.crt
+docs/vfx-spine-cert.pem
+docs/serve_https.py
 docs/*.bat
 docs/安全模式说明.txt
