@@ -3220,28 +3220,36 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
 /* 旁边那句状态说明已按用户要求删除（2026-12-19）—— 开关本身留着。 */
 .pt-dope {
   flex: none;
-  display: grid; grid-template-columns: 148px minmax(0, 1fr);
-  /* 第一行放「自动关键帧」条（跨两列），第二行才是原来的左列表 + 右轨道区。
-     ⚠️ 不写 grid-template-rows：行高交给默认的 auto（右栏时间轴高度本来
-        就由内容撑开；写 `minmax(0,1fr)` 在 auto 高度容器里会塌成 0）。 */
-  grid-auto-rows: auto;
+  /* 2026-12-19 按用户要求重构：这里变成**纵向排列**的三段 ——
+       拖拽条（跨整宽）→ 自动关键帧条（跨整宽）→ 轨道区整体（.pt-dope-body）。
+     ⚠️ 高度**不再**设在这个容器上（原来设在这里，grid 行分配会把
+        拖拽条 / 自动关键帧条 / 轨道区推得各走各的，看着就是「下面的轨道不跟着动」）。
+        现在高度只作用在 .pt-dope-body 上，上面两条永远固定在原位。 */
+  display: flex; flex-direction: column;
   border-top: 1px solid var(--line-soft);
   background: #101218;
-  /* 高度可上下拉动（2026-12-19 按用户要求）。
-     `--dope-h` 由拖拽条写进 style；没设过时是 auto（按内容自适应 = 老行为）。
-     ⚠️ 设了固定高度后，左列表和右侧轨道区都要能各自滚动（否则内容会被裁掉）。 */
-  height: var(--dope-h, auto);
-  overflow: hidden;
 }
-/* 时间轴顶部的上下拖拽条：5px，平时几乎看不见，悬停 / 拖动时亮起来。
-   横跨两列（grid-column: 1 / -1），因为它是整个时间轴区的把手。 */
+/* 上下拖拽条（2026-12-19 按用户要求「拖动图 1 红框中的」）：
+   就在**画布与时间轴之间**（自动关键帧条的上方）。5px，平时几乎看不见，
+   悬停 / 拖动时亮起来。它横跨整宽，所以放在 flex 列的最前面。 */
 .pt-dope-grip {
-  grid-column: 1 / -1;
+  flex: none;
   height: 5px; cursor: ns-resize;
   background: transparent;
   transition: background .12s;
 }
 .pt-dope-grip:hover, .pt-dope-grip.is-dragging { background: rgba(167, 139, 250, .45); }
+/* 轨道区整体（左列表 + 右侧轨道 / 播放条）—— **高度的唯一落点**。
+   `--dope-h` 由拖拽条写进 .pt-dope 的 style 上（变量会继承到这里）；
+   没设过时是 auto（按内容自适应 = 老行为）。
+   ⚠️ 里面左右两栏各自滚动（行数超出时），别让内容被裁掉。 */
+.pt-dope-body {
+  display: grid; grid-template-columns: 148px minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+  height: var(--dope-h, auto);
+  overflow: hidden;
+}
 .pt-dope-list {
   border-right: 1px solid var(--line-soft);
   background: #0e1015;
@@ -4275,6 +4283,10 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
                    （用户原话「我不要这样，这是自动关键帧的功能」）。
              打开 = 改属性一律在**当前时间**写 / 更新关键帧（传统的自动打点）。
            状态存 localStorage（跨会话记住，和「预设库」一样的做法）。 -->
+      <!-- 上下拖拽调高度（2026-12-19 按用户要求「改成拖动图1红框中的调高度」）：
+           位置就在**画布与时间轴之间**（用户图 1 红框那一条 = 自动关键帧条**上方**）。
+           ⚠️ 它必须是 `.pt-dope` 的第一个子元素，否则会被自动关键帧条顶到下面去。 -->
+      <div class="pt-dope-grip" id="pt-dope-grip" role="separator" aria-label="上下拖动调整时间轴高度" title="上下拖动调整时间轴高度（双击复位）"></div>
       <div class="pt-autokey-bar" id="pt-autokey-bar">
         <label class="pt-autokey" for="pt-autokey">
           <input type="checkbox" id="pt-autokey">
@@ -4282,10 +4294,10 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
           <span>自动关键帧</span>
         </label>
       </div>
-        <!-- 上下拖拽调高度（2026-12-19 按用户要求「这块支持上下拉动调整大小」）：
-             一条 5px 的抓取条，横跨两列；拖动改 --dope-h（时间轴区高度）。
-             时间轴变高 → 画布被压矮；双击复位成「按内容自适应」。 -->
-        <div class="pt-dope-grip" id="pt-dope-grip" role="separator" aria-label="上下拖动调整时间轴高度" title="上下拖动调整时间轴高度（双击复位）"></div>
+      <!-- 轨道区整体（2026-12-19 结构重构）：左列表 + 右侧轨道/播放条包在**一个 wrapper** 里，
+           高度只作用在它身上 —— 这样拖高时「自动关键帧条 / 拖拽条」不会被拉伸错位，
+           轨道区自己整体变高（原先高度设在 grid 容器上，行分配会把三者推得各走各的）。 -->
+      <div class="pt-dope-body" id="pt-dope-body">
         <div class="pt-dope-list" id="pt-dope-list"></div>
         <div class="pt-dope-main">
           <div class="pt-dope-scroll" id="pt-dope-scroll">
@@ -4308,6 +4320,7 @@ body.is-num-dragging { user-select: none; cursor: ew-resize; }
             <span class="pt-dope-frame" id="pt-dope-frame">0 / 0</span>
             <!-- 时间轴横向缩放那三颗（− / ⤢ / ＋）2026-12-18 按用户要求**删掉**：\n                 缩放仍然可用 —— 用滚轮（见 onDopeWheel）。 -->\n
           </div>
+        </div>
         </div>
       </div>
     </div>
@@ -24268,6 +24281,10 @@ window.addEventListener('unhandledrejection', function (event) {
   var dopeAuto = true;   /* true = 铺满宽度（默认）；false = 按 dopeZoom 放大 */
   var dopeZoom = 1;
   var dopeSig = '';      /* 系统数量 / 名字 / 时长 / 当前项的指纹，变了才重画左列 */
+  /* 拖拽条拖出来的轨道区高度（px，0 = 没拖过 / 已复位）。
+     2026-12-19：只在拖拽时写，是**外部输入** —— 画布高度靠它反推，
+     不能反过来从滚动区量（那样会正反馈，见 drawDope 里的说明）。 */
+  var dopeBodyH = 0;
   var dopeDrag = null;
 
   function dopeColor(i) { return DOPE_COLORS[i % DOPE_COLORS.length]; }
@@ -24395,7 +24412,22 @@ window.addEventListener('unhandledrejection', function (event) {
        现在平移已按用户要求改成滚轮缩放，那段富余没用了 —— 去掉，
        否则铺满时也会冒出一条横向滚动条、右边还多一块空白。 */
     var w = Math.max(vw, Math.round(ppf * n + 10));
-    var h = Math.max(1, dopeRowPlan().height);   /* 2026-12-18：跟着行布局（含关键帧子行）走 */
+    /* 画布高度（2026-12-19 改）：至少铺满轨道区的可视高度 ——
+       原来只取「行布局高度」，时间轴被拉高之后画布仍是几十像素、
+       下方空出一大片（用户报的「调高度下面的轨道不会跟着动」就是这个）。
+       取 max 之后画布跟着轨道区一起变高，行仍画在顶部，下面留的是画布自己的底色
+       （视觉上是一整块轨道区，不再出现「半截空白」）。 */
+    /* ⚠️ 高度**不能**从 `dom.dopeScroll.clientHeight` 推（2026-12-19 踩到）：
+       画布变高 → 滚动区变高 → 画布再变高，是个正反馈，实测初始就从 42 涨到 150。
+       改成用**拖拽时记下的外部值**（dopeBodyH，用户拖出来的轨道区高度）反推 ——
+       它是外部输入、不依赖画布，所以没有回路。
+       没拖过（dopeBodyH = 0）时就是原来的「行布局高度」，老行为逐位不变。 */
+    var h = Math.max(1, dopeRowPlan().height);
+    if (dopeBodyH > 0) {
+      var footEl = document.querySelector('.pt-dope-foot');
+      var footH = footEl ? footEl.getBoundingClientRect().height : 40;
+      h = Math.max(h, Math.round(dopeBodyH - footH));
+    }
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     var bw = Math.round(w * dpr), bh = Math.round(h * dpr);
     if (cv.width !== bw || cv.height !== bh) {
@@ -25218,11 +25250,14 @@ window.addEventListener('unhandledrejection', function (event) {
        免得拖到 0 高度把时间轴拖没了、或者把画布挤没。 */
     (function bindDopeGrip() {
       var grip = document.getElementById('pt-dope-grip');
-      var dope = document.getElementById('pt-dope');
-      if (!grip || !dope) return;
+      var body = document.getElementById('pt-dope-body');
+      if (!grip || !body) return;
       var g = null;
       var applyH = function (px) {
-        dope.style.setProperty('--dope-h', Math.round(px) + 'px');
+        /* 高度只写在**轨道区**上（2026-12-19 重构）：拖拽条和自动关键帧条
+           因此永远固定在原位，不会跟着被拉伸 / 推走。 */
+        dopeBodyH = Math.round(px);
+        body.style.setProperty('--dope-h', dopeBodyH + 'px');
         /* 高度变了 → 画布的可视宽度/高度也变了，重画一次时间轴 */
         dopeSig = '';
         syncDope();
@@ -25231,12 +25266,14 @@ window.addEventListener('unhandledrejection', function (event) {
       grip.addEventListener('pointerdown', function (ev) {
         if (ev.button !== 0) return;
         ev.preventDefault();
-        g = { id: ev.pointerId, y: ev.clientY, h: dope.getBoundingClientRect().height };
+        g = { id: ev.pointerId, y: ev.clientY, h: body.getBoundingClientRect().height };
         grip.classList.add('is-dragging');
         try { grip.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
       });
       grip.addEventListener('pointermove', function (ev) {
         if (!g || ev.pointerId !== g.id) return;
+        /* 上限：画布区总高 - 120（至少留出画布的一点可视高度）。
+           ⚠️ 现在高度落在 `.pt-dope-body` 上，`dom.view` 是画布区，取它的高度做上限。 */
         var maxH = Math.max(90, (dom.view ? dom.view.getBoundingClientRect().height : 400) - 120);
         applyH(clamp(g.h - (ev.clientY - g.y), 56, maxH));
       });
@@ -25250,7 +25287,8 @@ window.addEventListener('unhandledrejection', function (event) {
       grip.addEventListener('pointercancel', endGrip);
       /* 双击：回到「按内容自适应」 */
       grip.addEventListener('dblclick', function () {
-        dope.style.removeProperty('--dope-h');
+        dopeBodyH = 0;
+        body.style.removeProperty('--dope-h');
         dopeSig = '';
         syncDope();
         draw();
