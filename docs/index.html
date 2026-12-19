@@ -3020,6 +3020,21 @@ body.particle-active .sidebar { display: none !important; }
    容器高度自动从 25px 长到 48px，其它行不受影响。 */
 .pt-seg.is-wrap { flex-wrap: wrap; }
 .pt-seg.is-wrap button { flex: 1 1 calc(33.33% - 3px); }
+/* 折行段控件的分隔线（2026-12-19 按用户要求「这几个中间加上线区分一下，现在感觉
+   连在一起了」）：
+   两行三列的 6 个按钮原来是靠 2px 的 gap 隔开的，底色一样、间距又小 →
+   看着就是一片连在一起的字。
+   现在给**每个**按钮加 1px 的细边框（用 box-shadow 画的，不吃 flex 尺寸）：
+     · inset 0 0 0 1px → 每个按钮一圈 1px 细线
+     · 选中的那颗（.active）把线换成强一点的，仍然看得清是「一格」
+   只作用于折行版（.is-wrap）—— 单行的小段控件保持原样。 */
+.pt-seg.is-wrap button {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07);
+}
+.pt-seg.is-wrap button:hover { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18); }
+.pt-seg.is-wrap button.active {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, rgba(167, 139, 250, .55) calc(var(--ui-accent-inv) * 100%), rgba(255, 255, 255, .12));
+}
 .pt-seg button {
   flex: 1; min-width: 0; height: 21px;
   border: 0; border-radius: 5px; background: transparent;
