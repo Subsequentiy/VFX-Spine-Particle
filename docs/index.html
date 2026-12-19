@@ -2282,6 +2282,20 @@ body.particle-active .sidebar { display: none !important; }
   font-size: 11.5px; color: var(--text-2); cursor: pointer;
 }
 .pt-item:hover { background: #1b1f29; }
+/* 多选（2026-12-19 按用户要求「对象属性这块按住 shift 支持多选」）：
+   除「当前系统」（.active，紫底 + 紫边）之外，其它被 Shift 选进来的行用
+   **次级高亮**：更暗的紫底 + 左侧一条强调竖条。
+   两者能同时存在（当前系统也在多选集里），所以 .multi 的样式要能叠在 .active 上。 */
+.pt-item.multi {
+  position: relative;
+  background: color-mix(in srgb, rgba(139, 92, 246, 0.07) calc(var(--ui-accent-inv) * 100%), rgba(255, 255, 255, .035));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, rgba(167, 139, 250, 0.28) calc(var(--ui-accent-inv) * 100%), rgba(255, 255, 255, .06));
+}
+.pt-item.multi::before {
+  content: ""; position: absolute; left: 1px; top: 3px; bottom: 3px; width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, rgba(167, 139, 250, .85) calc(var(--ui-accent-inv) * 100%), #6b7280);
+}
 /* 混色元素（白字 + 紫边）：边框用预压暗的强调色，白字保持白。
    整体不能上 filter —— 那会把白字压成灰字（见文件顶部补偿名单的注释）。 */
 .pt-item.active { background:color-mix(in srgb, rgba(139, 92, 246, 0.14) calc(var(--ui-accent-inv) * 100%), rgba(0, 0, 0, 0.14)); border-color: color-mix(in srgb, var(--accent-2) 45%, transparent); color:color-mix(in srgb, #fff calc(var(--ui-accent-inv) * 100%), #000); }
@@ -24371,7 +24385,9 @@ window.addEventListener('unhandledrejection', function (event) {
            rgb(119,186,255)，跟旁边补偿过的圆点对不上（2026-11-14 第五十三轮）。 */
         '<i class="pt-dope-dot" style="--dope-c:' + dopeColor(i) + '"></i>' +
         '<span class="pt-dope-name">' + escapeHtml(s.name) + '</span>' +
-        '<span class="pt-dope-len">' + dopeFramesOf(s) + '</span>' +
+        /* 帧数徽标已按用户要求删除（2026-12-19「把红框内的数字除掉」）——
+           原来每行系统名右边都有一颗灰色数字（30 / 30 / 30 …），纯噪音。 */
+        '' +
         /* 展开 / 收起关键帧子行的图标（2026-12-18 按用户要求，就在这一行右端）。
            只有**当前选中**的系统才显示 —— 子行本来就只跟选中那个走，
            别的系统上摆一颗没有作用的箭头只会让人困惑。 */
@@ -30876,7 +30892,10 @@ window.addEventListener('unhandledrejection', function (event) {
     systems.forEach(function (s, i) {
       /* ⚠️ 选中「背景」那一行时，系统行**不能**同时高亮（2026-12-18 按用户要求修
          「粒子层和背景层为啥会同时出现选中」）—— 两者互斥，bgSelected 时系统行一律不高亮。 */
-      html += '<div class="pt-item' + ((i === current && !bgSelected) ? ' active' : '') + '" data-index="' + i + '">' +
+      /* 多选高亮（2026-12-19）：`multiSys[i]` 为真就加 .multi ——
+         当前系统本身也会在 multiSys 里（见 toggleMultiSys），两档样式叠着显示。 */
+      html += '<div class="pt-item' + ((i === current && !bgSelected) ? ' active' : '') +
+        (multiSys[i] ? ' multi' : '') + '" data-index="' + i + '">' +
         '<span class="pt-item-dot" style="opacity:' + (s.visible ? 1 : 0.25) + '"></span>' +
         '<span class="pt-item-name">' + escapeHtml(s.name) + '</span>' +
         '<label class="pt-switch"><input type="checkbox" data-eye="' + i + '" aria-label="显示 / 隐藏"' + (s.visible ? ' checked' : '') + '><i></i></label>' +
@@ -31136,7 +31155,31 @@ window.addEventListener('unhandledrejection', function (event) {
     syncBgControls();
   }
 
-  function setSystem(index) {
+  /* ===== 对象属性列表的多选（2026-12-19 按用户要求「按住 shift 支持多选」）=====
+     `multiSys` 是「哪些系统行被选中」的**集合**（下标 → true），
+     它**始终包含** `current`（参数区永远只编辑 current 那一个）。
+     交互约定：
+       · 普通点击         → 只选它（multiSys 重置成 {它}）
+       · **Shift + 点击** → 从「上次点击的系统」到它，**整段范围**都选上
+       · Ctrl / Cmd + 点击 → 逐个加选 / 取消（至少保留 1 个）
+     多选之后：删除（✕）和复制（⧉）作用到**全部选中**的系统。 */
+  var multiSys = {};
+  /* 把 multiSys 重设成「只有 index 一个」 */
+  function setMultiSingle(index) {
+    multiSys = {};
+    multiSys[index] = true;
+  }
+  /* 多选集的下标数组（升序），给删除 / 复制用 */
+  function multiSysList() {
+    var out = [];
+    for (var i = 0; i < systems.length; i++) if (multiSys[i]) out.push(i);
+    /* 防御：万一集合空了（删系统 / 导入工程之后），至少把 current 算上 */
+    if (!out.length) out.push(current);
+    return out;
+  }
+  /* `keepMulti`（2026-12-19）：为真时不重置多选集 ——
+     Shift / Ctrl 点击那条路自己负责设好 multiSys 再调进来。 */
+  function setSystem(index, keepMulti) {
     /* 对外 API 会直接把它当入参（E.setSystem 不传参时是 undefined）。
        以前只做 < 0 || >= length 两个比较，undefined / '1' 这种都能穿过去，
        current 变成非法值之后 sys() 读到 undefined.base，界面直接半死。
@@ -31152,6 +31195,7 @@ window.addEventListener('unhandledrejection', function (event) {
       buildProps();
     }
     current = index;
+    if (!keepMulti) setMultiSingle(index);
     sim = simOf(current);
     /* ⚠️ 换系统必须**重建面板**（2026-12-17 修用户报「粒子1无法切换粒子2作为目标系统」）。
        原因：右栏里有一类是**行数随系统变化**的动态块 —— 「子发射器」的规则条数
@@ -31212,69 +31256,83 @@ window.addEventListener('unhandledrejection', function (event) {
 
   function duplicateSystem() {
     flushSeek(); var savedFrame = time;
-    var clone = JSON.parse(JSON.stringify(serializeSystem(sys())));
-    clone.id = 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36);
-    clone.name = sys().name + ' copy';
-    clone.appearance.images = sys().appearance.images.map(im => Object.assign({}, im));
-    /* 序列帧系统的图片清单也要原样带过来（2026-12-16）：
-       `serializeSystem` 会把 `url` 剔掉（那是给工程文件用的，blob URL 存不进去），
-       但**复制**是会话内的操作，图还在，直接把 list 拷一份即可 ——
-       不补这一句，复制出来的序列帧系统会是一串「有名字没图」的空帧。 */
-    if (isFrames(sys())) {
-      clone.frames = JSON.parse(JSON.stringify(sys().frames));
-      clone.frames.list = (sys().frames.list || []).map(function (it) { return Object.assign({}, it); });
-    }
-
-
-
-
-
-
-    clone.base.seed = Math.floor(Math.random() * 1000000);
-    systems.push(clone);
-    current = systems.length - 1;
+    /* 多选复制（2026-12-19）：把**所有选中的**系统各复制一份。
+       顺序和原列表一致（按选中下标升序），复制出来的都接在后面。 */
+    var srcList = multiSysList();
+    srcList.forEach(function (si) {
+      var src = systems[si];
+      if (!src) return;
+      var clone = JSON.parse(JSON.stringify(serializeSystem(src)));
+      clone.id = 'sys' + (++uid) + '_' + Math.floor(Math.random() * 1e6).toString(36);
+      clone.name = src.name + ' copy';
+      clone.appearance.images = (src.appearance.images || []).map(function (im) { return Object.assign({}, im); });
+      /* 序列帧系统的图片清单也要原样带过来（2026-12-16）：
+         `serializeSystem` 会把 `url` 剔掉，但**复制**是会话内的操作，
+         图还在，直接把 list 拷一份即可 —— 不补这一句复制出来会是一串空帧。 */
+      if (isFrames(src)) {
+        clone.frames = JSON.parse(JSON.stringify(src.frames));
+        clone.frames.list = (src.frames.list || []).map(function (it) { return Object.assign({}, it); });
+      }
+      clone.base.seed = Math.floor(Math.random() * 1000000);
+      systems.push(clone);
+    });
+    current = systems.length - (srcList.length || 1);
+    setMultiSingle(current);
     syncSims();
-    /* 同上（2026-12-17）：多了一个系统 → 别的系统的目标下拉要多一个候选，重建面板 */
     buildPanels();
     renderList();
     syncControls();
     refreshTransport();
     seek(savedFrame);
-    status('已复制为 ' + clone.name);
+    status(srcList.length > 1 ? ('已复制 ' + srcList.length + ' 个系统') : ('已复制为 ' + sys().name));
   }
 
+
   function removeSystem() {
-    if (systems.length <= 1) {
+    /* 多选删除（2026-12-19 按用户要求「对象属性这块按住 shift 支持多选」）：
+       删掉**所有**选中的系统；但永远至少留一个（系统全没了界面就没法用）。 */
+    var delList = multiSysList();
+    var allow = systems.length - 1;
+    if (allow < 1) {
       status('至少保留一个粒子系统');
       return;
     }
-    /* 循环预热缓存按系统 id 存，删系统时一并清掉，不然这些粒子数组会一直留着 */
-    var goneId = systems[current] && systems[current].id;
-    if (goneId) {
-      delete loopCache[goneId];
-      delete dieLeftBySys[goneId];    /* 死亡段长度也按 id 存，删系统时一并清掉 */
-    }
-    /* 这个系统的贴图也要按引用计数回收。删单张贴图那条路（onImagesClick）
-       早就会算了，删整个系统以前一个都不管，img 和 blob 一直留到页面关闭。
-       （2026-11-05 修复）
-       计数必须把「正要删掉的这个系统」排除在外（2026-12-04 修复）：
-       imageUrlRefCount 是扫全部 systems 的，而回收发生在 splice 之前 ——
-       被删系统自己至少还计 1 次，于是 `=== 0` 永远不成立，一次都不会 revoke。 */
-    var goneSystem = systems[current];
-    var goneImages = (goneSystem && goneSystem.appearance && goneSystem.appearance.images) || [];
-    goneImages.forEach(function (im, gi) {
-      if (!im || !im.url) return;
-      if (imageUrlRefCount(im.url, goneSystem, gi) === 0) {
-        try { URL.revokeObjectURL(im.url); } catch (e) { /* ignore */ }
+    if (delList.length > allow) delList = delList.slice(0, allow);
+    if (!delList.length) return;
+    var curIdx = current;
+    /* ① 先清缓存 / 回收贴图 —— **必须在 splice 之前**：
+       引用计数是扫全部 systems 的，被删系统自己还计 1 次，
+       先删再算的话 `=== 0` 永远不成立，一次都不会 revoke。 */
+    delList.forEach(function (idx) {
+      var gs = systems[idx];
+      if (!gs) return;
+      if (gs.id) {
+        delete loopCache[gs.id];
+        delete dieLeftBySys[gs.id];   /* 死亡段长度也按 id 存，一并清掉 */
       }
+      var gim = (gs.appearance && gs.appearance.images) || [];
+      gim.forEach(function (im, gi) {
+        if (!im || !im.url) return;
+        if (imageUrlRefCount(im.url, gs, gi) === 0) {
+          try { URL.revokeObjectURL(im.url); } catch (e) { /* ignore */ }
+        }
+      });
     });
     spriteCacheReset();
-    systems.splice(current, 1);
-    sims.splice(current, 1);
-    if (current >= systems.length) current = systems.length - 1;
+    /* ② 从后往前 splice，避免下标位移 */
+    delList.slice().sort(function (a, b) { return b - a; }).forEach(function (idx) {
+      systems.splice(idx, 1);
+      sims.splice(idx, 1);
+    });
+    /* ③ 新的 current：原下标的偏移 = 比它小的被删个数 */
+    var shift = 0;
+    for (var di = 0; di < delList.length; di++) if (delList[di] < curIdx) shift++;
+    var newCur = curIdx - shift;
+    if (newCur >= systems.length) newCur = systems.length - 1;
+    if (newCur < 0) newCur = 0;
+    current = newCur;
+    setMultiSingle(current);
     syncSims();
-    /* 同上（2026-12-17）：删系统会让**别的系统**的目标下拉里少一个候选 —— 被删的
-       那个还留在别人的回调里会指向空气，必须重建面板 */
     buildPanels();
     renderList();
     syncControls();
@@ -31285,7 +31343,7 @@ window.addEventListener('unhandledrejection', function (event) {
       for (var pi2 = 0; pi2 < sims.length; pi2++) sims[pi2].dirty = true;
     }
     seek(0);
-    status('已删除');
+    status(delList.length > 1 ? ('已删除 ' + delList.length + ' 个系统') : '已删除');
   }
 
   function serializeSystem(s) {
@@ -38638,7 +38696,8 @@ window.addEventListener('unhandledrejection', function (event) {
        整行 DOM 被换成新的，等 dblclick 派发时原来的节点已经不在文档里。
        改成在 click 里自己数连击 —— 两次点击同一个下标、间隔 500ms 内就开
        输入框，用的还是刚重绘出来那一行。 */
-    var listClick = { index: -1, at: 0 };
+    /* `prev` 是「上一次点中的系统」，Shift 范围选择拿它当锚点（2026-12-19 多选）。 */
+    var listClick = { index: -1, at: 0, prev: -1 };
 
     dom.list.addEventListener('click', function (event) {
       /* 点开关只切显示状态、不切换当前系统，所以在这里截住，别让下面那行
@@ -38678,6 +38737,42 @@ window.addEventListener('unhandledrejection', function (event) {
       }
       listClick.index = index;
       listClick.at = now;
+      /* ===== 多选点击（2026-12-19 按用户要求「按住 shift 支持多选」）=====
+         · Shift：从「上一次点中的系统」到这一个，整段都选上（并保留上次那个）
+         · Ctrl / Cmd：逐个加选 / 取消
+         · 其它：单选（setSystem 会自己把 multiSys 重置成 {index}）
+         ⚠️ 范围选择用 multiSys，`current` 仍然是最后点的这个（参数区只编辑它）。 */
+      if (event.shiftKey) {
+        var anchor = (listClick.prev >= 0 && listClick.prev < systems.length) ? listClick.prev : current;
+        var lo = Math.min(anchor, index), hi = Math.max(anchor, index);
+        var keep = {};
+        /* 保留之前已经点中的那些（Shift 是多段还是单段？按惯例只保留锚点这一段）：
+           从 anchor 到 index 全选，其余清掉 —— 和资源管理器一样。 */
+        for (var mi = lo; mi <= hi; mi++) keep[mi] = true;
+        multiSys = keep;
+        listClick.prev = index;
+        setSystem(index, true);
+        return;
+      }
+      if (event.ctrlKey || event.metaKey) {
+        if (multiSys[index]) delete multiSys[index];
+        else multiSys[index] = true;
+        /* 至少保留一个选中的 */
+        var leftM = multiSysList();
+        if (!multiSys[index] && leftM.length) { /* 删掉的不是最后一个，OK */ }
+        if (!multiSys[index]) {
+          /* 被取消的是刚点的那一个 → 别把 current 变成它 */
+          var firstM = leftM[0];
+          if (firstM == null) { multiSys[index] = true; firstM = index; }
+          listClick.prev = firstM;
+          setSystem(firstM, true);
+          return;
+        }
+        listClick.prev = index;
+        setSystem(index, true);
+        return;
+      }
+      listClick.prev = index;
       setSystem(index);
     });
 
