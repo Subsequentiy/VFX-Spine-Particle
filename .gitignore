@@ -4,4 +4,5 @@
 /VFX Spine Particle.html
 # 本地起 HTTP 服务的小脚本（用户 2026-12-19 自己加的，放在 docs 里方便双击，
 # 但**只留在本地**、不进仓库 —— 免得 GitHub Pages 上多一个 .bat 供人下载）。
-docs/点我启动服务.bat
+docs/*.bat
+docs/安全模式说明.txt
